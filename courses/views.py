@@ -35,6 +35,7 @@ from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from datetime import timedelta
 import json
+import re
 
 
 # =========================
@@ -2302,6 +2303,46 @@ class PublicCourseBySlugView(APIView):
         return Response(_serialize_public_course_detail(course, request))
 
 
+_SUBJECT_CODE_PREFIX_RE = re.compile(r"^\s*\d{1,2}[A-Za-z]?\s*:\s*")
+_SUBJECT_DASH_SPLIT_RE = re.compile(r"\s*[-–—]\s*")
+_SUBJECT_TRAILING_PAREN_RE = re.compile(r"\s*\([^()]*\)\s*$")
+
+# The ONLY prefix known (from real catalog data — CLAUDE.md's "Social
+# Science – Geography" / "Political Science" note) to be a generic PARENT
+# category whose real subject identity is what follows the dash — e.g.
+# "Social Science – History" is the subject "History", not "Social Science".
+# Every other prefix (English, Hindi, ...) is the opposite: the part BEFORE
+# the dash is the real subject and what follows is a textbook/component name
+# ("English – Honeydew (Main Reader)" is the subject "English", not
+# "Honeydew"). Deliberately a narrow, evidence-based allowlist rather than a
+# blanket "always take the last segment" rule — guessing wrong the other way
+# would silently replace a real subject name with a textbook title.
+_GENERIC_SUBJECT_PREFIXES = {"social science"}
+
+
+def normalize_subject_label(raw):
+    """Collapse a messy catalog `Subject.name` to a guest-readable label.
+
+    Real dev data has the SAME conceptual subject spelled three different
+    ways on one teacher's assignments — a leading chapter/unit code
+    ("3A: "), a parent-category dash prefix ("Social Science – "), and a
+    trailing textbook/unit qualifier in parentheses ("(Our Pasts III)") —
+    so a plain `set()` of raw names rendered all three verbatim. This is a
+    pure function (not a view method) so the three real cases that motivated
+    it can be pinned directly in a test without hitting the database.
+    """
+    s = raw.strip()
+    s = _SUBJECT_CODE_PREFIX_RE.sub("", s, count=1)
+
+    parts = _SUBJECT_DASH_SPLIT_RE.split(s, maxsplit=1)
+    if len(parts) == 2:
+        head, tail = parts[0].strip(), parts[1].strip()
+        s = tail if head.casefold() in _GENERIC_SUBJECT_PREFIXES else head
+
+    s = _SUBJECT_TRAILING_PAREN_RE.sub("", s).strip()
+    return s or raw.strip()
+
+
 class PublicFacultyView(APIView):
     """GET /courses/public/faculty/ — a guest-facing teaser list of staffed,
     approved Academy faculty: name, subject area, class range. Nothing else.
@@ -2343,10 +2384,16 @@ class PublicFacultyView(APIView):
         by_teacher = {}
         for ta in tas:
             d = by_teacher.setdefault(ta.teacher_id, {
-                "teacher": ta.teacher, "subjects": set(), "levels": set(),
+                "teacher": ta.teacher, "subjects": {}, "levels": set(),
             })
             if ta.subject_id:
-                d["subjects"].add(ta.subject.name)
+                label = normalize_subject_label(ta.subject.name)
+                # Keyed on a case-insensitive fold so "History" and a second
+                # assignment that also normalizes to "history" collapse to
+                # one entry; first-seen display spelling wins (output is
+                # alphabetised below regardless, so insertion order is the
+                # only thing this choice affects).
+                d["subjects"].setdefault(label.casefold(), label)
             lvl = getattr(ta.subject.course, "class_level", None)
             if lvl is not None:
                 d["levels"].add(lvl)
@@ -2358,7 +2405,7 @@ class PublicFacultyView(APIView):
             # Capped at 3 — this is a teaser card, not a résumé, and some
             # teachers span a dozen+ subjects (CLAUDE.md's "one English
             # teacher held 100 subjects" case).
-            subjects = sorted(d["subjects"])[:3]
+            subjects = sorted(d["subjects"].values())[:3]
             levels = sorted(d["levels"])
             class_range = None
             if levels:
