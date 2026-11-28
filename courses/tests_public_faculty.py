@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from accounts.models import Role, TeacherProfile, User, UserRole
 
 from .models import Course, Subject, TeachingAssignment
+from .views import normalize_subject_label
 
 URL = "/api/courses/public/faculty/"
 
@@ -165,3 +166,100 @@ class PublicFacultyViewTests(TestCase):
         # mean the guest app can never load this screen at all.
         res = self.client.get(URL)
         self.assertEqual(res.status_code, 200)
+
+
+class NormalizeSubjectLabelTests(TestCase):
+    """Pins `normalize_subject_label` against the REAL messy strings pulled
+    from dev's live `courses/public/faculty/` response, not synthetic ones —
+    this is exactly the data that first exposed the bug (a teacher's card
+    showing "3A: Social Science - History (Our Pasts III), 3A: Social
+    Science – History, History" instead of just "History")."""
+
+    def test_a_chapter_code_and_a_parent_category_dash_both_strip(self):
+        self.assertEqual(
+            normalize_subject_label("3A: Social Science - History (Our Pasts III)"),
+            "History",
+        )
+        self.assertEqual(
+            normalize_subject_label("3A: Social Science – History"),  # en dash
+            "History",
+        )
+        self.assertEqual(normalize_subject_label("History"), "History")
+
+    def test_important_english_keeps_the_subject_not_the_textbook_name(self):
+        # 🔴 The opposite rule from Social Science: "English" is already the
+        # real subject, and what follows the dash is a textbook/component
+        # name. Stripping the WRONG side would show "Main Reader" or
+        # "Honeydew" instead of "English" — this is the case a blanket
+        # "always keep the last dash segment" rule would get backwards.
+        self.assertEqual(
+            normalize_subject_label("4A: English – Honeydew (Main Reader)"),
+            "English",
+        )
+        self.assertEqual(
+            normalize_subject_label("4C: English – Grammar & Writing Skills"),
+            "English",
+        )
+
+    def test_a_trailing_textbook_qualifier_strips_with_no_dash_at_all(self):
+        self.assertEqual(normalize_subject_label("Mathematics (If Opted)"), "Mathematics")
+        self.assertEqual(normalize_subject_label("Hindi ( Aroh I)"), "Hindi")
+        self.assertEqual(normalize_subject_label("Hindi (Aroh II)"), "Hindi")
+
+    def test_important_civics_and_political_science_stay_distinct(self):
+        # Both come from the same teacher's real assignments and share a
+        # "(Political Science)" qualifier, but the BASE names genuinely
+        # differ in the source data — the function must not force a merge
+        # that isn't evidenced by the strings themselves.
+        self.assertEqual(
+            normalize_subject_label("3C: Social Science – Civics (Political Science)"),
+            "Civics",
+        )
+        self.assertEqual(
+            normalize_subject_label("Political Science (Contemporary World)"),
+            "Political Science",
+        )
+
+    def test_a_plain_subject_name_with_no_prefix_or_suffix_is_unchanged(self):
+        self.assertEqual(normalize_subject_label("Chemistry"), "Chemistry")
+        self.assertEqual(normalize_subject_label("Accountancy"), "Accountancy")
+
+
+class PublicFacultyRealWorldDedupTests(TestCase):
+    """The view-level version of the same fix: a teacher whose real
+    TeachingAssignment rows carry the messy strings above must show a SHORT,
+    deduplicated subject_area, not every raw variant."""
+
+    @classmethod
+    def setUpTestData(cls):
+        role, _ = Role.objects.get_or_create(name="TEACHER")
+        cls.teacher = User.objects.create_user(
+            username="dedup_t1", email="dedup_t1@example.com",
+            password="whatever-9", first_name="Arun", last_name="Thapa",
+        )
+        UserRole.objects.create(
+            user=cls.teacher, role=role, is_active=True, is_primary=True,
+        )
+        TeacherProfile.objects.create(
+            user=cls.teacher, academy_status=TeacherProfile.TRACK_APPROVED,
+        )
+        course = Course.objects.create(title="Class 8 CBSE", class_level=8)
+        for raw_name in [
+            "3A: Social Science - History (Our Pasts III)",
+            "3A: Social Science – History",
+            "History",
+        ]:
+            subj = Subject.objects.create(course=course, name=raw_name)
+            TeachingAssignment.objects.create(
+                teacher=cls.teacher, subject=subj, is_active=True,
+            )
+
+    def setUp(self):
+        self.client = APIClient()
+        cache.clear()
+
+    def test_three_raw_spellings_of_one_subject_collapse_to_one(self):
+        res = self.client.get(URL)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(len(res.data), 1)
+        self.assertEqual(res.data[0]["subject_area"], "History")
