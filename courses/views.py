@@ -2305,7 +2305,7 @@ class PublicCourseBySlugView(APIView):
 
 _SUBJECT_CODE_PREFIX_RE = re.compile(r"^\s*\d{1,2}[A-Za-z]?\s*:\s*")
 _SUBJECT_DASH_SPLIT_RE = re.compile(r"\s*[-–—]\s*")
-_SUBJECT_TRAILING_PAREN_RE = re.compile(r"\s*\([^()]*\)\s*$")
+_SUBJECT_TRAILING_PAREN_RE = re.compile(r"^(.*?)\s*\(([^()]*)\)\s*$")
 
 # The ONLY prefix known (from real catalog data — CLAUDE.md's "Social
 # Science – Geography" / "Political Science" note) to be a generic PARENT
@@ -2323,24 +2323,46 @@ _GENERIC_SUBJECT_PREFIXES = {"social science"}
 def normalize_subject_label(raw):
     """Collapse a messy catalog `Subject.name` to a guest-readable label.
 
-    Real dev data has the SAME conceptual subject spelled three different
+    Real dev data has the SAME conceptual subject spelled several different
     ways on one teacher's assignments — a leading chapter/unit code
-    ("3A: "), a parent-category dash prefix ("Social Science – "), and a
-    trailing textbook/unit qualifier in parentheses ("(Our Pasts III)") —
-    so a plain `set()` of raw names rendered all three verbatim. This is a
-    pure function (not a view method) so the three real cases that motivated
-    it can be pinned directly in a test without hitting the database.
+    ("3A: "), a parent-category DASH prefix ("Social Science – History"),
+    the SAME parent category as a direct PARENTHETICAL instead of a dash
+    ("Social Science (Geography)"), and a trailing textbook/unit qualifier
+    in parentheses that is NOT the subject itself ("Geography (Physical)")
+    — so a plain `set()` of raw names rendered all of them verbatim, and an
+    earlier version of this function handled only the dash case, which left
+    every parenthetical-only "Social Science (X)" row showing as the
+    useless bare "Social Science" (the parenthesis-stripping rule discarded
+    exactly the part — X — that was the real subject).
+
+    The dash and parenthetical forms use the SAME generic-prefix test
+    deliberately: whichever one is present, if what sits in front of the
+    separator is a known generic parent category, the specific topic after
+    it is the real subject; otherwise the leading text is.
     """
     s = raw.strip()
     s = _SUBJECT_CODE_PREFIX_RE.sub("", s, count=1)
 
-    parts = _SUBJECT_DASH_SPLIT_RE.split(s, maxsplit=1)
-    if len(parts) == 2:
-        head, tail = parts[0].strip(), parts[1].strip()
+    dash_parts = _SUBJECT_DASH_SPLIT_RE.split(s, maxsplit=1)
+    if len(dash_parts) == 2:
+        head, tail = dash_parts[0].strip(), dash_parts[1].strip()
         s = tail if head.casefold() in _GENERIC_SUBJECT_PREFIXES else head
 
-    s = _SUBJECT_TRAILING_PAREN_RE.sub("", s).strip()
-    return s or raw.strip()
+    paren_match = _SUBJECT_TRAILING_PAREN_RE.match(s)
+    if paren_match:
+        head, inner = paren_match.group(1).strip(), paren_match.group(2).strip()
+        s = inner if head.casefold() in _GENERIC_SUBJECT_PREFIXES and inner else head
+
+    # A lone, unmatched trailing ")" is never meaningful content — it is a
+    # malformed SOURCE subject name missing its opening "(" (confirmed on
+    # dev: 'Social Science Geography)' sits right next to a correctly typed
+    # 'Social Science (Geography)' for the same teacher), not something this
+    # function invented. Stripping it only removes stray punctuation; it
+    # does not attempt to guess where the missing separator belongs.
+    if s.endswith(")") and "(" not in s:
+        s = s[:-1].strip()
+
+    return s.strip() or raw.strip()
 
 
 class PublicFacultyView(APIView):

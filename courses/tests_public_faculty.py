@@ -224,6 +224,39 @@ class NormalizeSubjectLabelTests(TestCase):
         self.assertEqual(normalize_subject_label("Chemistry"), "Chemistry")
         self.assertEqual(normalize_subject_label("Accountancy"), "Accountancy")
 
+    def test_important_the_parenthetical_form_of_the_generic_prefix_also_resolves(self):
+        # 🔴 The bug a first version of this fix missed: "Social Science"
+        # can prefix the real topic with a PARENTHESIS instead of a dash —
+        # "Social Science (Geography)" — and the plain trailing-paren strip
+        # discarded exactly the wrong half, leaving the useless bare
+        # "Social Science" instead of "Geography". Confirmed against dev's
+        # real data for two different teachers (Arun Thapa, David Sailo),
+        # both of whom showed a bare "Social Science" card after the first
+        # fix shipped.
+        self.assertEqual(
+            normalize_subject_label("Social Science (Geography)"), "Geography",
+        )
+        self.assertEqual(
+            normalize_subject_label("Social Science (Civics)"), "Civics",
+        )
+
+    def test_a_non_generic_parenthetical_still_keeps_the_subject_not_the_paren(self):
+        # The opposite of the case above — "Geography (Physical)" is not
+        # "Social Science (X)", so the paren is a qualifier to drop, same as
+        # the Mathematics/Hindi cases already covered.
+        self.assertEqual(
+            normalize_subject_label("Geography (Physical )"), "Geography",
+        )
+
+    def test_important_a_malformed_source_name_missing_its_opening_paren(self):
+        # A REAL, pre-existing typo in dev's catalog, confirmed by querying
+        # the row directly — not a hypothetical. The missing "(" means this
+        # cannot reliably be reunited with "Social Science (Geography)", but
+        # the stray trailing ")" must not survive into a guest-facing card.
+        label = normalize_subject_label("Social Science Geography)")
+        self.assertNotIn(")", label)
+        self.assertNotIn("(", label)
+
 
 class PublicFacultyRealWorldDedupTests(TestCase):
     """The view-level version of the same fix: a teacher whose real
