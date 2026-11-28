@@ -19,6 +19,7 @@ from .views import (
     PublicCourseCatalogView,
     PublicCourseDetailView,
     PublicCourseBySlugView,
+    PublicFacultyView,
     PublicFeaturedView,
     PublicNavMenuView,
     CourseNotifyMeView,
@@ -66,6 +67,7 @@ from .batch_progress_views import (
     BatchProgressView,
     BatchChapterCoverageView,
     MyBatchProgressView,
+    MyBatchRosterView,
 )
 # Admin academy management: subject-teacher assignment + batch CRUD.
 from .admin_academy_views import (
@@ -134,6 +136,7 @@ urlpatterns = [
     path("public/boards/",             PublicBoardListView.as_view()),
     path("public/boards/<uuid:board_id>/notify/", BoardNotifyMeView.as_view()),
     path("public/catalog/",            PublicCourseCatalogView.as_view()),
+    path("public/faculty/",            PublicFacultyView.as_view()),
     path("public/featured/",           PublicFeaturedView.as_view()),
     path("public/nav-menu/",           PublicNavMenuView.as_view()),
     path("public/by-slug/<slug:slug>/", PublicCourseBySlugView.as_view()),
@@ -148,6 +151,8 @@ urlpatterns = [
          BatchChapterCoverageView.as_view()),
     path("my-batch-progress/",
          MyBatchProgressView.as_view()),
+    path("my-batch-roster/",
+         MyBatchRosterView.as_view()),
     path("<uuid:course_id>/public/",   EnrollCourseSummaryView.as_view()),
     path("<uuid:course_id>/",          UpdateCourseView.as_view()),
     path("<uuid:course_id>/delete/",   DeleteCourseView.as_view()),
