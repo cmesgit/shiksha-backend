@@ -7,7 +7,7 @@ from .services import (
     resolve_or_create_chapter,
     teaches_subject,
 )
-from accounts.models import LearnerProfile
+from accounts.models import LearnerProfile, TeacherProfile
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -2300,6 +2300,85 @@ class PublicCourseBySlugView(APIView):
     def get(self, request, slug):
         course = get_object_or_404(_public_course_detail_queryset(), slug=slug)
         return Response(_serialize_public_course_detail(course, request))
+
+
+class PublicFacultyView(APIView):
+    """GET /courses/public/faculty/ — a guest-facing teaser list of staffed,
+    approved Academy faculty: name, subject area, class range. Nothing else.
+
+    🔴 **Never add a field here without checking it's safe for an
+    unauthenticated, anonymous audience.** `TeacherProfile` carries fields
+    that must NEVER be exposed publicly — `id_number` (Aadhaar) foremost,
+    but also phone, bio, photo, rating. This view deliberately reads only
+    `TeachingAssignment` + `User.get_full_name()`, never serializes a
+    `TeacherProfile` instance directly, and the name fallback matches
+    `accounts/views.py`'s own `tp.user.get_full_name() or tp.user.username`.
+
+    Gated on `academy_status=TRACK_APPROVED` — the same gate
+    `chat/services.py`'s directory search already uses for "may a stranger
+    see this teacher exists" — and on an ACTIVE `TeachingAssignment` with a
+    real teacher (`teacher__isnull=False` catches the SET_NULL rows noted
+    elsewhere in this codebase). A teacher who is approved but currently
+    unstaffed does not appear — there is nothing truthful to say about what
+    they teach.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        key = list_cache_key(request)
+        cached = cache.get(key)
+        if cached is not None:
+            return Response(cached)
+
+        tas = (
+            TeachingAssignment.objects
+            .filter(
+                is_active=True,
+                teacher__isnull=False,
+                teacher__teacher_profile__academy_status=TeacherProfile.TRACK_APPROVED,
+            )
+            .select_related("teacher", "subject", "subject__course")
+        )
+
+        by_teacher = {}
+        for ta in tas:
+            d = by_teacher.setdefault(ta.teacher_id, {
+                "teacher": ta.teacher, "subjects": set(), "levels": set(),
+            })
+            if ta.subject_id:
+                d["subjects"].add(ta.subject.name)
+            lvl = getattr(ta.subject.course, "class_level", None)
+            if lvl is not None:
+                d["levels"].add(lvl)
+
+        data = []
+        for d in by_teacher.values():
+            user = d["teacher"]
+            name = user.get_full_name() or user.username
+            # Capped at 3 — this is a teaser card, not a résumé, and some
+            # teachers span a dozen+ subjects (CLAUDE.md's "one English
+            # teacher held 100 subjects" case).
+            subjects = sorted(d["subjects"])[:3]
+            levels = sorted(d["levels"])
+            class_range = None
+            if levels:
+                class_range = (
+                    f"Class {levels[0]}" if len(levels) == 1
+                    else f"Class {levels[0]} to {levels[-1]}"
+                )
+            if not subjects and class_range is None:
+                # Nothing truthful to show (e.g. only coaching/no-class-level
+                # subjects with no name) — drop rather than render a blank row.
+                continue
+            data.append({
+                "name": name,
+                "subject_area": ", ".join(subjects) if subjects else None,
+                "class_range": class_range,
+            })
+        data.sort(key=lambda r: r["name"].lower())
+
+        cache.set(key, data, LIST_TTL)
+        return Response(data)
 
 
 class PublicFeaturedView(APIView):
