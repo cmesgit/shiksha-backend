@@ -465,7 +465,7 @@ class TeacherStudentsView(APIView):
             SkillSession.objects
             .filter(expert=ep)
             .exclude(status__in=[SkillSession.STATUS_CANCELLED])
-            .select_related("learner_profile")
+            .select_related("learner_profile", "listing")
             .order_by("scheduled_for")
         )
 
@@ -493,8 +493,35 @@ class TeacherStudentsView(APIView):
             noted = [s for s in sess_list if s.teacher_note]
             note = max(noted, key=lambda s: s.updated_at).teacher_note if noted else ""
 
+            # The SKILL this learner books, from their most recent session
+            # that names one. `listing` is nullable (SET_NULL on delete), so
+            # fall through to older sessions rather than reporting None the
+            # moment the newest one lost its listing.
+            #
+            # NOT ep.headline / ep.category: those are one value for the whole
+            # expert, so every row would carry the same string while looking
+            # per-learner. That is what `track` already is, and the mobile
+            # roster must not substitute it.
+            skill = ""
+            for sess in sorted(sess_list,
+                               key=lambda x: x.scheduled_for or x.created_at,
+                               reverse=True):
+                if sess.listing_id and sess.listing:
+                    skill = sess.listing.title
+                    break
+
+            # A request still awaiting this expert's answer. Needed because
+            # `next_session` is built from CONFIRMED sessions only, so a null
+            # there covers BOTH "nothing booked" and "waiting on you" — the
+            # client cannot tell them apart without this flag.
+            has_pending_request = any(
+                x.status == SkillSession.STATUS_REQUESTED for x in sess_list
+            )
+
             rows.append({
                 "learner_id":     str(learner_id),
+                "skill":          skill,
+                "has_pending_request": has_pending_request,
                 "name":           learner.display_name or learner.full_name or "Student",
                 "track":          ep.headline or (ep.category.label if ep.category_id else ""),
                 "progress":       m["progress"],
