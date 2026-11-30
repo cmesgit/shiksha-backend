@@ -257,7 +257,7 @@ fn get_grant_is_a_get_with_no_body_and_reads_the_servers_names_and_nonce() {
             "device":{"id":"d","name":"Front desk PC"},
             "capabilities":["pointer.move","keyboard.physical"],
             "request_expires_at":"2026-11-30T10:00:30Z","capture_generation":7,
-            "consent_nonce":"cn-1"}"#,
+            "consent_nonce":"cn-1","policy":{"recording":"off","broadcast":false,"as_of":"2026-11-30T10:00:00Z"}}"#,
     ));
     let mut a = new_api(http.clone());
     let g = a.get_grant("tok", "g1").unwrap();
@@ -270,6 +270,20 @@ fn get_grant_is_a_get_with_no_body_and_reads_the_servers_names_and_nonce() {
     assert_eq!(g.capabilities, ["pointer.move", "keyboard.physical"]);
     assert_eq!((g.version, g.capture_generation), (4, Some(7)));
     assert_eq!(g.consent_nonce.as_deref(), Some("cn-1"));
+    let p = g.policy.unwrap();
+    assert_eq!((p.recording.as_str(), p.broadcast), ("off", false));
+}
+
+#[test]
+fn a_malformed_policy_parses_as_absent_not_as_off() {
+    for pol in [r#""policy":{"recording":"off"}"#, r#""policy":{"broadcast":false}"#, r#""policy":"off""#, r#""policy":{"recording":1,"broadcast":false}"#] {
+        let http = FakeHttp::default();
+        http.push(ok(&format!(
+            r#"{{"id":"g1","version":1,"state":"approved","controller":{{"display_name":"A"}},"device":{{"name":"D"}},"capabilities":["pointer.move"],{pol}}}"#
+        )));
+        let mut a = new_api(http);
+        assert_eq!(a.get_grant("tok", "g1").unwrap().policy, None, "{pol}");
+    }
 }
 
 #[test]

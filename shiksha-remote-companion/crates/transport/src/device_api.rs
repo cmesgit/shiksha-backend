@@ -426,6 +426,17 @@ pub struct GrantView {
     pub capture_generation: Option<u64>,
     /// A credential: one use, short life. Hold in memory only; never log.
     pub consent_nonce: Option<String>,
+    /// The server's recording/broadcast statement (see grant-session-policy-proposal.md).
+    /// `None` means the server did not say, which the companion treats as unknown.
+    pub policy: Option<GrantPolicy>,
+}
+
+/// What the server says about recording and audience. A value the companion does not
+/// recognise is kept as-is and treated as unknown by the consumer, never guessed at.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct GrantPolicy {
+    pub recording: String,
+    pub broadcast: bool,
 }
 
 impl GrantView {
@@ -454,6 +465,12 @@ impl GrantView {
             request_expires_at: v.get("request_expires_at").and_then(Value::as_str).map(str::to_owned),
             capture_generation: v.get("capture_generation").and_then(Value::as_u64),
             consent_nonce: v.get("consent_nonce").and_then(Value::as_str).map(str::to_owned),
+            policy: v.get("policy").and_then(|p| {
+                Some(GrantPolicy {
+                    recording: p.get("recording")?.as_str()?.to_owned(),
+                    broadcast: p.get("broadcast")?.as_bool()?,
+                })
+            }),
         })
     }
 }

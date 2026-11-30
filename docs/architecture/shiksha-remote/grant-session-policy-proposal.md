@@ -17,6 +17,22 @@ is refused.** That is OD-03 working as decided, not a bug. It is also a product 
 be used. To make it usable *without* weakening OD-03, the server has to supply a signal that
 is both present and trustworthy. OD-03 itself says the signal "has not been verified".
 
+## 1a. Update, 30 Nov 2026: "no recording"
+
+The product owner's input is that Shiksha does **not record** these sessions. If that holds,
+decision D2 becomes much cheaper: `recording: "off"` can be a **server-side constant** for the
+room kinds in scope (`group`, `instant`, `private`), gated on two conditions the server can
+check without any webhook work:
+
+1. `live_recording_enabled` is **False** (it is today by default), and
+2. no egress is configured outside this codebase (an operations fact; see section 7).
+
+The egress-webhook verification in 3.2 then becomes optional hardening, not a prerequisite.
+Section 4's wording matters more, not less: "off" still cannot speak for other participants'
+own screens. The companion side is built to this shape (`policy` is read when present;
+absent or unrecognised stays *unknown* and the dialog still refuses), so the only blocker is
+the server emitting the field.
+
 ## 2. What exists today (verified in this checkout)
 
 | Fact | Where |

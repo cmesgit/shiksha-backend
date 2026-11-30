@@ -13,11 +13,6 @@ use crate::device_api::GrantView;
 pub struct Context {
     pub meeting_title: String,
     pub display_label: String,
-    /// 🔴 The grant carries no recording or broadcast indicator (see HANDOFF). Until the
-    /// contract adds one the caller can only say `Unknown`, and the dialog then refuses
-    /// to open, as the spec requires ("refuse MVP activation if policy unknown").
-    pub recording: RecordingStatus,
-    pub public_broadcast: bool,
     /// The chord that is actually registered.
     pub stop_shortcut: String,
     /// The capture generation the companion is publishing right now.
@@ -34,6 +29,11 @@ pub enum NotReady {
     /// The grant was made for a capture that is not the one being published.
     CaptureChanged { server: u64, local: u64 },
     NoCapabilities,
+    /// The server says the room is being recorded. Refused: a recording outlives the grant
+    /// (OD-03's reasoning, applied to the known-on case too; proposal decision D1).
+    RecordingOn,
+    /// The server says the room has an audience beyond its participants (OD-03).
+    Broadcast,
 }
 
 pub struct Ready {
@@ -59,6 +59,22 @@ pub fn ready_from(g: &GrantView, ctx: Context) -> Result<Ready, NotReady> {
     if g.capabilities.is_empty() {
         return Err(NotReady::NoCapabilities);
     }
+    // The server's statement, read fail-closed: absent, malformed or unrecognised is
+    // unknown, and an unknown policy makes the dialog refuse to open (OD-03).
+    let (recording, broadcast) = match &g.policy {
+        Some(p) => (
+            match p.recording.as_str() {
+                "off" => RecordingStatus::Known { recording: false },
+                "on" => return Err(NotReady::RecordingOn),
+                _ => RecordingStatus::Unknown,
+            },
+            p.broadcast,
+        ),
+        None => (RecordingStatus::Unknown, false),
+    };
+    if broadcast {
+        return Err(NotReady::Broadcast);
+    }
     Ok(Ready {
         grant_id: g.id.clone(),
         version: g.version,
@@ -73,8 +89,8 @@ pub fn ready_from(g: &GrantView, ctx: Context) -> Result<Ready, NotReady> {
             // Exactly what the owner approved in the browser. Never widened here.
             capabilities: g.capabilities.clone(),
             stop_shortcut: ctx.stop_shortcut,
-            recording: ctx.recording,
-            public_broadcast: ctx.public_broadcast,
+            recording,
+            public_broadcast: broadcast,
         },
     })
 }
@@ -82,6 +98,7 @@ pub fn ready_from(g: &GrantView, ctx: Context) -> Result<Ready, NotReady> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_api::GrantPolicy;
     use shiksha_companion_core::clock::Mono;
     use shiksha_companion_core::consent::{ConsentDialog, OpenRefusal};
 
@@ -96,15 +113,18 @@ mod tests {
             request_expires_at: None,
             capture_generation: Some(7),
             consent_nonce: Some("nonce".into()),
+            policy: Some(policy("off", false)),
         }
     }
 
-    fn ctx(recording: RecordingStatus) -> Context {
+    fn policy(recording: &str, broadcast: bool) -> GrantPolicy {
+        GrantPolicy { recording: recording.into(), broadcast }
+    }
+
+    fn ctx() -> Context {
         Context {
             meeting_title: "Maths".into(),
             display_label: "Display 1".into(),
-            recording,
-            public_broadcast: false,
             stop_shortcut: "Ctrl+Alt+Shift+F12".into(),
             local_capture_generation: 7,
         }
@@ -112,7 +132,7 @@ mod tests {
 
     #[test]
     fn an_approved_grant_becomes_a_prompt_from_the_servers_own_record() {
-        let r = ready_from(&grant(), ctx(RecordingStatus::Known { recording: false })).ok().unwrap();
+        let r = ready_from(&grant(), ctx()).ok().unwrap();
         assert_eq!(r.prompt.controller_name, "Asha Rao");
         assert_eq!(r.prompt.device_name, "Front desk PC");
         assert_eq!((r.grant_id.as_str(), r.version, r.capture_generation), ("g1", 4, 7));
@@ -120,7 +140,7 @@ mod tests {
 
     #[test]
     fn capabilities_are_exactly_what_the_server_says_was_approved() {
-        let r = ready_from(&grant(), ctx(RecordingStatus::Known { recording: false })).ok().unwrap();
+        let r = ready_from(&grant(), ctx()).ok().unwrap();
         assert_eq!(r.prompt.capabilities, ["pointer.move", "keyboard.physical"]);
     }
 
@@ -130,7 +150,7 @@ mod tests {
             let mut g = grant();
             g.state = st.into();
             assert_eq!(
-                ready_from(&g, ctx(RecordingStatus::Known { recording: false })).err(),
+                ready_from(&g, ctx()).err(),
                 Some(NotReady::NotApproved(st.into())),
                 "{st}"
             );
@@ -141,9 +161,9 @@ mod tests {
     fn a_missing_or_empty_consent_nonce_is_not_ready() {
         let mut g = grant();
         g.consent_nonce = None;
-        assert_eq!(ready_from(&g, ctx(RecordingStatus::Unknown)).err(), Some(NotReady::NoConsentNonce));
+        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::NoConsentNonce));
         g.consent_nonce = Some(String::new());
-        assert_eq!(ready_from(&g, ctx(RecordingStatus::Unknown)).err(), Some(NotReady::NoConsentNonce));
+        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::NoConsentNonce));
     }
 
     #[test]
@@ -151,31 +171,57 @@ mod tests {
         let mut g = grant();
         g.capture_generation = Some(6);
         assert_eq!(
-            ready_from(&g, ctx(RecordingStatus::Unknown)).err(),
+            ready_from(&g, ctx()).err(),
             Some(NotReady::CaptureChanged { server: 6, local: 7 })
         );
         g.capture_generation = None;
-        assert_eq!(ready_from(&g, ctx(RecordingStatus::Unknown)).err(), Some(NotReady::NoCaptureGeneration));
+        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::NoCaptureGeneration));
     }
 
     #[test]
     fn no_capabilities_is_not_ready() {
         let mut g = grant();
         g.capabilities.clear();
-        assert_eq!(ready_from(&g, ctx(RecordingStatus::Unknown)).err(), Some(NotReady::NoCapabilities));
+        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::NoCapabilities));
     }
 
     #[test]
-    fn with_recording_policy_unknown_the_dialog_will_not_open() {
-        // The contract gap, as a test: the grant has no recording flag, so today
-        // the only honest value is Unknown, and the dialog refuses.
-        let r = ready_from(&grant(), ctx(RecordingStatus::Unknown)).ok().unwrap();
+    fn no_policy_from_the_server_means_unknown_and_the_dialog_will_not_open() {
+        let mut g = grant();
+        g.policy = None;
+        let r = ready_from(&g, ctx()).ok().unwrap();
         assert_eq!(ConsentDialog::open(Mono(0), r.prompt, false).err(), Some(OpenRefusal::PolicyUnknown));
     }
 
     #[test]
-    fn with_policy_known_the_dialog_opens() {
-        let r = ready_from(&grant(), ctx(RecordingStatus::Known { recording: false })).ok().unwrap();
+    fn an_unrecognised_recording_value_is_unknown_not_off() {
+        for v in ["", "maybe", "OFF", "false", "0"] {
+            let mut g = grant();
+            g.policy = Some(policy(v, false));
+            let r = ready_from(&g, ctx()).ok().unwrap();
+            assert_eq!(r.prompt.recording, RecordingStatus::Unknown, "{v:?}");
+            assert_eq!(ConsentDialog::open(Mono(0), r.prompt, false).err(), Some(OpenRefusal::PolicyUnknown));
+        }
+    }
+
+    #[test]
+    fn recording_off_and_no_audience_opens_the_dialog() {
+        let r = ready_from(&grant(), ctx()).ok().unwrap();
+        assert_eq!(r.prompt.recording, RecordingStatus::Known { recording: false });
         assert!(ConsentDialog::open(Mono(0), r.prompt, false).is_ok());
+    }
+
+    #[test]
+    fn recording_on_is_refused_before_any_dialog() {
+        let mut g = grant();
+        g.policy = Some(policy("on", false));
+        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::RecordingOn));
+    }
+
+    #[test]
+    fn a_broadcast_is_refused_even_when_recording_is_off() {
+        let mut g = grant();
+        g.policy = Some(policy("off", true));
+        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::Broadcast));
     }
 }

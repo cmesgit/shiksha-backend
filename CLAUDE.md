@@ -13,8 +13,8 @@ windows, Stop chord, input monitor and kill-safe key release have been exercised
 real Windows hardware (T13 injected approval refused 60/60+; T09 release 5/5); see
 HANDOFF for exactly what is and is not proven. **Not built:** screen capture, the
 WebSocket client that tells the device a request is approved, and the real input adapter
-in `app`. **Open contract gap:** `Grant` carries no recording/broadcast indicator, so
-the consent dialog refuses every request until the contract adds one. Details: `evidence/companion-core.md`.
+in `app`. **Open contract gap:** the server does not yet emit `Grant.policy` (recording/broadcast;
+see `grant-session-policy-proposal.md`), so the consent dialog refuses every request. Details: `evidence/companion-core.md`.
 
 ## Known pre-existing test failures (not regressions — do not "fix" blindly)
 
