@@ -191,6 +191,25 @@ impl HoldTracker {
 /// Where hold notices go. `Err` means the helper cannot be told.
 pub trait HoldSink {
     fn notify(&mut self, m: &Msg) -> Result<(), ()>;
+    /// Is whatever releases our holds if we die still there? A sink that cannot tell
+    /// says `true`; the real one checks the helper process.
+    fn healthy(&mut self) -> bool {
+        true
+    }
+}
+
+/// Anything that can notice its cleanup helper has gone. A held key with a dead
+/// helper is held with nothing left to release it if we then die too, so the owner
+/// of the grant must end it (which releases every tracked hold) the moment this
+/// turns true.
+pub trait HelperHealth {
+    fn helper_lost(&mut self) -> bool;
+}
+
+impl<A: InputAdapter, S: HoldSink> HelperHealth for GuardedAdapter<A, S> {
+    fn helper_lost(&mut self) -> bool {
+        !self.sink.healthy()
+    }
 }
 
 /// Wraps an adapter so every hold is announced to the helper **first**, and no
@@ -311,6 +330,10 @@ impl PipeHoldSink {
 }
 
 impl HoldSink for PipeHoldSink {
+    fn healthy(&mut self) -> bool {
+        self.helper_alive()
+    }
+
     fn notify(&mut self, m: &Msg) -> Result<(), ()> {
         use std::io::Write;
         if !self.helper_alive() {
@@ -530,5 +553,44 @@ mod tests {
         let (g, _) = guarded();
         assert!(g.supports_key("KeyA"));
         assert!(!g.physically_held("ShiftLeft"));
+    }
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+    use shiksha_companion_core::adapter::FakeInputAdapter;
+
+    struct Mortal {
+        alive: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+    impl HoldSink for Mortal {
+        fn notify(&mut self, _m: &Msg) -> Result<(), ()> {
+            Ok(())
+        }
+        fn healthy(&mut self) -> bool {
+            self.alive.get()
+        }
+    }
+
+    #[test]
+    fn a_dead_helper_is_reported_and_a_live_one_is_not() {
+        let alive = std::rc::Rc::new(std::cell::Cell::new(true));
+        let mut g = GuardedAdapter::new(FakeInputAdapter::default(), Mortal { alive: alive.clone() });
+        assert!(!g.helper_lost());
+        alive.set(false);
+        assert!(g.helper_lost());
+    }
+
+    #[test]
+    fn a_sink_that_cannot_tell_counts_as_healthy() {
+        struct Blind;
+        impl HoldSink for Blind {
+            fn notify(&mut self, _m: &Msg) -> Result<(), ()> {
+                Ok(())
+            }
+        }
+        let mut g = GuardedAdapter::new(FakeInputAdapter::default(), Blind);
+        assert!(!g.helper_lost());
     }
 }

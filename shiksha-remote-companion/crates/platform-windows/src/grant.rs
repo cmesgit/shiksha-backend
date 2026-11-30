@@ -18,6 +18,7 @@
 //! 🔴 Not run: no window has ever been drawn and no hook installed. The pure part
 //! (`events`, `apply`) has tests that have compiled but not run.
 
+use crate::watchdog::HelperHealth;
 use shiksha_companion_core::adapter::InputAdapter;
 use shiksha_companion_core::clock::{Entropy, MonotonicClock};
 use shiksha_companion_core::companion::{Companion, Outbound, TransportEvent};
@@ -67,6 +68,20 @@ pub fn apply<A: InputAdapter, C: MonotonicClock, E: Entropy>(
     match ev {
         GuardEvent::StopChord | GuardEvent::StopButton => companion.sync_after_latch_stop(),
         GuardEvent::PhysicalActivity => companion.on_transport(TransportEvent::PhysicalActivity),
+    }
+}
+
+/// Poll this with the guard. If the cleanup helper has died, end the grant now: that
+/// releases every tracked key and button through the adapter while the app is still
+/// alive to do it. Without this, a held key outlives the helper and, if the app then
+/// dies too, nothing ever releases it (found on hardware, 2026-11-30).
+pub fn supervise<A: InputAdapter + HelperHealth, C: MonotonicClock, E: Entropy>(
+    companion: &mut Companion<A, C, E>,
+) -> Vec<Outbound> {
+    if companion.adapter_mut().helper_lost() {
+        companion.local_stop()
+    } else {
+        Vec::new()
     }
 }
 
