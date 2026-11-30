@@ -2457,10 +2457,13 @@ dependencies = [
  "httpdate",
  "p256",
  "reqwest",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2",
  "shiksha-companion-core",
+ "tungstenite",
 ]
 
 [[package]]
@@ -2849,6 +2852,7 @@ dependencies = [
  "log",
  "rand 0.9.5",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",

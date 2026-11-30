@@ -387,6 +387,22 @@ impl<H: Http> DeviceApi<H> {
         string(&v, "lease_jwt")
     }
 
+    /// A single-use, 30 s ticket for the device notification socket, bound to this
+    /// device's host binding. Present it only to the returned `ws_url` (see `ws::check_ws_url`).
+    pub fn ws_ticket(&mut self, access: &str, host_binding_id: &str) -> Result<WsTicket, ApiError> {
+        let v = self.call(
+            "POST",
+            "ws-ticket/",
+            Some(json!({"host_binding_id": host_binding_id})),
+            Auth::Access(access),
+        )?;
+        Ok(WsTicket {
+            ticket: string(&v, "ticket")?,
+            expires_in_s: uint(&v, "expires_in")?,
+            ws_url: string(&v, "ws_url")?,
+        })
+    }
+
     /// Fetch a grant. The device additionally receives a short-lived `consent_nonce`
     /// once the owner has approved in the browser. The server's notification
     /// (`grant.changed`) is not authority: this is what the companion believes.
@@ -408,6 +424,24 @@ impl<H: Http> DeviceApi<H> {
             Some(json!({"reason": reason, "expected_version": expected_version})),
             Auth::Access(access),
         )
+    }
+}
+
+/// A notification-socket ticket. A credential: the `Debug` output hides it.
+#[derive(PartialEq, Eq, Clone)]
+pub struct WsTicket {
+    pub ticket: String,
+    pub expires_in_s: u64,
+    pub ws_url: String,
+}
+
+impl std::fmt::Debug for WsTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WsTicket")
+            .field("ticket", &"<redacted>")
+            .field("expires_in_s", &self.expires_in_s)
+            .field("ws_url", &self.ws_url)
+            .finish()
     }
 }
 

@@ -306,6 +306,22 @@ fn a_grant_missing_the_controller_name_names_the_field() {
     assert_eq!(a.get_grant("tok", "g1").err(), Some(ApiError::BadBody("display_name")));
 }
 
+#[test]
+fn ws_ticket_posts_the_host_binding_and_never_prints_the_ticket() {
+    let http = FakeHttp::default();
+    http.push(ok(r#"{"ticket":"SECRET-TICKET","expires_in":30,"ws_url":"wss://api.shikshacom.com/ws/collaboration/v1/"}"#));
+    let mut a = new_api(http.clone());
+    let t = a.ws_ticket("tok", "hb-1").unwrap();
+    let req = &http.sent()[0];
+    assert_eq!(req.method, "POST");
+    assert!(req.url.ends_with("/ws-ticket/"), "{}", req.url);
+    let body: Value = serde_json::from_str(req.body.as_ref().unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({"host_binding_id": "hb-1"}));
+    assert_eq!((t.expires_in_s, t.ws_url.as_str()), (30, "wss://api.shikshacom.com/ws/collaboration/v1/"));
+    assert_eq!(t.ticket, "SECRET-TICKET");
+    assert!(!format!("{t:?}").contains("SECRET-TICKET"), "Debug must hide the ticket");
+}
+
 // ── Failure handling ──────────────────────────────────────────────────────
 
 #[test]
