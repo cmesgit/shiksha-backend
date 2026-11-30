@@ -61,6 +61,7 @@ CANONICAL_ORDER = [
     "faq",
     "cta",
     "ticker_band",
+    "download_app",
 ]
 
 
