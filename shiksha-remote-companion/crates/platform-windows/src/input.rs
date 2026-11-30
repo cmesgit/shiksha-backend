@@ -327,6 +327,14 @@ impl<K: InputSink, H: HeldModifiers> WindowsInput<K, H> {
         &self.sink
     }
 
+    /// Point the adapter at a different display, e.g. the one the owner just chose to
+    /// share. Only call this while no grant can inject: the core ends a grant on any
+    /// display change, so between shares is the only valid moment.
+    pub fn retarget(&mut self, display: DisplayDescriptor, virtual_desktop: Bounds) {
+        self.display = display;
+        self.virtual_desktop = virtual_desktop;
+    }
+
     /// For measuring with a real device where reading the cursor back is itself
     /// what is being tested. Leave on in production.
     pub fn set_verify_pointer(&mut self, on: bool) {
@@ -562,6 +570,17 @@ mod tests {
         let (first, second) = (calls[0][0].3, calls[1][0].3);
         assert!(first < 100, "far left, not the middle: {first}");
         assert!((32_000..33_000).contains(&second), "just left of the middle: {second}");
+    }
+
+    #[test]
+    fn retargeting_moves_the_mapping_to_the_new_display() {
+        let sink = FakeSink::default();
+        let mut a = adapter(sink.clone()); // primary, virtual desktop = primary
+        a.set_verify_pointer(false);
+        a.retarget(desc(-1920, 0, 1920, 1080), Bounds { x: -1920, y: 0, width: 3840, height: 1080 });
+        a.inject(&ev(Action::MoveTo { u: 0.0, v: 0.0 })).unwrap();
+        let x = sink.0.borrow().calls[0][0].3;
+        assert!(x < 100, "now the far-left display, not the old primary: {x}");
     }
 
     #[test]

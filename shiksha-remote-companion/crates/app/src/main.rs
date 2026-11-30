@@ -40,7 +40,10 @@ use shiksha_companion_core::secrets::{
 };
 use shiksha_companion_platform_windows::dpapi::DpapiStore;
 #[cfg(windows)]
-use shiksha_companion_platform_windows::grant::GrantKit;
+use shiksha_companion_platform_windows::display::{enumerate_displays, ensure_per_monitor_v2, virtual_desktop_bounds, Bounds, DisplayDescriptor};
+use shiksha_companion_platform_windows::grant::{supervise, GrantKit};
+use shiksha_companion_platform_windows::input::{Win32Sink, WindowsInput};
+use shiksha_companion_platform_windows::watchdog::{GuardedAdapter, HelperHealth, PipeHoldSink};
 use shiksha_companion_platform_windows::provenance::PhysicalState;
 use shiksha_companion_transport::device_api::{ApiConfig, DeviceApi, Proofs};
 use shiksha_companion_transport::entropy::OsEntropy;
@@ -56,20 +59,87 @@ const WORKER_PERIOD: Duration = Duration::from_millis(500);
 /// Device worker HTTP timeout. Long is fine: it never carries a lease.
 const DEVICE_HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Stand-in until the Windows adapter (RC-013) exists. Failing closed is the
-/// point: a build that forgets to wire a real adapter injects nothing.
-struct RefusingAdapter;
+type RealInput = GuardedAdapter<WindowsInput<Win32Sink, Arc<PhysicalState>>, PipeHoldSink>;
 
-impl InputAdapter for RefusingAdapter {
-    fn supports_key(&self, _code: &str) -> bool {
-        false
+/// The one input adapter the companion owns. Failing closed is the point: if anything
+/// the real adapter needs is missing, `Unavailable` refuses every call, so a machine
+/// that cannot do this safely injects nothing.
+enum AppInput {
+    Real(RealInput),
+    Unavailable(&'static str),
+}
+
+impl InputAdapter for AppInput {
+    fn supports_key(&self, code: &str) -> bool {
+        match self {
+            AppInput::Real(r) => r.supports_key(code),
+            AppInput::Unavailable(_) => false,
+        }
     }
-    fn inject(&mut self, _event: &ValidatedEvent) -> Result<(), AdapterError> {
-        Err(AdapterError("no_os_adapter_until_rc013"))
+    fn inject(&mut self, event: &ValidatedEvent) -> Result<(), AdapterError> {
+        match self {
+            AppInput::Real(r) => r.inject(event),
+            AppInput::Unavailable(why) => Err(AdapterError(why)),
+        }
     }
-    fn release(&mut self, _what: &Release) -> Result<(), AdapterError> {
-        Ok(())
+    fn release(&mut self, what: &Release) -> Result<(), AdapterError> {
+        match self {
+            AppInput::Real(r) => r.release(what),
+            AppInput::Unavailable(_) => Ok(()),
+        }
     }
+    fn physically_held(&self, code: &str) -> bool {
+        match self {
+            AppInput::Real(r) => r.physically_held(code),
+            AppInput::Unavailable(_) => false,
+        }
+    }
+}
+
+impl HelperHealth for AppInput {
+    fn helper_lost(&mut self) -> bool {
+        match self {
+            AppInput::Real(r) => r.helper_lost(),
+            AppInput::Unavailable(_) => false,
+        }
+    }
+}
+
+impl AppInput {
+    /// For the share flow, when the owner picks a display. Only between shares.
+    #[allow(dead_code)]
+    fn retarget(&mut self, display: DisplayDescriptor, virtual_desktop: Bounds) {
+        if let AppInput::Real(r) = self {
+            r.inner_mut().retarget(display, virtual_desktop);
+        }
+    }
+}
+
+fn build_input(physical: Arc<PhysicalState>) -> AppInput {
+    // Pointer coordinates are only meaningful under per-monitor DPI awareness.
+    if ensure_per_monitor_v2().is_err() {
+        return AppInput::Unavailable("dpi_awareness");
+    }
+    let displays = match enumerate_displays() {
+        Ok(d) if !d.is_empty() => d,
+        _ => return AppInput::Unavailable("no_display"),
+    };
+    // A starting point only: the owner's choice at share time retargets it.
+    let first = displays.iter().find(|d| d.primary).unwrap_or(&displays[0]).clone();
+    // The cleanup helper lives next to this executable. No helper, no holds, no control.
+    let helper = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("shiksha-companion-watchdog.exe")))
+        .filter(|p| p.exists());
+    let Some(helper) = helper else { return AppInput::Unavailable("no_helper") };
+    let sink = match PipeHoldSink::spawn(&helper) {
+        Ok(s) => s,
+        Err(_) => return AppInput::Unavailable("helper_failed"),
+    };
+    AppInput::Real(GuardedAdapter::new(
+        WindowsInput::new(Win32Sink, physical, first, virtual_desktop_bounds()),
+        sink,
+    ))
 }
 
 /// Console consent, **for development only**. A keyboard answer on the console
@@ -220,14 +290,21 @@ fn run() -> Result<(), String> {
         eprintln!("Emergency Stop chord unavailable (not running on Windows): remote control will not be offered.");
         None
     };
+    let input = build_input(physical.clone());
+    let input_ok = !matches!(input, AppInput::Unavailable(_));
+    if let AppInput::Unavailable(why) = &input {
+        eprintln!("Input adapter unavailable ({why}): remote control will not be offered.");
+    }
     let mut companion = Companion::new(
-        RefusingAdapter,
+        input,
         clock,
         OsEntropy,
         latch,
         DeviceIdentity { device_id: String::new(), key_thumbprint: String::new() },
     );
-    companion.set_emergency_stop_ready(kit.is_some());
+    // Stop is only "ready" if there is also something safe to stop: a real adapter with
+    // its cleanup helper. Core refuses every activation while this is false.
+    companion.set_emergency_stop_ready(kit.is_some() && input_ok);
     let driver = Arc::new(Mutex::new(Driver::new(companion)));
 
     // Watchdog: independent of every network thread. It also notices the Stop
@@ -241,6 +318,8 @@ fn run() -> Result<(), String> {
                 thread::sleep(WATCHDOG_PERIOD);
                 let mut d = lock_driver(&driver);
                 let _ = d.tick();
+                // A dead cleanup helper ends the grant, which releases every held key.
+                let _ = supervise(d.companion_mut());
                 // Keeps `kit` referenced when the Windows-only check below is
                 // compiled out, so the closure still needs to capture it.
                 let _ = &kit;
@@ -264,7 +343,7 @@ fn run() -> Result<(), String> {
         disabled: Arc::new(AtomicBool::new(false)),
     };
 
-    println!("shiksha-companion running: refresh + heartbeat only. No room joined, no OS input adapter (RC-013/014).");
+    println!("shiksha-companion running: refresh + heartbeat only. No room joined; nothing asks for control yet.");
     loop {
         worker.step();
         if let Some(why) = creds.lock().ok().and_then(|c| c.needs_pairing().cloned()) {

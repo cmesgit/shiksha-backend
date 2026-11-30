@@ -226,6 +226,9 @@ impl<A: InputAdapter, S: HoldSink> GuardedAdapter<A, S> {
     pub fn inner(&self) -> &A {
         &self.inner
     }
+    pub fn inner_mut(&mut self) -> &mut A {
+        &mut self.inner
+    }
     pub fn sink(&self) -> &S {
         &self.sink
     }
