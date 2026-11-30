@@ -830,6 +830,20 @@ class TeacherProfileView(APIView):
             "name": f"{profile.first_name} {profile.last_name}".strip(),
             "gender": profile.gender or "",
             "photo": photo_url,
+            # These five, plus the four below, mirror everything `patch()`
+            # above accepts in PROFILE_FIELDS. They were missing here even
+            # though StudentProfileView's sibling GET already returns its own
+            # full PATCH-able set — an editor built against this response
+            # would see blank inputs for a name/phone/dob/address that are
+            # NOT actually blank, and saving would silently wipe them.
+            "first_name": profile.first_name or "",
+            "last_name": profile.last_name or "",
+            "phone": profile.phone or "",
+            "date_of_birth": profile.date_of_birth,
+            "state": profile.state or "",
+            "district": profile.district or "",
+            "city_town": profile.city_town or "",
+            "pin_code": profile.pin_code or "",
             "bio": tp.bio if tp else "",
             "highest_degree": tp.get_highest_degree_display() if tp and tp.highest_degree else "",
             "field_of_study": tp.field_of_study if tp else "",
