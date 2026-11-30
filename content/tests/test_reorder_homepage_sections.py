@@ -46,7 +46,10 @@ class ReorderHomepageSectionsTests(TestCase):
 
     def test_applies_canonical_order(self):
         run()
-        self.assertEqual(current_order(), CANONICAL_ORDER)
+        # self.legacy deliberately omits sections newer than this fixture
+        # (e.g. download_app) — they were never created here, so the command
+        # correctly has no row to reorder for them.
+        self.assertEqual(current_order(), [s for s in CANONICAL_ORDER if s in self.legacy])
 
     def test_dry_run_writes_nothing(self):
         before = current_order()
@@ -86,7 +89,8 @@ class ReorderHomepageSectionsTests(TestCase):
         order = current_order()
         self.assertEqual(len(order), len(self.legacy) + 1)
         self.assertEqual(order[-1], "courses_hero")
-        self.assertEqual(order[: len(CANONICAL_ORDER)], CANONICAL_ORDER)
+        expected = [s for s in CANONICAL_ORDER if s in self.legacy]
+        self.assertEqual(order[: len(expected)], expected)
 
     def test_missing_row_is_reported_and_skipped(self):
         HomeSectionOrder.objects.filter(section="ticker_band").delete()
@@ -94,7 +98,10 @@ class ReorderHomepageSectionsTests(TestCase):
         output = run()
 
         self.assertIn("ticker_band", output)
-        self.assertEqual(current_order(), [s for s in CANONICAL_ORDER if s != "ticker_band"])
+        self.assertEqual(
+            current_order(),
+            [s for s in CANONICAL_ORDER if s in self.legacy and s != "ticker_band"],
+        )
 
     def test_empty_table_is_a_no_op(self):
         HomeSectionOrder.objects.all().delete()
