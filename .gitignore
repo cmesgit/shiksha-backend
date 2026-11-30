@@ -40,6 +40,16 @@ __pycache__/
 token.json
 credentials.json
 
+# Service-account keys. `secrets/firebase-adminsdk.json` is a LIVE GCP
+# service-account private key, present on both deploy boxes at mode 600 and
+# loaded by the push-notification code. PUSH_DEPLOY.md already asserted it was
+# "gitignored" — it was not, and `git check-ignore secrets/` exited 1 against
+# this file until the rule below was added. The directory is untracked, so a
+# single `git add -A` would have committed the private key and published it to
+# GitHub. Ignore the whole directory, not one filename: the next key dropped
+# in beside it must be covered by default rather than by someone remembering.
+secrets/
+
 # OS files
 .DS_Store
 

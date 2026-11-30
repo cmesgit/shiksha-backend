@@ -164,6 +164,24 @@ class LiveSessionConsumer(AsyncWebsocketConsumer):
         # Session creator / assigned teacher
         if str(session.created_by_id) == str(user.id):
             return True
+
+        # Removed by the teacher → no socket either.
+        #
+        # The REST join path refuses to mint a token for a removed user
+        # (livestream/views.py, the LiveSessionRemoval check), but this gate
+        # never consulted that table — so an ejected student reconnected the
+        # socket and still received chat_history, every live chat_message and
+        # session_update frame, AND could keep posting into the class through
+        # handle_chat. The teacher's UI said "Removed from the class."
+        #
+        # Checked after the teacher branches so a mis-click cannot lock a
+        # substitute teacher out of their own room, matching the exemption the
+        # REST path already makes.
+        from livestream.models import LiveSessionRemoval
+        if LiveSessionRemoval.objects.filter(
+            session=session, user=user, revoked_at__isnull=True,
+        ).exists():
+            return False
         try:
             from courses.services import teaches_subject
             if user.has_role("TEACHER") and teaches_subject(user, session.subject):

@@ -1382,6 +1382,24 @@ def group_session_preflight(request, session_id):
     except GroupSession.DoesNotExist:
         return Response({"error": "Session not found."}, status=404)
 
+    # This was the ONE read endpoint on a GroupSession with no access check —
+    # `group_session_detail` (:949), `hide_group_session_for_me` (:1047) and
+    # `group_session_summary` (:2178) all call `_can_view`, this one did not.
+    #
+    # It is not a thin "is this room joinable" probe: the response embeds
+    # GroupSessionDetailSerializer, whose `invites` field emits every
+    # invitee's real name and student_id, plus the host's name and whether
+    # they are currently in the room. So any authenticated account that
+    # learned a SCHEDULED session's UUID got the full roster of a session it
+    # had nothing to do with, and a presence oracle on the host.
+    #
+    # Instant rooms are unaffected: InstantCollaborationPolicy.can_view
+    # returns True by design, because for those the link IS the credential
+    # (group_session_policy.py:74-77). Only scheduled sessions tighten, to
+    # host / invited teacher / invitee — the same set every sibling allows.
+    if not _can_view(session, request.user):
+        return Response({"error": "Session not found."}, status=404)
+
     ent = live_rules.entitlement(request.user, session)
     lim = live_rules.limits(session)
     lim["participants_now"] = session.active_connections or 0
@@ -1502,12 +1520,40 @@ def _chat_participant_check(session, user):
     A user may chat in a group-session room iff:
       * they are the host, OR
       * they have an 'accepted' invite, OR
-      * it's an instant meeting (anyone with the link is a participant).
+      * it's an instant meeting AND the lobby has not denied them.
+
+    That last clause used to be an unconditional "instant meetings are open to
+    anyone with the link". For an `admit_mode == "open"` room that is still
+    true — but instant rooms are CREATED with `admit_mode="lobby"`, and for
+    those the lobby is the ONLY access control there is; it was enforced in
+    `join_group_session` and nowhere else.
+
+    Every caller of this function therefore leaked: `group_session_chat_messages`
+    (read the whole live chat), `send_group_session_chat_message` (post into
+    the room), the notes endpoints, and — via `consumers.py` — the chat
+    WebSocket, whose accept path also increments `active_connections`, the
+    counter the capacity check and idle-expiry both read. So a user the host
+    had explicitly DENIED could still read and write the room's chat and open
+    sockets until the room reported itself full to genuine joiners.
+
+    The consumer's own docstring records this exact attack being closed for
+    anonymous users; the instant-room shortcut re-opened it for denied
+    authenticated ones.
     """
     if session.host_id == user.id:
         return True, None
     if getattr(session, "session_type", "") == "instant":
-        return True, None
+        if session.admit_mode != "lobby":
+            return True, None
+        # Mirror join_group_session's rule exactly: admitted means admitted.
+        # A missing row is someone who never knocked, which is the same
+        # answer as pending — not yet in the room.
+        if session.join_requests.filter(user=user, status="admitted").exists():
+            return True, None
+        return False, Response(
+            {"error": "Not a participant."},
+            status=http_status.HTTP_403_FORBIDDEN,
+        )
     invite = session.invites.filter(user=user).first()
     if invite and invite.status == "accepted":
         return True, None

@@ -1,4 +1,5 @@
 import json
+import uuid
 from django.conf import settings
 from .serializers import (
     LiveSessionCreateSerializer,
@@ -704,9 +705,9 @@ def mute_live_participant(request, session_id):
     if not _teacher_may_control(user, session):
         return Response({"detail": "Not assigned to this subject."}, status=403)
 
-    target_id = request.data.get("user_id")
-    if not target_id:
-        return Response({"detail": "user_id is required."}, status=400)
+    target_id, err = _clean_target_id(request.data.get("user_id"))
+    if err:
+        return err
     if str(target_id) == str(user.id):
         return Response({"detail": "You cannot mute yourself here."}, status=400)
 
@@ -752,9 +753,9 @@ def remove_live_participant(request, session_id):
     if not _teacher_may_control(user, session):
         return Response({"detail": "Not assigned to this subject."}, status=403)
 
-    target_id = request.data.get("user_id")
-    if not target_id:
-        return Response({"detail": "user_id is required."}, status=400)
+    target_id, err = _clean_target_id(request.data.get("user_id"))
+    if err:
+        return err
     if str(target_id) == str(user.id):
         return Response({"detail": "You cannot remove yourself from your own "
                                    "class — use End instead."}, status=400)
@@ -811,9 +812,9 @@ def readmit_live_participant(request, session_id):
     if not _teacher_may_control(user, session):
         return Response({"detail": "Not assigned to this subject."}, status=403)
 
-    target_id = request.data.get("user_id")
-    if not target_id:
-        return Response({"detail": "user_id is required."}, status=400)
+    target_id, err = _clean_target_id(request.data.get("user_id"))
+    if err:
+        return err
 
     updated = LiveSessionRemoval.objects.filter(
         session=session, user_id=target_id, revoked_at__isnull=True,
@@ -826,6 +827,33 @@ def readmit_live_participant(request, session_id):
 def _user_or_none(user_id):
     from django.contrib.auth import get_user_model
     return get_user_model().objects.filter(id=user_id).first()
+
+
+def _clean_target_id(raw):
+    """Validate a moderation target's `user_id`, returning (id_str, error).
+
+    `User.id` is a UUIDField, so an arbitrary string reaching any of
+    `LiveSessionRemoval.objects.filter(user_id=...)`,
+    `.update_or_create(user_id=...)` or `_moderation_identities`' interval
+    query raises Django's ValidationError — which DRF does not translate, so
+    the three moderation endpoints returned a 500 on malformed input. A
+    syntactically valid UUID for a user who does not exist was worse on the
+    remove path: the FK made it an IntegrityError, also a 500, and the
+    truthiness check above cannot catch either.
+
+    Existence is checked too, so a teacher cannot pre-create a removal row
+    against an arbitrary account id — the previous code happily barred any
+    user on the platform, present in the class or not.
+    """
+    if not raw:
+        return None, Response({"detail": "user_id is required."}, status=400)
+    try:
+        target_id = str(uuid.UUID(str(raw)))
+    except (ValueError, AttributeError, TypeError):
+        return None, Response({"detail": "user_id must be a valid id."}, status=400)
+    if _user_or_none(target_id) is None:
+        return None, Response({"detail": "No such participant."}, status=404)
+    return target_id, None
 
 
 # =========================
