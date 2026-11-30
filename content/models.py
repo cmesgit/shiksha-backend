@@ -1005,6 +1005,11 @@ class HomeSection(models.TextChoices):
     # so it is in LIST_CONTENT_ELSEWHERE below rather than
     # SECTIONS_WITH_LIST_ITEMS.
     TICKER_BAND = "ticker_band", "Homepage ticker band"
+    # The Android-app promo band (QR code + direct APK link — there is no
+    # Play Store listing yet, see shikshacom_app/store_assets/). Block-only,
+    # same shape as CTA/HERO (no HomeListItem rows), so it is not in
+    # SECTIONS_WITH_LIST_ITEMS below.
+    DOWNLOAD_APP = "download_app", "Get the app"
 
 
 HOMEPAGE_SECTIONS = [
@@ -1012,6 +1017,7 @@ HOMEPAGE_SECTIONS = [
     HomeSection.FEATURED_COURSES, HomeSection.BROWSE_CATEGORIES,
     HomeSection.RESOURCES, HomeSection.WHY_CHOOSE, HomeSection.WHY_SHIKSHA,
     HomeSection.FAQ, HomeSection.CTA, HomeSection.TICKER_BAND,
+    HomeSection.DOWNLOAD_APP,
 ]  # excludes COURSES_HERO — matches ShikshaHome.jsx's DEFAULT_ORDER exactly;
    # HomeSectionOrder's seed migration uses this list, so this order is what a
    # FRESH database gets. It does NOT touch a database that has already been
