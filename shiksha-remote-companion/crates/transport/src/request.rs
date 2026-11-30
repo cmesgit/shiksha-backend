@@ -25,8 +25,8 @@ pub enum NotReady {
     /// the rest are not for activating.
     NotApproved(String),
     NoConsentNonce,
-    NoCaptureGeneration,
-    /// The grant was made for a capture that is not the one being published.
+    /// The server recorded a capture generation and it is not the one being published.
+    /// (An approved grant has none yet: the companion supplies it at activation.)
     CaptureChanged { server: u64, local: u64 },
     NoCapabilities,
     /// The server says the room is being recorded. Refused: a recording outlives the grant
@@ -52,9 +52,13 @@ pub fn ready_from(g: &GrantView, ctx: Context) -> Result<Ready, NotReady> {
         Some(n) if !n.is_empty() => n.to_string(),
         _ => return Err(NotReady::NoConsentNonce),
     };
-    let server_gen = g.capture_generation.ok_or(NotReady::NoCaptureGeneration)?;
-    if server_gen != ctx.local_capture_generation {
-        return Err(NotReady::CaptureChanged { server: server_gen, local: ctx.local_capture_generation });
+    // 🔴 An approved grant has `capture_generation: null`: the server learns it from the
+    // companion's activate request. Requiring it here refused every real request (found by
+    // parsing real server output). If the server *did* record one, it must match ours.
+    if let Some(server) = g.capture_generation {
+        if server != ctx.local_capture_generation {
+            return Err(NotReady::CaptureChanged { server, local: ctx.local_capture_generation });
+        }
     }
     if g.capabilities.is_empty() {
         return Err(NotReady::NoCapabilities);
@@ -79,7 +83,7 @@ pub fn ready_from(g: &GrantView, ctx: Context) -> Result<Ready, NotReady> {
         grant_id: g.id.clone(),
         version: g.version,
         consent_nonce: nonce,
-        capture_generation: server_gen,
+        capture_generation: ctx.local_capture_generation,
         prompt: ControlPrompt {
             controller_name: g.controller_name.clone(),
             controller_context: String::new(),
@@ -174,8 +178,10 @@ mod tests {
             ready_from(&g, ctx()).err(),
             Some(NotReady::CaptureChanged { server: 6, local: 7 })
         );
+        // None is normal for an approved grant: the companion supplies it at activation.
         g.capture_generation = None;
-        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::NoCaptureGeneration));
+        let r = ready_from(&g, ctx()).ok().unwrap();
+        assert_eq!(r.capture_generation, 7, "the local generation is what gets activated with");
     }
 
     #[test]

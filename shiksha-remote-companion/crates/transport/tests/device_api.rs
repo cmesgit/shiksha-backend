@@ -322,6 +322,86 @@ fn ws_ticket_posts_the_host_binding_and_never_prints_the_ticket() {
     assert!(!format!("{t:?}").contains("SECRET-TICKET"), "Debug must hide the ticket");
 }
 
+// ── Real server output ────────────────────────────────────────────────────
+// These three files were produced by the Django serializers and routes themselves
+// (sessions_app, 2026-11-30), not written by hand: the parsers are tested against what
+// the server actually sends. Regenerate them if the contract changes.
+
+const REAL_GRANT: &str = include_str!("fixtures/server/grant_approved_device_read.json");
+const REAL_HEARTBEAT: &str = include_str!("fixtures/server/heartbeat_with_pending.json");
+const REAL_BINDING: &str = include_str!("fixtures/server/host_binding_device_view.json");
+
+#[test]
+fn a_real_approved_grant_parses_and_is_askable() {
+    use shiksha_companion_core::clock::Mono;
+    use shiksha_companion_core::consent::ConsentDialog;
+    use shiksha_companion_transport::request::{ready_from, Context};
+
+    let http = FakeHttp::default();
+    http.push(ok(REAL_GRANT));
+    let mut a = new_api(http);
+    let g = a.get_grant("tok", "any").unwrap();
+    assert_eq!((g.state.as_str(), g.version), ("approved", 2));
+    assert_eq!(g.capabilities, ["pointer.move"]);
+    assert_eq!(g.capture_generation, None, "an approved grant has none yet");
+    assert!(g.consent_nonce.as_deref().is_some_and(|n| n.len() >= 16));
+    let p = g.policy.clone().unwrap();
+    assert_eq!((p.recording.as_str(), p.broadcast), ("off", false));
+
+    // And the companion can build and open its prompt from it: the end of the seam.
+    let ready = ready_from(
+        &g,
+        Context {
+            meeting_title: "Maths".into(),
+            display_label: "Display 1".into(),
+            stop_shortcut: "Ctrl+Alt+Shift+F12".into(),
+            local_capture_generation: 3,
+        },
+    )
+    .ok()
+    .expect("a real approved grant must be askable");
+    assert_eq!(ready.capture_generation, 3);
+    assert!(ConsentDialog::open(Mono(0), ready.prompt, false).is_ok());
+}
+
+#[test]
+fn a_real_heartbeat_with_a_pending_binding_parses() {
+    let http = FakeHttp::default();
+    http.push(ok(REAL_HEARTBEAT));
+    let mut a = new_api(http);
+    let h = a.heartbeat("tok", "0.1.0", 1, 1, false).unwrap();
+    let p = h.pending_host_binding.expect("pending");
+    assert_eq!((p.session_kind.as_str(), p.room_label.as_str(), p.owner_name.as_str()), ("group", "Topic", "rc6student"));
+    assert!(!p.id.is_empty() && p.expires_at.ends_with("+00:00"));
+    assert!(!h.disabled);
+}
+
+#[test]
+fn a_heartbeat_with_nothing_pending_or_a_malformed_value_offers_no_share() {
+    for body in [
+        r#"{"server_time":"t","minimum_version":"","disabled":false,"pending_host_binding":null}"#,
+        r#"{"server_time":"t","minimum_version":"","disabled":false}"#,
+        r#"{"server_time":"t","minimum_version":"","disabled":false,"pending_host_binding":"x"}"#,
+        r#"{"server_time":"t","minimum_version":"","disabled":false,"pending_host_binding":{"id":"","session":{"kind":"group","id":"s"},"expires_at":"e"}}"#,
+        r#"{"server_time":"t","minimum_version":"","disabled":false,"pending_host_binding":{"id":"i","expires_at":"e"}}"#,
+    ] {
+        let http = FakeHttp::default();
+        http.push(ok(body));
+        let mut a = new_api(http);
+        assert_eq!(a.heartbeat("tok", "v", 1, 1, false).unwrap().pending_host_binding, None, "{body}");
+    }
+}
+
+#[test]
+fn a_real_device_binding_view_parses_with_its_label_and_a_null_identity() {
+    let http = FakeHttp::default();
+    http.push(ok(REAL_BINDING));
+    let mut a = new_api(http);
+    let v = a.get_host_binding("tok", "any").unwrap();
+    assert_eq!((v.state.as_str(), v.session_kind.as_str(), v.room_label.as_str()), ("awaiting_local_share", "group", "Topic"));
+    assert_eq!(v.identity, None, "not assigned until the device shares");
+}
+
 // ── Failure handling ──────────────────────────────────────────────────────
 
 #[test]

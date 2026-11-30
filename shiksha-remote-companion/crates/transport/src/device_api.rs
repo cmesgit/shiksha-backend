@@ -284,6 +284,7 @@ impl<H: Http> DeviceApi<H> {
             server_time: string(&v, "server_time")?,
             minimum_version: v.get("minimum_version").and_then(Value::as_str).unwrap_or("").to_string(),
             disabled: v.get("disabled").and_then(Value::as_bool).unwrap_or(false),
+            pending_host_binding: v.get("pending_host_binding").and_then(PendingHostBinding::from_json),
         })
     }
 
@@ -415,6 +416,7 @@ impl<H: Http> DeviceApi<H> {
             session_kind: session("kind")?,
             session_id: session("id")?,
             identity: v.get("identity").and_then(Value::as_str).map(str::to_owned),
+            room_label: v.get("room_label").and_then(Value::as_str).unwrap_or("").to_owned(),
         })
     }
 
@@ -456,6 +458,8 @@ pub struct HostBindingView {
     pub session_kind: String,
     pub session_id: String,
     pub identity: Option<String>,
+    /// What the owner calls the room. Empty if the server sent none.
+    pub room_label: String,
 }
 
 /// A notification-socket ticket. A credential: the `Debug` output hides it.
@@ -578,6 +582,36 @@ pub struct Heartbeat {
     pub minimum_version: String,
     /// Server kill switch. A companion that sees this must stop sharing.
     pub disabled: bool,
+    /// The owner's browser asked this device to share. Information only: sharing still
+    /// needs the owner's physical confirmation here. `None` also covers a malformed value,
+    /// so a garbled reply can never start a share.
+    pub pending_host_binding: Option<PendingHostBinding>,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct PendingHostBinding {
+    pub id: String,
+    pub session_kind: String,
+    pub session_id: String,
+    /// What the owner calls the room, for the confirmation dialog. May be empty.
+    pub room_label: String,
+    pub owner_name: String,
+    pub expires_at: String,
+}
+
+impl PendingHostBinding {
+    fn from_json(v: &Value) -> Option<Self> {
+        let s = |o: &Value, k: &str| o.get(k).and_then(Value::as_str).map(str::to_owned);
+        let session = v.get("session")?;
+        Some(Self {
+            id: s(v, "id").filter(|i| !i.is_empty())?,
+            session_kind: s(session, "kind")?,
+            session_id: s(session, "id")?,
+            room_label: s(v, "room_label").unwrap_or_default(),
+            owner_name: v.get("owner").and_then(|o| s(o, "display_name")).unwrap_or_default(),
+            expires_at: s(v, "expires_at")?,
+        })
+    }
 }
 
 #[derive(PartialEq, Eq)]
