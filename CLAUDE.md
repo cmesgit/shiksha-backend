@@ -6,12 +6,15 @@ Teacher/peer remote desktop control. Code and the 57-doc spec pack live on
 `docs/shiksha-remote-plan-on-dev` (and a lagging `-on-main`), **not** on
 `main`/`dev`; no PR, no review gate — trust `git log` over this paragraph.
 Start with `docs/architecture/shiksha-remote/HANDOFF.md` (§3 status, §5 next)
-and `ONBOARDING.md`. As of 26 Nov 2026: RC-001–011 done; **RC-012 part 1**
-(`shiksha-remote-companion/`, Rust) is written — `core` type-checks, but **no
-test has been executed** and `transport`/`app` have never been compiled,
-because that Windows machine blocks unsigned executables. Next: run
-`cargo test --workspace` somewhere that can, mutation-check, then LiveKit/DPoP
-wiring. Details: `evidence/companion-core.md`.
+and `ONBOARDING.md`. As of 30 Nov 2026: RC-001–011 done; **RC-012–014
+(`shiksha-remote-companion/`, Rust)** are written and the whole workspace builds and
+tests green (core 191, transport 46, platform-windows 91). Native consent/status
+windows, Stop chord, input monitor and kill-safe key release have been exercised on
+real Windows hardware (T13 injected approval refused 60/60+; T09 release 5/5); see
+HANDOFF for exactly what is and is not proven. **Not built:** screen capture, the
+WebSocket client that tells the device a request is approved, and the real input adapter
+in `app`. **Open contract gap:** `Grant` carries no recording/broadcast indicator, so
+the consent dialog refuses every request until the contract adds one. Details: `evidence/companion-core.md`.
 
 ## Known pre-existing test failures (not regressions — do not "fix" blindly)
 

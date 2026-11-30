@@ -387,6 +387,14 @@ impl<H: Http> DeviceApi<H> {
         string(&v, "lease_jwt")
     }
 
+    /// Fetch a grant. The device additionally receives a short-lived `consent_nonce`
+    /// once the owner has approved in the browser. The server's notification
+    /// (`grant.changed`) is not authority: this is what the companion believes.
+    pub fn get_grant(&mut self, access: &str, grant_id: &str) -> Result<GrantView, ApiError> {
+        let v = self.call("GET", &format!("grants/{grant_id}/"), None, Auth::Access(access))?;
+        GrantView::from_json(&v)
+    }
+
     pub fn terminate(
         &mut self,
         access: &str,
@@ -400,6 +408,53 @@ impl<H: Http> DeviceApi<H> {
             Some(json!({"reason": reason, "expected_version": expected_version})),
             Auth::Access(access),
         )
+    }
+}
+
+/// The parts of a `Grant` the companion acts on. Names come from the server's own
+/// records (`controller.display_name`, `device.name`), never from anything the
+/// controller typed.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct GrantView {
+    pub id: String,
+    pub version: u64,
+    pub state: String,
+    pub controller_name: String,
+    pub device_name: String,
+    pub capabilities: Vec<String>,
+    pub request_expires_at: Option<String>,
+    pub capture_generation: Option<u64>,
+    /// A credential: one use, short life. Hold in memory only; never log.
+    pub consent_nonce: Option<String>,
+}
+
+impl GrantView {
+    pub fn from_json(v: &Value) -> Result<Self, ApiError> {
+        let nested = |outer: &str, inner: &'static str| -> Result<String, ApiError> {
+            v.get(outer)
+                .and_then(|o| o.get(inner))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or(ApiError::BadBody(inner))
+        };
+        let capabilities = v
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .ok_or(ApiError::BadBody("capabilities"))?
+            .iter()
+            .map(|c| c.as_str().map(str::to_owned).ok_or(ApiError::BadBody("capabilities")))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            id: string(v, "id")?,
+            version: uint(v, "version")?,
+            state: string(v, "state")?,
+            controller_name: nested("controller", "display_name")?,
+            device_name: nested("device", "name")?,
+            capabilities,
+            request_expires_at: v.get("request_expires_at").and_then(Value::as_str).map(str::to_owned),
+            capture_generation: v.get("capture_generation").and_then(Value::as_u64),
+            consent_nonce: v.get("consent_nonce").and_then(Value::as_str).map(str::to_owned),
+        })
     }
 }
 

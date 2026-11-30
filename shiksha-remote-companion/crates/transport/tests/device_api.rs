@@ -247,6 +247,51 @@ fn activate_carries_the_lease_nonce_and_the_local_confirmation() {
     assert_eq!(body["expected_version"], 3);
 }
 
+#[test]
+fn get_grant_is_a_get_with_no_body_and_reads_the_servers_names_and_nonce() {
+    let http = FakeHttp::default();
+    http.push(ok(
+        r#"{"id":"g1","version":4,"state":"approved","session":{"kind":"group","id":"s"},
+            "controller":{"user_id":"u","display_name":"Asha Rao"},
+            "target":{"user_id":"t","display_name":"Owner"},
+            "device":{"id":"d","name":"Front desk PC"},
+            "capabilities":["pointer.move","keyboard.physical"],
+            "request_expires_at":"2026-11-30T10:00:30Z","capture_generation":7,
+            "consent_nonce":"cn-1"}"#,
+    ));
+    let mut a = new_api(http.clone());
+    let g = a.get_grant("tok", "g1").unwrap();
+    let req = &http.sent()[0];
+    assert_eq!(req.method, "GET");
+    assert!(req.url.ends_with("/grants/g1/"), "{}", req.url);
+    assert!(req.body.is_none());
+    assert_eq!(g.controller_name, "Asha Rao");
+    assert_eq!(g.device_name, "Front desk PC");
+    assert_eq!(g.capabilities, ["pointer.move", "keyboard.physical"]);
+    assert_eq!((g.version, g.capture_generation), (4, Some(7)));
+    assert_eq!(g.consent_nonce.as_deref(), Some("cn-1"));
+}
+
+#[test]
+fn a_grant_without_the_nonce_parses_with_none_not_an_error() {
+    let http = FakeHttp::default();
+    http.push(ok(
+        r#"{"id":"g1","version":1,"state":"requested","controller":{"display_name":"A"},
+            "device":{"name":"D"},"capabilities":[]}"#,
+    ));
+    let mut a = new_api(http);
+    let g = a.get_grant("tok", "g1").unwrap();
+    assert_eq!((g.consent_nonce, g.capture_generation), (None, None));
+}
+
+#[test]
+fn a_grant_missing_the_controller_name_names_the_field() {
+    let http = FakeHttp::default();
+    http.push(ok(r#"{"id":"g1","version":1,"state":"approved","controller":{},"device":{"name":"D"},"capabilities":[]}"#));
+    let mut a = new_api(http);
+    assert_eq!(a.get_grant("tok", "g1").err(), Some(ApiError::BadBody("display_name")));
+}
+
 // ── Failure handling ──────────────────────────────────────────────────────
 
 #[test]

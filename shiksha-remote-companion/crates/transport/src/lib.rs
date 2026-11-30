@@ -13,5 +13,6 @@ pub mod entropy;
 pub mod http;
 pub mod jwt;
 pub mod keys;
+pub mod request;
 pub mod runtime;
 pub mod session;

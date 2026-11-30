@@ -19,6 +19,10 @@
 //!
 //! NOT YET COMPILED (see HANDOFF).
 
+// Not called yet: see the module docs for what is missing before it can be.
+#[allow(dead_code)]
+mod control;
+
 use std::io::{BufRead, Write};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
