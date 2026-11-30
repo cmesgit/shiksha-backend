@@ -16,6 +16,47 @@ use serde_json::Value;
 use crate::device_api::{ApiError, DeviceApi};
 use crate::http::Http;
 
+use shiksha_companion_core::companion::StopReason;
+
+/// The reason strings `POST grants/{id}/terminate/` accepts
+/// (`sessions_app/collaboration/grants.py::TERMINATE_REASONS`).
+pub const TERMINATE_REASONS: [&str; 7] =
+    ["user_stop", "completed", "local_stop", "disconnected", "capture_lost", "protocol_error", "session_ended"];
+
+/// Map the core's own stop reason to one the server will accept.
+///
+/// 🔴 `StopReason::code()` is NOT usable here: it yields `stale_lease`, `heartbeat_timeout`
+/// and the like, which the server rejects. The reason is metadata (stop wins either
+/// way), but a rejected request is a revoke that did not land. The match is exhaustive on
+/// purpose: a new `StopReason` will not compile until it is classified.
+pub fn server_reason(r: StopReason) -> &'static str {
+    match r {
+        // The owner, or this machine, ended it.
+        StopReason::LocalStop
+        | StopReason::LocalActivity
+        | StopReason::EmergencyStopLost
+        | StopReason::SessionLocked
+        | StopReason::AccountChanged => "local_stop",
+        // Authority or the link lapsed.
+        StopReason::StaleLease
+        | StopReason::ActivationExpired
+        | StopReason::HeartbeatTimeout
+        | StopReason::Disconnected
+        | StopReason::SidChanged
+        | StopReason::ServerInactive => "disconnected",
+        StopReason::CaptureChanged => "capture_lost",
+        // The controller or the pipeline broke the contract.
+        StopReason::SequenceGap
+        | StopReason::QueueOverflow
+        | StopReason::RateExceeded
+        | StopReason::ControllerReset
+        | StopReason::UnsupportedKey
+        | StopReason::StaleInput
+        | StopReason::AdapterFailure
+        | StopReason::ProtocolViolation => "protocol_error",
+    }
+}
+
 /// The identity the server assigns this companion in the room.
 pub fn expected_identity(host_binding_id: &str) -> String {
     format!("rcdev_{host_binding_id}")
@@ -164,6 +205,35 @@ mod tests {
         ] {
             assert_eq!(room_from_token(&t), None, "{t}");
         }
+    }
+
+    #[test]
+    fn every_stop_reason_maps_to_something_the_server_accepts() {
+        use StopReason::*;
+        let all = [
+            LocalStop, StaleLease, ActivationExpired, HeartbeatTimeout, SequenceGap, QueueOverflow, RateExceeded,
+            Disconnected, SidChanged, CaptureChanged, SessionLocked, ServerInactive, ControllerReset, UnsupportedKey,
+            StaleInput, AdapterFailure, ProtocolViolation, AccountChanged, LocalActivity, EmergencyStopLost,
+        ];
+        for r in all {
+            assert!(TERMINATE_REASONS.contains(&server_reason(r)), "{r:?} -> {}", server_reason(r));
+        }
+    }
+
+    #[test]
+    fn the_cores_own_codes_are_not_valid_terminate_reasons() {
+        // The trap this mapping exists to avoid.
+        assert!(!TERMINATE_REASONS.contains(&StopReason::StaleLease.code()));
+        assert!(!TERMINATE_REASONS.contains(&StopReason::HeartbeatTimeout.code()));
+    }
+
+    #[test]
+    fn owner_actions_are_local_stop_and_lost_capture_is_capture_lost() {
+        assert_eq!(server_reason(StopReason::LocalStop), "local_stop");
+        assert_eq!(server_reason(StopReason::EmergencyStopLost), "local_stop");
+        assert_eq!(server_reason(StopReason::CaptureChanged), "capture_lost");
+        assert_eq!(server_reason(StopReason::Disconnected), "disconnected");
+        assert_eq!(server_reason(StopReason::SequenceGap), "protocol_error");
     }
 
     #[test]

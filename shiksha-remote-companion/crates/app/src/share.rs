@@ -17,25 +17,30 @@
 //! (HTTP choreography against a fake server; capture on this machine's display; the
 //! dialog on hardware). This file joins them and has only been compiled.
 //!
-//! Not done here: pumping the room's events into the core (`livekit::run`), which is what
-//! lets a controller's input arrive. Sharing works without it; control does not.
+//! The room's events are pumped into the core by `livekit::run` on the runtime, started
+//! last (after the core knows the capture), and its outputs go through `crate::pump`.
+//! **Never run against a real room**, so whether input actually arrives is unproven.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use shiksha_companion_core::adapter::InputAdapter;
 use shiksha_companion_core::clock::{Entropy, Mono, MonotonicClock};
 use shiksha_companion_core::companion::{Capture, InputOrigin, StopReason};
 use shiksha_companion_livekit::capture::{find_source, Region, ScreenShare, State as CaptureState};
 use shiksha_companion_livekit::share::{publish_screen, unpublish_screen, Published};
-use shiksha_companion_livekit::{join, LiveRoom, LiveRoomEvent};
+use shiksha_companion_livekit::{join, run, LiveRoom};
 use shiksha_companion_platform_windows::display::{enumerate_displays, DisplayDescriptor};
 use shiksha_companion_platform_windows::grant::{AskError, GrantKit, ShareGuard};
 use shiksha_companion_transport::device_api::{ApiError, DeviceApi};
 use shiksha_companion_transport::http::Http;
 use shiksha_companion_transport::runtime::{lock_driver, SharedDriver};
+use shiksha_companion_transport::session::{lower, Effects};
 use shiksha_companion_transport::share::{self as share_api, ShareError};
 use tokio::runtime::Runtime;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::task::JoinHandle;
+
+use crate::pump::{on_revoke, route, OutboxSlot, RevokeTx};
 
 const HEARTBEAT_EVERY_MS: u64 = 2_000;
 /// The binding's TTL after ready is 6 s; give up a little before it lapses on its own.
@@ -90,9 +95,10 @@ pub struct Sharing {
     capture: ScreenShare,
     room: Arc<LiveRoom>,
     published: Published,
-    /// Held, not yet read: see the module docs.
-    #[allow(dead_code)]
-    events: UnboundedReceiver<LiveRoomEvent>,
+    /// The task running `livekit::run`: room events in, status and revokes out.
+    pump: JoinHandle<()>,
+    slot: OutboxSlot,
+    revoke: RevokeTx,
     last_heartbeat: Mono,
     last_ok: Mono,
     rt: Arc<Runtime>,
@@ -157,12 +163,14 @@ pub fn start<H, A, C, E>(
     access: &str,
     hb: &str,
     generation: u64,
+    slot: &OutboxSlot,
+    revoke: &RevokeTx,
 ) -> Result<Sharing, StartError>
 where
     H: Http,
-    A: InputAdapter,
-    C: MonotonicClock + Copy + 'static,
-    E: Entropy,
+    A: InputAdapter + Send + 'static,
+    C: MonotonicClock + Copy + Send + 'static,
+    E: Entropy + Send + 'static,
 {
     let displays = enumerate_displays().map_err(|_| StartError::NoDisplay)?;
     // MVP: the primary display. Letting the owner choose among several is not built.
@@ -251,6 +259,17 @@ where
         return Err(StartError::CoreRefused(format!("{e:?}")));
     }
 
+    // Last: the core knows the capture, so the pump can start. From here on the room's
+    // events reach the core and its status and revokes leave through the slot.
+    let (tx, rx) = tokio::sync::mpsc::channel::<Effects>(64);
+    if let Ok(mut g) = slot.lock() {
+        *g = Some(tx);
+    }
+    let (pump_room, pump_driver, pump_revoke) = (room.clone(), driver.clone(), revoke.clone());
+    let pump = rt.spawn(async move {
+        run(&pump_room, events, pump_driver, rx, on_revoke(pump_revoke)).await;
+    });
+
     let now = clock.now();
     Ok(Sharing {
         hb: hb.to_string(),
@@ -261,7 +280,9 @@ where
         capture: partial.capture.take().expect("capture set above"),
         room,
         published,
-        events,
+        pump,
+        slot: slot.clone(),
+        revoke: revoke.clone(),
         last_heartbeat: now,
         last_ok: now,
         rt: rt.clone(),
@@ -310,10 +331,18 @@ impl Sharing {
         access: Option<&str>,
         why: EndReason,
     ) {
-        // The core first: the gate must be closed before anything else winds down.
-        let _ = lock_driver(driver).companion_mut().end_share(why.stop_reason());
+        // The core first: the gate must be closed before anything else winds down. Its
+        // output (a `stopped` status for the controller, a revoke notice for the server) goes
+        // out while the room is still up, with a moment for the pump to publish it.
+        let fx = lower(lock_driver(driver).companion_mut().end_share(why.stop_reason()));
+        route(fx, &self.slot, &self.revoke);
+        self.rt.block_on(tokio::time::sleep(Duration::from_millis(300)));
+        if let Ok(mut g) = self.slot.lock() {
+            *g = None;
+        }
         self.rt.block_on(unpublish_screen(&self.room, &self.published));
         let _ = self.rt.block_on(self.room.close());
+        self.pump.abort();
         self.capture.stop();
         if let Some(t) = access {
             share_api::close(api, t, &self.hb);

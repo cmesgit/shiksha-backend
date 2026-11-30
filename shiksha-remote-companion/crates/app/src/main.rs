@@ -22,6 +22,7 @@
 // Not called yet: see the module docs for what is missing before it can be.
 #[allow(dead_code)]
 mod control;
+mod pump;
 // Not called yet: no trigger starts a share (the device cannot learn a host binding id).
 #[allow(dead_code)]
 mod share;
@@ -53,7 +54,7 @@ use shiksha_companion_transport::entropy::OsEntropy;
 use shiksha_companion_transport::http::ReqwestHttp;
 use shiksha_companion_transport::keys::{load_or_create, P256Key, Sha256Hasher};
 use shiksha_companion_transport::runtime::{lock_driver, pair, DeviceWorker, PairingUi};
-use shiksha_companion_transport::session::Driver;
+use shiksha_companion_transport::session::{lower, Driver};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PROTOCOL: (u64, u64) = (1, 1);
@@ -310,26 +311,43 @@ fn run() -> Result<(), String> {
     companion.set_emergency_stop_ready(kit.is_some() && input_ok);
     let driver = Arc::new(Mutex::new(Driver::new(companion)));
 
+    // Where the core's outputs go: packets to the room (only while sharing), revoke
+    // notices to a thread that tells the server.
+    let outbox = pump::new_slot();
+    let revoke_tx = {
+        let (base, sec) = (args.api_base.clone(), secret.clone());
+        pump::spawn_revoker(
+            move || make_api(&base, &sec, https_only, DEVICE_HTTP_TIMEOUT),
+            creds.clone(),
+            clock,
+        )?
+    };
+
     // Watchdog: independent of every network thread. It also notices the Stop
     // chord when no grant guard is polling (the latch is already closed; this
     // only runs the cleanup, and is idempotent with the guard's own poll).
     {
         let driver = driver.clone();
+        let (outbox, revoke_tx) = (outbox.clone(), revoke_tx.clone());
         thread::Builder::new()
             .name("watchdog".into())
             .spawn(move || loop {
                 thread::sleep(WATCHDOG_PERIOD);
                 let mut d = lock_driver(&driver);
-                let _ = d.tick();
+                let mut fx = d.tick();
                 // A dead cleanup helper ends the grant, which releases every held key.
-                let _ = supervise(d.companion_mut());
+                fx.extend(lower(supervise(d.companion_mut())));
                 // Keeps `kit` referenced when the Windows-only check below is
                 // compiled out, so the closure still needs to capture it.
                 let _ = &kit;
                 #[cfg(windows)]
                 if kit.as_ref().map_or(false, |k| k.take_chord_idle()) {
-                    let _ = d.companion_mut().sync_after_latch_stop();
+                    fx.extend(lower(d.companion_mut().sync_after_latch_stop()));
                 }
+                drop(d);
+                // Status to the room (if one is joined) and revoke notices to the server:
+                // before this, every output here was thrown away.
+                pump::route(fx, &outbox, &revoke_tx);
             })
             .map_err(|e| e.to_string())?;
     }
