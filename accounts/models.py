@@ -345,8 +345,15 @@ class LearnerProfile(models.Model):
         return None
 
     def save(self, *args, **kwargs):
-        if self.first_name or self.last_name:
-            self.full_name = f"{self.first_name} {self.last_name}".strip()
+        # Always recompute, not just when one is truthy — otherwise clearing
+        # both first_name and last_name back to "" leaves full_name holding
+        # its last non-empty value forever (nothing else ever clears it), and
+        # every reader of full_name (e.g. a student's syllabus card showing
+        # "taught by <teacher>") keeps showing a name the teacher removed.
+        # Safe: profile_ops.apply_personal_fields() already derives first/last
+        # from a `full_name`-only payload before this runs, so first/last and
+        # full_name are always in sync by the time save() sees them.
+        self.full_name = f"{self.first_name} {self.last_name}".strip()
         if not self.display_name:
             self.display_name = self.full_name or "Learner"
         super().save(*args, **kwargs)
