@@ -16,4 +16,4 @@ shiksha-companion-transport = { path = "../transport" }
 # rustls-tls-native-roots reads the OS trust store, which TLS-inspecting school
 # proxies rely on.
 livekit = { version = "0.12", features = ["rustls-tls-native-roots"] }
-tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "time"] }

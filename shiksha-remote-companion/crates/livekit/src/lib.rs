@@ -20,6 +20,8 @@
 //!
 //! Screen publish (capture) is RC-013, not here.
 
+pub mod capture;
+
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use livekit::id::ParticipantIdentity;
