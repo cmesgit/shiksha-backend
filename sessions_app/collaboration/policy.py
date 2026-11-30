@@ -54,6 +54,64 @@ class PolicyError(Exception):
         self.status = status
 
 
+# ── Recording / broadcast policy (OD-03) ──────────────────────────────────
+# OD-03: assistance stays DISABLED when a room is publicly broadcast or when its
+# recording status cannot be determined. This is the signal that decision needs.
+# Derivation is deliberately conservative (docs/architecture/shiksha-remote/
+# grant-session-policy-proposal.md):
+#
+# * `recording` is "off" only for the contexts this plane enables, and only while
+#   the platform's recording master switch is off. If the switch is on, nothing here
+#   can say whether *this* room is being recorded, so the honest answer is
+#   "unknown" - never "off", and never a guessed "on".
+# * `broadcast` is true for any context that may have an audience beyond its
+#   participants (live classes) and for any context this module does not know.
+#
+# "off" can only ever mean "the platform is not recording". It cannot speak for a
+# participant recording their own screen, and the native prompt must not imply it.
+RECORDING_OFF = "off"
+RECORDING_ON = "on"
+RECORDING_UNKNOWN = "unknown"
+
+#: Contexts whose rooms are interactive, participant-only spaces.
+_PARTICIPANT_ONLY_KINDS = frozenset({"group", "private"})
+
+
+def session_policy(session_ref, *, now=None):
+    """The server's statement about recording and audience for one session.
+
+    ``{recording: off|on|unknown, broadcast: bool, as_of: iso8601}``. Pure apart
+    from one settings read; never raises, because the safe answer to "cannot tell"
+    is a value that blocks assistance, not an error that blocks reading a grant.
+    """
+    from django.utils import timezone
+
+    kind = (session_ref or {}).get("kind")
+    broadcast = kind not in _PARTICIPANT_ONLY_KINDS
+    try:
+        switch_on = bool(GlobalSettings.load().live_recording_enabled)
+    except Exception:  # noqa: BLE001 - fail closed on any settings problem
+        switch_on = True
+    if kind in _PARTICIPANT_ONLY_KINDS and not switch_on:
+        recording = RECORDING_OFF
+    else:
+        recording = RECORDING_UNKNOWN
+    return {
+        "recording": recording,
+        "broadcast": broadcast,
+        "as_of": (now or timezone.now()).isoformat(),
+    }
+
+
+def assistance_block(policy):
+    """Why assistance is not allowed under ``policy``, or None if it is."""
+    if policy.get("broadcast"):
+        return "broadcast"
+    if policy.get("recording") != RECORDING_OFF:
+        return "recording"
+    return None
+
+
 def feature_enabled():
     return bool(GlobalSettings.load().collaboration_bindings_enabled)
 

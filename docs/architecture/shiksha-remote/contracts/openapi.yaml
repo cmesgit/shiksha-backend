@@ -317,6 +317,24 @@ components:
           type:
           - string
           - 'null'
+        policy:
+          type: object
+          properties:
+            recording:
+              enum:
+              - 'off'
+              - 'on'
+              - unknown
+            broadcast:
+              type: boolean
+            as_of:
+              type: string
+              format: date-time
+          required:
+          - recording
+          - broadcast
+          - as_of
+          additionalProperties: false
       required:
       - id
       - version
@@ -332,6 +350,7 @@ components:
       - epoch
       - capture_generation
       - track_sid
+      - policy
       additionalProperties: false
     Transfer:
       type: object

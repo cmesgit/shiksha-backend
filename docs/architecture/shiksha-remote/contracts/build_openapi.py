@@ -242,7 +242,12 @@ SCHEMAS = {
       "reason": {"type": ["string", "null"]},
       "epoch": {"oneOf": [UUID, {"type": "null"}]},
       "capture_generation": {"type": ["integer", "null"]},
-      "track_sid": {"type": ["string", "null"]}}),
+      "track_sid": {"type": ["string", "null"]},
+      # OD-03: what the server can say about recording and audience for this room NOW.
+      # Anything but recording "off" with broadcast false means assistance is refused.
+      "policy": obj({"recording": {"enum": ["off", "on", "unknown"]},
+                     "broadcast": {"type": "boolean"},
+                     "as_of": {"type": "string", "format": "date-time"}})}),
   "Transfer": obj({
       "id": UUID, "version": {"type": "integer"}, "session": ref("SessionRef"),
       "sender": ref("Principal"), "recipient": ref("Principal"),

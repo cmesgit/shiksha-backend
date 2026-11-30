@@ -57,7 +57,9 @@ from global_settings.models import GlobalSettings
 
 from . import devices as device_svc
 from . import events
-from .policy import ALL_CAPABILITIES, PolicyError
+from .policy import (
+    ALL_CAPABILITIES, PolicyError, assistance_block, session_policy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +144,24 @@ def control_enabled():
     return bool(
         conf.collaboration_bindings_enabled and conf.collaboration_control_enabled
     )
+
+
+_ASSISTANCE_BLOCKED = {
+    "broadcast": "Remote assistance is not available in a broadcast session.",
+    "recording": "Remote assistance is not available while recording cannot be ruled out.",
+}
+
+
+def assert_assistance_allowed(session_ref):
+    """OD-03: refuse when the room is broadcast or recording is not known to be off.
+
+    409 and a distinct code, not the 404 the kill flag uses: this is a property of
+    the room the person is in, and they should be told why, not shown an absent
+    feature.
+    """
+    blocked = assistance_block(session_policy(session_ref))
+    if blocked:
+        raise GrantError("assistance_unavailable", _ASSISTANCE_BLOCKED[blocked], status=409)
 
 
 def assert_control_enabled():
@@ -533,6 +553,7 @@ def request_control(*, principal, session, device, target_user,
     from sessions_app.models import PairedDevice, RemoteControlGrant
 
     assert_control_enabled()
+    assert_assistance_allowed({"kind": "group"})
     assert_may_request_control(principal, session, target_user)
     caps = normalise_capabilities(capabilities)
 
@@ -648,6 +669,8 @@ def decide(public_id, *, principal, allow, capabilities, expected_version):
         raise GrantError("not_found", "No such grant.", status=404)
     expire_if_due(grant, now=now)
     _assert_live(grant)
+    if allow:
+        assert_assistance_allowed(grant.session_ref())
     _check_version(grant, expected_version)
     if grant.status != REQUESTED:
         raise GrantError("invalid_state",
@@ -710,6 +733,7 @@ def issue_consent_nonce(public_id, *, device):
         raise GrantError("not_found", "No such grant.", status=404)
     expire_if_due(grant, now=now)
     _assert_live(grant)
+    assert_assistance_allowed(grant.session_ref())
     if grant.status not in (APPROVED, PAUSED):
         raise GrantError("invalid_state",
                          "No consent is pending on this grant.", status=409)
@@ -751,6 +775,7 @@ def activate(public_id, *, device, consent_nonce, expected_version,
                          status=403)
     expire_if_due(grant, now=now)
     _assert_live(grant)
+    assert_assistance_allowed(grant.session_ref())
     _check_version(grant, expected_version)
 
     if grant.status not in (APPROVED, PAUSED):
@@ -788,7 +813,10 @@ def activate(public_id, *, device, consent_nonce, expected_version,
     return _apply(
         grant, ACTIVE, reason="", event_type="grant.activated",
         actor_device=device, now=now,
-        metadata={"resumed": resuming, "capture_generation": generation},
+        # The policy that was true when the owner consented, so there is a record of
+        # exactly what they were told (proposal section 3.3).
+        metadata={"resumed": resuming, "capture_generation": generation,
+                  "policy": session_policy(grant.session_ref())},
         fields={
             # A fresh epoch on every activation, resume included: input
             # sequences reset with it, so no packet from a previous epoch can

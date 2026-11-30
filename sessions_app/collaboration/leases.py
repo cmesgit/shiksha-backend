@@ -372,6 +372,10 @@ def mint_lease(grant_public_id, *, device, epoch, expected_version, nonce,
                              status=409)
 
         _assert_bindings_fresh(grant)
+        # Re-read per renewal, like the kill flag: if the room stops being known-not-recorded
+        # mid-grant, the next lease is refused and authority ends within its 3 s bound
+        # (proposal decision D4, as far as the one signal that exists allows).
+        grant_svc.assert_assistance_allowed(grant.session_ref())
 
     seq = _next_seq(grant_public_id)
     now = int(timezone.now().timestamp())

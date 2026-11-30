@@ -87,6 +87,10 @@ def serialize_grant(grant):
         "epoch": str(grant.epoch) if grant.epoch else None,
         "capture_generation": grant.capture_generation,
         "track_sid": grant.track_sid or None,
+        # OD-03's signal: what the server can say about recording and audience for this
+        # room right now. Anything but recording "off" and broadcast false means the
+        # companion refuses to ask the owner at all.
+        "policy": policy.session_policy(grant.session_ref()),
     }
 
 
