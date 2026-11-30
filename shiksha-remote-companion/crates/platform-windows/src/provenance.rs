@@ -95,7 +95,9 @@ pub struct PhysicalState {
     /// Set only by a physical key or button/wheel event, never by movement. This,
     /// not `activity`, is what may vouch for an approval: a mouse wiggle or touchpad
     /// jitter is not a deliberate act and must not let an injected keypress through.
-    deliberate: AtomicBool,
+    deliberate_key: AtomicBool,
+    /// Same, for a mouse button or wheel event.
+    deliberate_button: AtomicBool,
     last_x: AtomicI32,
     last_y: AtomicI32,
     have_pos: AtomicBool,
@@ -121,7 +123,7 @@ impl PhysicalState {
         }
         // Any physical key, modifier or not, is activity. Nothing else is kept.
         self.activity.store(true, Ordering::SeqCst);
-        self.deliberate.store(true, Ordering::SeqCst);
+        self.deliberate_key.store(true, Ordering::SeqCst);
     }
 
     /// A mouse button or wheel event.
@@ -130,7 +132,7 @@ impl PhysicalState {
             return;
         }
         self.activity.store(true, Ordering::SeqCst);
-        self.deliberate.store(true, Ordering::SeqCst);
+        self.deliberate_button.store(true, Ordering::SeqCst);
     }
 
     /// A mouse move. Counts only beyond the deadzone from the last *physical*
@@ -157,11 +159,17 @@ impl PhysicalState {
         self.activity.swap(false, Ordering::SeqCst)
     }
 
-    /// Has the owner pressed a key or a mouse button since the last call? Clears it.
-    /// Movement does not count. Use this, not [`Self::take_activity`], to decide
-    /// whether an approval was a deliberate human act.
-    pub fn take_deliberate(&self) -> bool {
-        self.deliberate.swap(false, Ordering::SeqCst)
+    /// Has the owner pressed a key since the last call? Clears it. Movement does not
+    /// count. Use this, not [`Self::take_activity`], to decide whether an approval
+    /// made with the keyboard was a deliberate human act.
+    pub fn take_deliberate_key(&self) -> bool {
+        self.deliberate_key.swap(false, Ordering::SeqCst)
+    }
+
+    /// Has the owner pressed a mouse button (or used the wheel) since the last call?
+    /// Clears it. Movement does not count.
+    pub fn take_deliberate_button(&self) -> bool {
+        self.deliberate_button.swap(false, Ordering::SeqCst)
     }
 
     /// Is this DOM key a modifier the owner is physically holding right now?
@@ -177,7 +185,8 @@ impl PhysicalState {
     pub fn reset(&self) {
         self.mods.store(0, Ordering::SeqCst);
         self.activity.store(false, Ordering::SeqCst);
-        self.deliberate.store(false, Ordering::SeqCst);
+        self.deliberate_key.store(false, Ordering::SeqCst);
+        self.deliberate_button.store(false, Ordering::SeqCst);
         self.have_pos.store(false, Ordering::SeqCst);
     }
 }
@@ -413,17 +422,19 @@ mod tests {
         s.on_mouse_move(0, 0, 0); // baseline
         s.on_mouse_move(500, 500, 0);
         assert!(s.take_activity(), "a real move still ends a grant");
-        assert!(!s.take_deliberate(), "but it must not vouch for an approval");
+        assert!(!s.take_deliberate_key() && !s.take_deliberate_button(), "but it must not vouch for an approval");
     }
 
     #[test]
-    fn a_real_key_or_button_is_deliberate_and_taken_once() {
+    fn a_real_key_or_button_is_deliberate_of_its_own_kind_and_taken_once() {
         let s = PhysicalState::new();
         s.on_key(KEY_A, 0);
-        assert!(s.take_deliberate());
-        assert!(!s.take_deliberate(), "taking it clears it");
+        assert!(!s.take_deliberate_button(), "a key is not a button");
+        assert!(s.take_deliberate_key());
+        assert!(!s.take_deliberate_key(), "taking it clears it");
         s.on_mouse_other(0);
-        assert!(s.take_deliberate());
+        assert!(!s.take_deliberate_key(), "a button is not a key");
+        assert!(s.take_deliberate_button());
     }
 
     #[test]
@@ -433,7 +444,7 @@ mod tests {
         s.on_mouse_other(LLMHF_INJECTED);
         s.on_mouse_move(0, 0, LLMHF_INJECTED);
         s.on_mouse_move(900, 900, LLMHF_INJECTED);
-        assert!(!s.take_deliberate());
+        assert!(!s.take_deliberate_key() && !s.take_deliberate_button());
         assert!(!s.take_activity());
     }
 

@@ -131,7 +131,7 @@ mod native {
     use shiksha_companion_core::clock::MonotonicClock;
     use shiksha_companion_core::companion::StopLatch;
     use shiksha_companion_core::consent::{
-        ConsentDialog, ConsentView, Control, Decision, KeyPress, Outcome, PhysicalCorrelator,
+        ConsentDialog, ConsentView, Control, Decision, InputKind, KeyPress, Outcome, PhysicalCorrelator,
     };
 
     use crate::provenance::PhysicalState;
@@ -286,7 +286,9 @@ mod native {
     const DT_NOPREFIX: u32 = 0x0800;
     const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
     const TICK_TIMER: usize = 1;
-    const TICK_MS: u32 = 100;
+    // Short, so the time an observation is recorded stays close to the real event
+    // (the correlation window is 250 ms).
+    const TICK_MS: u32 = 25;
 
     #[derive(Debug, PartialEq, Eq)]
     pub enum WindowError {
@@ -377,6 +379,10 @@ mod native {
         clock: Box<dyn MonotonicClock>,
         allow: isize,
         deny: isize,
+        /// What kind of input produced the message being dispatched, from the pump.
+        last_kind: Option<InputKind>,
+        shown_label: String,
+        shown_enabled: Option<bool>,
         last_enabled: bool,
     }
 
@@ -386,14 +392,23 @@ mod native {
         /// be invisible to the other.
         fn sample(&mut self) -> shiksha_companion_core::clock::Mono {
             let now = self.clock.now();
-            // Only a real key or button vouches for an approval. Plain movement does
-            // not, or a touchpad twitch could let an injected Space through.
-            let seen = self.physical.take_deliberate();
-            if seen {
-                trace(&format!("physical activity observed at {now:?}"));
+            // Only a real key or button vouches for an approval, and only for an
+            // approval of the same kind. Plain movement vouches for nothing.
+            let key = self.physical.take_deliberate_key();
+            let button = self.physical.take_deliberate_button();
+            if key || button {
+                trace(&format!("deliberate input observed at {now:?}: key={key} button={button}"));
             }
-            self.correlator.observe(now, seen);
+            self.correlator.observe(now, key, button);
             now
+        }
+
+        /// The verdict for events that only deny (any origin is fine); it spends nothing.
+        fn peek(&self, now: shiksha_companion_core::clock::Mono) -> shiksha_companion_core::companion::InputOrigin {
+            match self.last_kind {
+                Some(k) => self.correlator.origin(now, k),
+                None => shiksha_companion_core::companion::InputOrigin::Injected,
+            }
         }
 
         fn on_command(&mut self, cmd: Command) {
@@ -402,18 +417,23 @@ mod native {
             match cmd {
                 // Approval spends the physical token; nothing else does.
                 Command::Allow => {
-                    let origin = self.correlator.consume(now);
+                    // The pump recorded which device produced this event. With no
+                    // record (e.g. a BM_CLICK message), nothing can vouch for it.
+                    let origin = match self.last_kind {
+                        Some(k) => self.correlator.consume(now, k),
+                        None => shiksha_companion_core::companion::InputOrigin::Injected,
+                    };
                     trace(&format!("allow clicked; origin judged {origin:?}"));
                     self.dialog.on_click(now, Control::Allow, origin);
                 }
-                Command::Deny => self.dialog.on_click(now, Control::Deny, self.correlator.origin(now)),
-                Command::Escape => self.dialog.on_key(now, KeyPress::Escape, self.correlator.origin(now)),
+                Command::Deny => self.dialog.on_click(now, Control::Deny, self.peek(now)),
+                Command::Escape => self.dialog.on_key(now, KeyPress::Escape, self.peek(now)),
             }
         }
 
         fn on_close(&mut self) {
             let now = self.sample();
-            self.dialog.on_click(now, Control::Close, self.correlator.origin(now));
+            self.dialog.on_click(now, Control::Close, self.peek(now));
         }
 
         fn on_tick(&mut self) {
@@ -429,13 +449,20 @@ mod native {
             self.dialog.outcome() != Outcome::Pending
         }
 
-        fn paint(&self) {
+        /// Only touches the controls when something changed: the timer is fast now.
+        fn paint(&mut self) {
             let v = self.view();
-            let label = wide(&v.allow_label);
             // SAFETY: `allow` is the live Allow button.
             unsafe {
-                SetWindowTextW(self.allow, label.as_ptr());
-                EnableWindow(self.allow, v.allow_enabled as i32);
+                if self.shown_label != v.allow_label {
+                    let label = wide(&v.allow_label);
+                    SetWindowTextW(self.allow, label.as_ptr());
+                    self.shown_label = v.allow_label.clone();
+                }
+                if self.shown_enabled != Some(v.allow_enabled) {
+                    EnableWindow(self.allow, v.allow_enabled as i32);
+                    self.shown_enabled = Some(v.allow_enabled);
+                }
             }
         }
     }
@@ -525,6 +552,9 @@ mod native {
             clock: Box::new(clock),
             allow: 0,
             deny: 0,
+            last_kind: None,
+            shown_label: String::new(),
+            shown_enabled: None,
             last_enabled: false,
         });
         let raw = Box::into_raw(state);
@@ -589,6 +619,22 @@ mod native {
 
             let mut msg: Msg = std::mem::zeroed();
             while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                // Record which device this message came from, before it is dispatched
+                // and turns into a WM_COMMAND that no longer says. Key messages are
+                // 0x100/0x101 (+ SYS 0x104/0x105); left-button 0x201..0x203.
+                let kind = match msg.message {
+                    0x0100 | 0x0101 | 0x0104 | 0x0105 => Some(InputKind::Key),
+                    0x0201..=0x0203 => Some(InputKind::Button),
+                    _ => None,
+                };
+                if msg.message == 0x0100 {
+                    trace(&format!("key down vk={:#04x}", msg.w_param));
+                }
+                if kind.is_some() {
+                    // SAFETY: `raw` is live until reclaimed after this loop, and no
+                    // window procedure is running while we hold it here.
+                    (*raw).last_kind = kind;
+                }
                 if IsDialogMessageW(h, &mut msg) == 0 {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);

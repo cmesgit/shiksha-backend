@@ -42,7 +42,7 @@ pub const APPROVAL_DEADLINE_MS: u64 = 30_000;
 
 /// A click or key counts as physical only if the owner's real hardware produced an
 /// input event this recently. See [`PhysicalCorrelator`].
-pub const PHYSICAL_CORRELATION_MS: u64 = 500;
+pub const PHYSICAL_CORRELATION_MS: u64 = 250;
 
 /// Said once, in these words, on every control prompt. It is the "plain-language
 /// capability copy" of T22: the real power, not a euphemism.
@@ -393,17 +393,30 @@ pub struct Decision {
     pub capabilities: Vec<String>,
 }
 
+/// Which device an input came from. Evidence only vouches for the same kind.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    /// A key press (Space or Enter on the focused button).
+    Key,
+    /// A mouse button press.
+    Button,
+}
+
 /// Decides whether a dialog event was the owner's hand.
 ///
 /// The OS marks injected input, and a low-level hook sees that mark, but a hook
 /// event and a dialog event are different events. The honest rule: an event is
-/// physical only if a **non-injected** input event was observed within
-/// [`PHYSICAL_CORRELATION_MS`] before it. A wrong "injected" costs the owner one
+/// physical only if a **non-injected input event of the same kind** was observed
+/// within [`PHYSICAL_CORRELATION_MS`] before it. "Same kind" means a real key press
+/// vouches only for a key-driven approval and a real mouse button only for a click:
+/// the owner typing cannot vouch for an injected click, nor clicking for an injected
+/// Space. Mouse movement vouches for nothing. A wrong "injected" costs the owner one
 /// extra click; a wrong "physical" would let remote input approve. So when unsure,
 /// it says injected.
 #[derive(Default)]
 pub struct PhysicalCorrelator {
-    last_physical: Option<Mono>,
+    last_key: Option<Mono>,
+    last_button: Option<Mono>,
 }
 
 impl PhysicalCorrelator {
@@ -411,10 +424,20 @@ impl PhysicalCorrelator {
         Self::default()
     }
 
-    /// Report what the hook saw since the last call (`PhysicalState::take_activity`).
-    pub fn observe(&mut self, now: Mono, physical_activity_seen: bool) {
-        if physical_activity_seen {
-            self.last_physical = Some(now);
+    /// Report what the hook saw since the last call (`PhysicalState::take_deliberate_*`).
+    pub fn observe(&mut self, now: Mono, key_seen: bool, button_seen: bool) {
+        if key_seen {
+            self.last_key = Some(now);
+        }
+        if button_seen {
+            self.last_button = Some(now);
+        }
+    }
+
+    fn slot(&self, kind: InputKind) -> Option<Mono> {
+        match kind {
+            InputKind::Key => self.last_key,
+            InputKind::Button => self.last_button,
         }
     }
 
@@ -422,16 +445,19 @@ impl PhysicalCorrelator {
     /// one real keypress or click can vouch for exactly one approval attempt and
     /// not for a burst of injected ones that follow it inside the window. Use this
     /// for Allow; plain `origin` is fine for anything that only denies.
-    pub fn consume(&mut self, now: Mono) -> InputOrigin {
-        let o = self.origin(now);
+    pub fn consume(&mut self, now: Mono, kind: InputKind) -> InputOrigin {
+        let o = self.origin(now, kind);
         if o == InputOrigin::Physical {
-            self.last_physical = None;
+            match kind {
+                InputKind::Key => self.last_key = None,
+                InputKind::Button => self.last_button = None,
+            }
         }
         o
     }
 
-    pub fn origin(&self, now: Mono) -> InputOrigin {
-        match self.last_physical {
+    pub fn origin(&self, now: Mono, kind: InputKind) -> InputOrigin {
+        match self.slot(kind) {
             Some(t) if now.since(t) <= PHYSICAL_CORRELATION_MS => InputOrigin::Physical,
             _ => InputOrigin::Injected,
         }
@@ -440,7 +466,8 @@ impl PhysicalCorrelator {
     /// Forget. Called when the dialog closes so a stale observation cannot carry
     /// over to the next one.
     pub fn reset(&mut self) {
-        self.last_physical = None;
+        self.last_key = None;
+        self.last_button = None;
     }
 }
 
@@ -718,39 +745,63 @@ mod tests {
 
     // ── physical correlation ──
 
+    const K: InputKind = InputKind::Key;
+    const B: InputKind = InputKind::Button;
+
     #[test]
     fn with_no_observed_hardware_input_everything_is_injected() {
         let c = PhysicalCorrelator::new();
-        assert_eq!(c.origin(Mono(1_000)), INJ);
+        assert_eq!(c.origin(Mono(1_000), K), INJ);
+        assert_eq!(c.origin(Mono(1_000), B), INJ);
     }
 
     #[test]
-    fn hardware_input_makes_the_next_half_second_physical_and_no_longer() {
+    fn hardware_input_vouches_for_the_window_and_no_longer() {
         let mut c = PhysicalCorrelator::new();
-        c.observe(Mono(1_000), true);
-        assert_eq!(c.origin(Mono(1_000)), PHYS);
-        assert_eq!(c.origin(Mono(1_000 + PHYSICAL_CORRELATION_MS)), PHYS);
-        assert_eq!(c.origin(Mono(1_000 + PHYSICAL_CORRELATION_MS + 1)), INJ);
+        c.observe(Mono(1_000), false, true);
+        assert_eq!(c.origin(Mono(1_000), B), PHYS);
+        assert_eq!(c.origin(Mono(1_000 + PHYSICAL_CORRELATION_MS), B), PHYS);
+        assert_eq!(c.origin(Mono(1_000 + PHYSICAL_CORRELATION_MS + 1), B), INJ);
+    }
+
+    #[test]
+    fn a_real_key_cannot_vouch_for_an_injected_click_nor_the_reverse() {
+        let mut c = PhysicalCorrelator::new();
+        c.observe(Mono(1_000), true, false); // the owner types
+        assert_eq!(c.origin(Mono(1_010), B), INJ, "typing does not vouch for a click");
+        assert_eq!(c.origin(Mono(1_010), K), PHYS);
+        let mut c = PhysicalCorrelator::new();
+        c.observe(Mono(1_000), false, true); // the owner clicks elsewhere
+        assert_eq!(c.origin(Mono(1_010), K), INJ, "clicking does not vouch for a Space");
+        assert_eq!(c.origin(Mono(1_010), B), PHYS);
     }
 
     #[test]
     fn one_physical_event_vouches_for_one_approval_attempt_not_a_burst() {
         let mut c = PhysicalCorrelator::new();
-        c.observe(Mono(1_000), true);
-        assert_eq!(c.consume(Mono(1_010)), PHYS, "the real click");
-        assert_eq!(c.consume(Mono(1_020)), INJ, "an injected one right behind it is not covered");
-        assert_eq!(c.consume(Mono(1_030)), INJ);
+        c.observe(Mono(1_000), false, true);
+        assert_eq!(c.consume(Mono(1_010), B), PHYS, "the real click");
+        assert_eq!(c.consume(Mono(1_020), B), INJ, "an injected one right behind it is not covered");
+        assert_eq!(c.consume(Mono(1_030), B), INJ);
         // A new real event vouches again.
-        c.observe(Mono(1_040), true);
-        assert_eq!(c.consume(Mono(1_050)), PHYS);
+        c.observe(Mono(1_040), false, true);
+        assert_eq!(c.consume(Mono(1_050), B), PHYS);
+    }
+
+    #[test]
+    fn spending_one_kind_leaves_the_other_alone() {
+        let mut c = PhysicalCorrelator::new();
+        c.observe(Mono(0), true, true);
+        assert_eq!(c.consume(Mono(10), K), PHYS);
+        assert_eq!(c.origin(Mono(20), B), PHYS);
     }
 
     #[test]
     fn plain_origin_does_not_spend_the_observation() {
         let mut c = PhysicalCorrelator::new();
-        c.observe(Mono(0), true);
-        assert_eq!(c.origin(Mono(10)), PHYS);
-        assert_eq!(c.origin(Mono(20)), PHYS);
+        c.observe(Mono(0), false, true);
+        assert_eq!(c.origin(Mono(10), B), PHYS);
+        assert_eq!(c.origin(Mono(20), B), PHYS);
     }
 
     // ── pairing / share confirmations use the same rules ──
@@ -797,17 +848,19 @@ mod tests {
     #[test]
     fn observing_nothing_does_not_refresh_an_old_observation() {
         let mut c = PhysicalCorrelator::new();
-        c.observe(Mono(0), true);
-        c.observe(Mono(400), false);
-        assert_eq!(c.origin(Mono(600)), INJ);
+        c.observe(Mono(0), true, true);
+        c.observe(Mono(200), false, false);
+        assert_eq!(c.origin(Mono(PHYSICAL_CORRELATION_MS + 1), K), INJ);
+        assert_eq!(c.origin(Mono(PHYSICAL_CORRELATION_MS + 1), B), INJ);
     }
 
     #[test]
     fn reset_forgets_so_a_stale_observation_cannot_carry_to_the_next_dialog() {
         let mut c = PhysicalCorrelator::new();
-        c.observe(Mono(0), true);
+        c.observe(Mono(0), true, true);
         c.reset();
-        assert_eq!(c.origin(Mono(10)), INJ);
+        assert_eq!(c.origin(Mono(10), K), INJ);
+        assert_eq!(c.origin(Mono(10), B), INJ);
     }
 
     #[test]
@@ -816,12 +869,24 @@ mod tests {
         let mut c = PhysicalCorrelator::new();
         let mut d = open(0);
         for t in (3_000..9_000).step_by(37) {
-            c.observe(Mono(t), false); // nothing from real hardware
-            d.on_click(Mono(t), Control::Allow, c.origin(Mono(t)));
-            d.on_key(Mono(t), KeyPress::Tab, c.origin(Mono(t)));
-            d.on_key(Mono(t), KeyPress::Enter, c.origin(Mono(t)));
+            c.observe(Mono(t), false, false); // nothing from real hardware
+            d.on_click(Mono(t), Control::Allow, c.origin(Mono(t), B));
+            d.on_key(Mono(t), KeyPress::Tab, c.origin(Mono(t), K));
+            d.on_key(Mono(t), KeyPress::Enter, c.origin(Mono(t), K));
         }
         assert_ne!(d.outcome(), Outcome::Allowed);
         assert!(d.refused_approvals() > 0, "the attempts were counted");
+    }
+
+    #[test]
+    fn real_typing_during_an_injected_click_flood_still_cannot_approve() {
+        // The owner types (key evidence) while an attacker clicks Allow (button).
+        let mut c = PhysicalCorrelator::new();
+        let mut d = open(0);
+        for t in (3_000..9_000).step_by(37) {
+            c.observe(Mono(t), true, false);
+            d.on_click(Mono(t), Control::Allow, c.consume(Mono(t), B));
+        }
+        assert_ne!(d.outcome(), Outcome::Allowed);
     }
 }
