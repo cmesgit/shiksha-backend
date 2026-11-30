@@ -8,6 +8,8 @@ open one(s). GroupSessionAttendance is kept in sync as a rollup (first join,
 last leave, total watch seconds) so reconnect history stays fully recoverable
 in the interval rows.
 """
+import uuid
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -25,12 +27,34 @@ def resolve_group_session(room_name):
 
 def parse_user_id(identity):
     """Recover the user id from the composite `"{user.id}_{session.id}"`
-    LiveKit identity used for group session rooms. Returns None if identity
-    is empty or doesn't contain the separator."""
+    LiveKit identity used for group session rooms.
+
+    Returns None when the identity is empty, has no separator, or does not
+    begin with a UUID.
+
+    That last case is not hypothetical: account-free visitors join the SAME
+    room with `"guest_{guest.id}"` (instant_guest_views.py), so this returned
+    the literal string "guest", and the webhook handler then ran
+    `User.objects.filter(id="guest")` against a UUIDField — which raises
+    ValidationError rather than returning empty. The webhook's catch-all
+    turned every guest join and leave into a failed LiveKitWebhookEvent row,
+    so guest transitions were logged as errors and the error log filled up
+    with each one.
+
+    Guests are deliberately not User rows and are tracked separately through
+    InstantCollaborationGuest.last_seen_at, so the correct answer here is
+    "this identity is not a user", not an exception.
+    """
     if not identity:
         return None
     parts = identity.split("_", 1)
-    return parts[0] if parts else None
+    if not parts or not parts[0]:
+        return None
+    try:
+        uuid.UUID(parts[0])
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return parts[0]
 
 
 @transaction.atomic

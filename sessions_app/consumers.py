@@ -393,8 +393,15 @@ class GroupSessionChatConsumer(AsyncWebsocketConsumer):
     async def remote_control_requested(self, event):
         # Only deliver to the intended target — everyone else in the room
         # shares this same channel-layer group.
+        # Compare as strings. `user.id` is a UUID object and the event carries
+        # the id as a string over the channel layer (JSON has no UUID type),
+        # so `UUID(...) == "..."` was always False and the intended target
+        # never received the prompt — the feature could not work at all.
         user = getattr(self, "user", None)
-        if user is not None and getattr(user, "id", None) == event.get("target_user_id"):
+        user_id = getattr(user, "id", None)
+        if user is not None and user_id is not None and (
+            str(user_id) == str(event.get("target_user_id"))
+        ):
             await self.send(text_data=json.dumps({
                 "type": "remote_control_requested",
                 "grant_id": event["grant_id"],
