@@ -63,7 +63,10 @@ def serialize(record, *, for_device=False):
         "session": {"kind": record.get("session_kind"),
                     "id": record.get("session_id")},
         "reason": record.get("reason") or None,
-        **({"identity": record.get("identity")} if for_device else {}),
+        **(
+            {"identity": record.get("identity"), "room_label": record.get("room_label") or ""}
+            if for_device else {}
+        ),
     }
 
 

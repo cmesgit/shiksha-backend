@@ -465,6 +465,13 @@ def device_heartbeat(request):
 
     device_svc.mark_online(device)
 
+    # Tell the device if its owner has asked it to share. This only *informs*: sharing
+    # still needs the owner's physical confirmation on the device (``share`` demands
+    # ``local_confirm``), and nothing here renews or creates a control grant.
+    from . import host_bindings as host_store
+
+    pending = host_store.pending_for_device(device.id)
+
     minimum = getattr(settings, "COLLABORATION_MINIMUM_COMPANION_VERSION", "") or ""
     return ok({
         "server_time": timezone.now().isoformat(),
@@ -472,4 +479,7 @@ def device_heartbeat(request):
         # The server-side kill switch. A companion that sees `disabled` must
         # stop sharing and stop asking; it is not a suggestion.
         "disabled": not device_svc.protocol_compatible(device),
+        "pending_host_binding": (
+            host_store.pending_summary(pending) if pending else None
+        ),
     })

@@ -1325,10 +1325,39 @@ paths:
                     type: string
                   disabled:
                     type: boolean
+                  pending_host_binding:
+                    oneOf:
+                    - type: 'null'
+                    - type: object
+                      properties:
+                        id: *id001
+                        session:
+                          $ref: '#/components/schemas/SessionRef'
+                        room_label:
+                          type: string
+                        owner:
+                          type: object
+                          properties:
+                            display_name:
+                              type: string
+                          required:
+                          - display_name
+                          additionalProperties: false
+                        expires_at:
+                          type: string
+                          format: date-time
+                      required:
+                      - id
+                      - session
+                      - room_label
+                      - owner
+                      - expires_at
+                      additionalProperties: false
                 required:
                 - server_time
                 - minimum_version
                 - disabled
+                - pending_host_binding
                 additionalProperties: false
           headers:
             Cache-Control:

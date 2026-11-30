@@ -1,6 +1,6 @@
 # Proposal: how the device learns it has been asked to share, and what to show the owner
 
-**Status:** DRAFT for a named decision owner. Nothing here is implemented or agreed.
+**Status:** DRAFT for a named decision owner. Option A (heartbeat field) and H3 (`room_label`) are implemented as a backend patch on this branch (12 tests, mutation-checked) and are **unreviewed**; H1/H2/H4 are implemented as the recommendations in section 5 pending the owner's decision.
 **Written:** 30 November 2026, from the companion side, while building the share flow.
 **Companion to:** `grant-session-policy-proposal.md` (the recording/broadcast signal). This
 is the second and third contract gap found; both block a first real share.

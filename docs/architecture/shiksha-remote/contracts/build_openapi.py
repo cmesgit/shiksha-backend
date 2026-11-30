@@ -78,7 +78,13 @@ ROUTES = [
    obj({"app_version": {"type": "string", "maxLength": 32}, "protocol_min": {"type": "integer"},
         "protocol_max": {"type": "integer"}, "status": {"enum": ["idle", "sharing"]}}),
    obj({"server_time": {"type": "string", "format": "date-time"},
-        "minimum_version": {"type": "string"}, "disabled": {"type": "boolean"}})),
+        "minimum_version": {"type": "string"}, "disabled": {"type": "boolean"},
+        # The owner's browser asked this device to share and it is waiting for local
+        # confirmation. Information only: sharing still needs the device's own confirm.
+        "pending_host_binding": {"oneOf": [{"type": "null"}, obj({
+            "id": UUID, "session": ref("SessionRef"), "room_label": {"type": "string"},
+            "owner": obj({"display_name": {"type": "string"}}),
+            "expires_at": {"type": "string", "format": "date-time"}})]}})),
 
   # --- participant / capture ----------------------------------------------
   ("post", "bindings/", "B", "createBinding", "Register the current browser against a verified LiveKit participant SID. Additive to the existing join, not a new login.",

@@ -23,7 +23,7 @@ GET `csrf/` (B, exact Origin allowlist) returns `{csrf_token}` from Django `get_
 | POST `device-token/` | refresh credential + key DPoP | `{refresh_token}` | `{access_token,refresh_token,expires_in:300}` | rotate/reuse revoke; 6/min/device |
 | GET `devices/` | B owner/context | none | `{devices:[{id,name,platform,app_version,online,last_seen_at,compatible}]}` | 30/min/account; no global device discovery |
 | DELETE `devices/{id}/` | B owner, recent auth | no body | 204; revoke bindings/grants first | idempotent; 10/hour/account |
-| POST `device-heartbeat/` | D paired, not revoked | `{app_version,protocol_min,protocol_max,status:'idle'|'sharing'}` | `{server_time,minimum_version,disabled}` | 1/10s idle; must never renew a control grant implicitly |
+| POST `device-heartbeat/` | D paired, not revoked | `{app_version,protocol_min,protocol_max,status:'idle'|'sharing'}` | `{server_time,minimum_version,disabled,pending_host_binding:{id,session,room_label,owner:{display_name},expires_at}|null}` | 1/10s idle; must never renew a control grant implicitly; `pending_host_binding` only informs the device that its owner asked it to share (state `awaiting_local_share`), never authorises sharing |
 
 ## Participant and capture APIs
 

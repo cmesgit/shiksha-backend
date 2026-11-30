@@ -1,6 +1,6 @@
 # Proposal: a server-verified recording/broadcast policy on `Grant`
 
-**Status:** DRAFT for a named decision owner. Nothing here is implemented or agreed.
+**Status:** DRAFT for a named decision owner. A backend patch implementing sections 3.1, 3.3 (audit) and 3.4 (via lease re-check) exists on this branch (commit f224cb04, 18 tests, mutation-checked) and is **unreviewed**; the webhook-verified `off` of 3.2 is not implemented, and D1/D3/D5 are implemented as the recommendations in section 5 pending the owner's decision.
 **Written:** 30 November 2026, from the companion side, by reading the spec pack and the
 backend. It asks for decisions; it does not make them.
 **Relates to:** OD-03 (resolved 11 Nov 2026), `api-contracts.md` § Control grants,

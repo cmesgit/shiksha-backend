@@ -169,6 +169,9 @@ def create(*, principal, session, device, browser_binding_id,
         "session_kind": "group",
         "session_id": str(session.id),
         "room_name": session.room_name,
+        # What the owner will recognise on their own machine ("Maths, Year 9"), bounded.
+        # Shown only to the owner and their bound device, never in room availability.
+        "room_label": (getattr(session, "topic", "") or "")[:120],
         "capture": None,
         "participant_sid": None,
         "capture_generation": None,
@@ -182,6 +185,41 @@ def create(*, principal, session, device, browser_binding_id,
     _claim_device(device.id, host_binding_id)
     _index_add(session.room_name, host_binding_id)
     return host_binding_id, record
+
+
+def pending_for_device(device_id):
+    """The host binding waiting for this device's owner to confirm locally, or None.
+
+    "Pending" is exactly ``awaiting_local_share``: once the device calls ``share`` the
+    binding is ``joining`` and stops being offered, so a device is never told about a
+    binding it is already acting on. Reads the same claim-then-resolve path as the busy
+    check, so a lapsed binding is not offered. A store outage means "nothing pending", not
+    an error: this runs on every device heartbeat and must not break presence.
+    """
+    try:
+        claimed = _device_live_binding(device_id)
+        record = get(claimed) if claimed else None
+    except StoreUnavailable:
+        return None
+    if record is None or record.get("state") != STATE_AWAITING:
+        return None
+    return record
+
+
+def pending_summary(record):
+    """What a heartbeat tells the device about a pending binding. Nothing secret: the
+    id (which only this device may use), the context, a label and when it lapses."""
+    from datetime import datetime, timezone as dt_tz
+
+    return {
+        "id": record["host_binding_id"],
+        "session": {"kind": record.get("session_kind"), "id": record.get("session_id")},
+        "room_label": record.get("room_label") or "",
+        "owner": {"display_name": record.get("owner_display_name") or ""},
+        "expires_at": datetime.fromtimestamp(
+            float(record.get("readiness_deadline", 0)), tz=dt_tz.utc
+        ).isoformat(),
+    }
 
 
 def _claim_device(device_id, host_binding_id):

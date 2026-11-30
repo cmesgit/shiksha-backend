@@ -906,7 +906,10 @@ class DeviceHeartbeatTest(PairedDeviceTestBase):
         res = self.heartbeat()
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(sorted(res.json()),
-                         ["disabled", "minimum_version", "server_time"])
+                         ["disabled", "minimum_version", "pending_host_binding",
+                          "server_time"])
+        # Nothing is pending for a device whose owner has asked for nothing.
+        self.assertIsNone(res.json()["pending_host_binding"])
         self.assertFalse(res.json()["disabled"])
 
     def test_a_heartbeat_marks_the_device_online(self):
