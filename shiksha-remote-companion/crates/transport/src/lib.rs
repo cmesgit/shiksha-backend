@@ -17,4 +17,5 @@ pub mod notify;
 pub mod request;
 pub mod runtime;
 pub mod session;
+pub mod share;
 pub mod ws;

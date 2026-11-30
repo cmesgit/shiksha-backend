@@ -403,6 +403,26 @@ impl<H: Http> DeviceApi<H> {
         })
     }
 
+    /// Read a host binding as its bound device.
+    pub fn get_host_binding(&mut self, access: &str, host_binding_id: &str) -> Result<HostBindingView, ApiError> {
+        let v = self.call("GET", &format!("host-bindings/{host_binding_id}/"), None, Auth::Access(access))?;
+        let session = |k: &'static str| -> Result<String, ApiError> {
+            v.get("session").and_then(|o| o.get(k)).and_then(Value::as_str).map(str::to_owned).ok_or(ApiError::BadBody(k))
+        };
+        Ok(HostBindingView {
+            id: string(&v, "id")?,
+            state: string(&v, "state")?,
+            session_kind: session("kind")?,
+            session_id: session("id")?,
+            identity: v.get("identity").and_then(Value::as_str).map(str::to_owned),
+        })
+    }
+
+    /// Stop sharing: closes the binding, which ends any grant on it. 204, no body.
+    pub fn delete_host_binding(&mut self, access: &str, host_binding_id: &str) -> Result<(), ApiError> {
+        self.call("DELETE", &format!("host-bindings/{host_binding_id}/"), None, Auth::Access(access)).map(|_| ())
+    }
+
     /// Fetch a grant. The device additionally receives a short-lived `consent_nonce`
     /// once the owner has approved in the browser. The server's notification
     /// (`grant.changed`) is not authority: this is what the companion believes.
@@ -425,6 +445,17 @@ impl<H: Http> DeviceApi<H> {
             Auth::Access(access),
         )
     }
+}
+
+/// What the bound device may read of its host binding. Note what is **absent**: no
+/// room name and no meeting title (see HANDOFF, contract gap 3).
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct HostBindingView {
+    pub id: String,
+    pub state: String,
+    pub session_kind: String,
+    pub session_id: String,
+    pub identity: Option<String>,
 }
 
 /// A notification-socket ticket. A credential: the `Debug` output hides it.
