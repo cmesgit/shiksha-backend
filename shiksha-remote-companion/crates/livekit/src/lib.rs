@@ -22,6 +22,11 @@
 
 pub mod capture;
 
+/// The SDK types the app needs to hold, re-exported so it does not depend on the SDK itself.
+pub use livekit::Room as LiveRoom;
+pub use livekit::RoomEvent as LiveRoomEvent;
+pub mod share;
+
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use livekit::id::ParticipantIdentity;

@@ -351,6 +351,31 @@ fn injected_input_cannot_grant_consent_or_share_approval() {
 }
 
 #[test]
+fn ending_a_share_forgets_the_approval_and_a_new_capture_is_refused() {
+    let mut r = Rig::shared();
+    assert!(r.co.may_join("room-1", "hb-1"));
+    let _ = r.co.end_share(StopReason::LocalStop);
+    assert!(!r.co.may_join("room-1", "hb-1"), "the owner's yes does not outlive the share");
+    let again = Capture {
+        track_sid: "TR_2".into(),
+        display_id: "disp".into(),
+        capture_generation: 4,
+        companion_identity: "comp".into(),
+        companion_sid: "PA_comp".into(),
+    };
+    assert_eq!(r.co.capture_published(again).err(), Some(Refusal::NoHostApproval));
+}
+
+#[test]
+fn ending_a_share_also_ends_a_live_grant() {
+    let mut r = Rig::open(&ALL_CAPS);
+    assert!(r.co.is_controlled());
+    let _ = r.co.end_share(StopReason::LocalStop);
+    assert!(!r.co.is_controlled());
+    assert!(!r.co.may_join("room-1", "hb-1"));
+}
+
+#[test]
 fn never_joins_at_idle_startup_nor_an_unapproved_room() {
     let idle = Companion::new(
         FakeInputAdapter::new(),

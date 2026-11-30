@@ -22,6 +22,9 @@
 // Not called yet: see the module docs for what is missing before it can be.
 #[allow(dead_code)]
 mod control;
+// Not called yet: no trigger starts a share (the device cannot learn a host binding id).
+#[allow(dead_code)]
+mod share;
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::AtomicBool;

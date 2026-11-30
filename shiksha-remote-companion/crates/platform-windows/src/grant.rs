@@ -86,7 +86,7 @@ pub fn supervise<A: InputAdapter + HelperHealth, C: MonotonicClock, E: Entropy>(
 }
 
 #[cfg(all(windows, target_pointer_width = "64"))]
-pub use native::{AskError, Approved, GrantGuard, GrantKit};
+pub use native::{AskError, Approved, GrantGuard, GrantKit, ShareGuard};
 
 #[cfg(all(windows, target_pointer_width = "64"))]
 mod native {
@@ -146,6 +146,30 @@ mod native {
             self.chord.take_fired()
         }
 
+        /// Ask the owner to confirm **sharing** their screen. Same dialog rules as control
+        /// (Deny by default, a dwell before Allow, physical input only, deny on timeout), and
+        /// on Allow the always-visible indicator opens before this returns. Sharing is not
+        /// consent to control: nothing here activates a grant.
+        pub fn confirm_share<C: MonotonicClock + Copy + 'static>(
+            &self,
+            clock: C,
+            title: String,
+            lines: Vec<String>,
+            grant_active: bool,
+        ) -> Result<ShareGuard, AskError> {
+            let monitor = PhysicalMonitor::start_with(self.physical.clone()).map_err(AskError::Monitor)?;
+            let dialog =
+                ConsentDialog::open_confirmation(clock.now(), title, lines, grant_active).map_err(AskError::Refused)?;
+            let res = run_consent(dialog, clock, monitor.state()).map_err(AskError::Window)?;
+            if res.outcome != Outcome::Allowed {
+                return Err(AskError::Declined { outcome: res.outcome, refused_approvals: res.refused_approvals });
+            }
+            let text = format!("Sharing your screen\nStop: {} or this button", self.chord.shortcut_text());
+            let status = StatusWindow::open(self.latch.clone(), text).map_err(AskError::NoIndicator)?;
+            let generation_at_start = self.latch.generation();
+            Ok(ShareGuard { status, latch: self.latch.clone(), generation_at_start })
+        }
+
         /// Ask the owner. Blocks until decided; call on a thread that may own a
         /// window. `grant_active` must be true if any grant can inject right now
         /// (the dialog then refuses to open).
@@ -180,6 +204,28 @@ mod native {
                 refused_approvals: res.refused_approvals,
                 guard: GrantGuard { status, monitor, chord: self.chord.clone(), physical: self.physical.clone() },
             })
+        }
+    }
+
+    /// Alive while the screen is shared. Dropping it removes the indicator.
+    ///
+    /// Stopping is read from the lock-free latch, not from a flag: the Stop chord and
+    /// the status window's Stop button both close the latch first, and the app's idle
+    /// chord poller may consume the chord's own flag before this sees it.
+    pub struct ShareGuard {
+        status: StatusWindow,
+        latch: Arc<StopLatch>,
+        generation_at_start: u64,
+    }
+
+    impl ShareGuard {
+        /// Has the owner pressed Stop (chord or button) since sharing began?
+        pub fn stop_requested(&self) -> bool {
+            self.latch.generation() != self.generation_at_start
+        }
+
+        pub fn set_text(&self, t: String) {
+            self.status.set_text(t);
         }
     }
 

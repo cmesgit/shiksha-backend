@@ -438,6 +438,15 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
         }
     }
 
+    /// Sharing ended: the owner stopped it, the capture failed, the binding closed. Ends
+    /// any grant with `reason` and forgets the owner's approval, so sharing again needs a
+    /// fresh local confirmation. Returns what the transport should send.
+    pub fn end_share(&mut self, reason: StopReason) -> Vec<Outbound> {
+        let out = self.end(reason);
+        self.host = None;
+        out
+    }
+
     /// Latch consent for one grant and epoch.
     ///
     /// `origin` must be `Physical`. `request_start` is the monotonic time the

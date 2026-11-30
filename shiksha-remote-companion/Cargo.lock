@@ -2421,9 +2421,12 @@ dependencies = [
 name = "shiksha-companion"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "shiksha-companion-core",
+ "shiksha-companion-livekit",
  "shiksha-companion-platform-windows",
  "shiksha-companion-transport",
+ "tokio",
 ]
 
 [[package]]
