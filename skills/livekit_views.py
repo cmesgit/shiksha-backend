@@ -3,12 +3,15 @@
 """
 skills/livekit_views.py — LiveKit room token generation and session management.
 
-Settings required in settings_base.py:
-    LIVEKIT_API_KEY    = os.getenv("LIVEKIT_API_KEY", "devkey")
-    LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "devsecret")
-    LIVEKIT_WS_URL     = os.getenv("LIVEKIT_WS_URL", "ws://localhost:7880")
+Settings required (config/settings_base.py:402-404) — all three are read from
+the environment with NO default, so an unset var leaves the attribute defined
+as None rather than falling back:
+    LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
 
-Install: pip install livekit
+This docstring used to claim the settings carried "devkey"/"devsecret"
+defaults. They never have. `_make_token` now checks explicitly and raises
+ImproperlyConfigured instead of letting a None key surface as an opaque
+ValueError from inside the JWT encoder.
 
 Routes (wired in skills/urls.py):
     POST /skill/sessions/<id>/join/      → get LiveKit token
@@ -17,49 +20,121 @@ Routes (wired in skills/urls.py):
     POST /skill/teacher/sessions/<id>/confirm/   → teacher confirms
     POST /skill/teacher/sessions/<id>/complete/  → teacher marks complete
 """
+import json
+from datetime import timedelta
+
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework import status as drf_status
+from rest_framework.throttling import SimpleRateThrottle
 
 from accounts.auth_flow import get_active_profile
 from .models import SkillSession, ExpertProfile
 from .notifications import push_skill_bell
 
 
-def _make_token(identity: str, room_name: str, *, can_publish: bool = True) -> str:
+# A skill session is a 1-on-1 tutorial booked in `duration_mins` (default 60).
+# Two hours covers the longest booking plus overrun and reconnects, without
+# leaving an unrevocable credential valid for most of a working day the way
+# LiveKit's 6h default did.
+SKILL_TOKEN_TTL = timedelta(hours=2)
+
+# How early a confirmed session may be entered, and how long after its booked
+# end it stays enterable. Mirrors livestream's T−15min join gate
+# (livestream/views.py:367) and `lapse_unheld_sessions`'s own LAPSE_GRACE of
+# 2h (skills/tasks.py:43), so a session the sweep is about to mark LAPSED is
+# not still handing out tokens in the meantime.
+SKILL_JOIN_LEAD = timedelta(minutes=15)
+SKILL_JOIN_GRACE = timedelta(hours=2)
+
+
+class SkillJoinThrottle(SimpleRateThrottle):
+    """Per-ACCOUNT cap on skill-session token minting.
+
+    Keyed on the user, never the IP. The rationale is spelled out in
+    settings_base.py's own throttle comments: schools and families share one
+    NAT address, so an IP-keyed cap on a join endpoint locks out a whole
+    classroom at once. livestream's join uses `@ratelimit(key="user")` for
+    exactly this reason, and 30/min matches the rate it settled on after a
+    tighter cap stranded students on flaky mobile data mid-class.
+
+    Falls back to the IP only for unauthenticated callers, which this view
+    rejects anyway (IsAuthenticated) — it is there so the class cannot
+    silently become a no-op if the permission class is ever relaxed.
     """
-    Generate a LiveKit access token.
-    Falls back to a stub string if the livekit-api package isn't installed yet —
-    so the endpoint keeps working in dev even before `pip install livekit-api`.
-    """
-    try:
-        # AccessToken / VideoGrants live in `livekit.api` (the livekit-api
-        # package), NOT the top-level `livekit` rtc package. Importing them
-        # from `livekit` directly raises ImportError even when installed,
-        # which previously made this always return the stub.
-        from livekit.api import AccessToken, VideoGrants
-        token = (
-            AccessToken(
-                getattr(settings, "LIVEKIT_API_KEY", "devkey"),
-                getattr(settings, "LIVEKIT_API_SECRET", "devsecret"),
-            )
-            .with_identity(identity)
-            .with_grants(VideoGrants(
-                room_join=True,
-                room=room_name,
-                can_publish=can_publish,
-                can_subscribe=True,
-            ))
-            .to_jwt()
+
+    scope = "skill_session_join"
+    rate = "30/min"
+
+    def get_cache_key(self, request, view):
+        ident = (
+            request.user.pk
+            if request.user and request.user.is_authenticated
+            else self.get_ident(request)
         )
-        return token
-    except ImportError:
-        # livekit-api not installed — return a clear placeholder.
-        return f"livekit-stub::room={room_name}::identity={identity}"
+        return self.cache_format % {"scope": self.scope, "ident": ident}
+
+
+def _make_token(
+    identity: str,
+    room_name: str,
+    *,
+    can_publish: bool = True,
+    metadata: dict | None = None,
+    ttl: timedelta = SKILL_TOKEN_TTL,
+) -> str:
+    """
+    Generate a LiveKit access token for a 1-on-1 skill session.
+
+    AccessToken / VideoGrants live in `livekit.api` (the livekit-api package),
+    NOT the top-level `livekit` rtc package. Importing them from `livekit`
+    directly raises ImportError even when installed.
+
+    This used to swallow that ImportError and return
+    "livekit-stub::room=…::identity=…" so the endpoint "kept working in dev".
+    It does not keep working — a stub is not a credential, so the room never
+    connects; all the fallback bought was a 200 that looked like success while
+    the join silently failed. A missing dependency is a deployment fault and
+    must surface as one. Nothing consumes the stub string (grepped across all
+    four frontends and the backend) so removing it breaks no caller.
+
+    Likewise the old `getattr(settings, "LIVEKIT_API_KEY", "devkey")` defaults:
+    settings_base always DEFINES these names (as None when the env var is
+    unset), so the "devkey"/"devsecret" fallbacks were already unreachable —
+    but they encoded the intent of signing tokens with a publicly-known secret
+    rather than failing. Signing with None raises deep inside the JWT encoder
+    with an opaque error; checking here names the actual problem.
+    """
+    from livekit.api import AccessToken, VideoGrants
+
+    if not settings.LIVEKIT_API_KEY or not settings.LIVEKIT_API_SECRET:
+        raise ImproperlyConfigured(
+            "LIVEKIT_API_KEY / LIVEKIT_API_SECRET are not set; refusing to "
+            "mint a skill-session token."
+        )
+
+    token = AccessToken(settings.LIVEKIT_API_KEY, settings.LIVEKIT_API_SECRET)
+    token.with_identity(identity)
+    if metadata:
+        token.with_metadata(json.dumps(metadata, default=str))
+    # Bounded TTL. LiveKit's own default is 6 hours, and a LiveKit token is an
+    # unrevocable bearer credential — a 6h one for a 60-minute tutorial stays
+    # valid long after the session is over. Every other feature in this
+    # codebase already bounds it (livestream 2h, private sessions 60min,
+    # instant guests 1min); this was the one that did not.
+    token.with_ttl(ttl)
+    token.with_grants(VideoGrants(
+        room_join=True,
+        room=room_name,
+        can_publish=can_publish,
+        can_subscribe=True,
+    ))
+    return token.to_jwt()
 
 
 class JoinSessionView(APIView):
@@ -70,6 +145,7 @@ class JoinSessionView(APIView):
     whether the caller can publish based on which side they are.
     """
     permission_classes = [IsAuthenticated]
+    throttle_classes = [SkillJoinThrottle]
 
     def post(self, request, session_id):
         user = request.user
@@ -96,11 +172,49 @@ class JoinSessionView(APIView):
         if not is_expert and not is_learner:
             raise PermissionDenied("You are not a participant in this session.")
 
+        # TIME WINDOW. `status == CONFIRMED` was previously the ONLY gate, so a
+        # session booked three weeks out was enterable today, and one whose
+        # slot had passed stayed enterable until a Celery sweep happened to
+        # run. Both directions minted a real publish-capable token.
+        #
+        # Enforced at read time on purpose, not left to `lapse_unheld_sessions`
+        # (skills/tasks.py:48). That sweep runs every 30 minutes and only ever
+        # closes sessions in the past; if beat is down it never runs at all.
+        # livestream makes the same choice for the same reason — its join
+        # flips a lapsed session to COMPLETED inline (views.py:259-263) rather
+        # than trusting a timer. A session with no `scheduled_for` is left
+        # alone: the lapse task deliberately treats that as a data problem to
+        # surface rather than bury, and this must not diverge from it.
+        now = timezone.now()
+        if sess.scheduled_for:
+            if now < sess.scheduled_for - SKILL_JOIN_LEAD:
+                raise PermissionDenied(
+                    "This session has not started yet. You can join from 15 "
+                    "minutes before the scheduled time."
+                )
+            ends_at = sess.scheduled_for + timedelta(minutes=sess.duration_mins or 0)
+            if now > ends_at + SKILL_JOIN_GRACE:
+                raise PermissionDenied("This session's time has passed.")
+
         room_name   = f"skill-session-{sess.id.hex}"
         identity    = f"expert-{user.id}" if is_expert else f"learner-{user.id}"
         can_publish = True   # both sides can publish their camera/mic
 
-        token = _make_token(identity, room_name, can_publish=can_publish)
+        # Role metadata, matching what the other three LiveKit features ship.
+        # Informational only — every privileged action is re-checked
+        # server-side, because in-room metadata is trivially spoofed by a
+        # modified client and must never be an authorization input.
+        token = _make_token(
+            identity,
+            room_name,
+            can_publish=can_publish,
+            metadata={
+                "role": "expert" if is_expert else "learner",
+                "type": "skill_session",
+                "session_id": str(sess.id),
+                "user_id": str(user.id),
+            },
+        )
 
         # The expert entering the room IS "starting the class". Stamp it once so
         # the learner's dashboard can show a live "Join now" prompt immediately,
@@ -428,8 +542,14 @@ class AdminUserSkillProfileView(APIView):
                 "reach":      ep.reach_count,
             }
 
+        # `learner_profile__account`, not `__user`. LearnerProfile's FK to the
+        # account is named `account` (accounts/models.py), and `user` is not a
+        # field on it — the old lookup raised FieldError("Unsupported lookup
+        # 'user'") on every call, so this admin endpoint was a guaranteed 500.
+        # No test covered it; `JoinSessionView` two screens away gets it right
+        # (`sess.learner_profile.account_id`).
         sessions = (SkillSession.objects
-                    .filter(learner_profile__user=user)
+                    .filter(learner_profile__account=user)
                     .select_related("expert")
                     .order_by("-created_at")[:50])
         learner_sessions = [{

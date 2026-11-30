@@ -23,6 +23,8 @@ check, per the handoff's own "Open question" section.
 See that same "Open question" section for why this only covers
 authorisation + audit, not the actual input-replay transport.
 """
+import uuid
+
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.shortcuts import get_object_or_404
@@ -85,7 +87,19 @@ def request_remote_control(request, session_id):
             status=403,
         )
 
+    # Validate the shape before it reaches the ORM. `User.id` is a UUIDField
+    # (accounts/models.py), so a non-UUID string makes the `user_id=` filter
+    # below raise Django's ValidationError — which DRF does not map to a 400,
+    # so it surfaced as a 500 on malformed input.
     target_id = request.data.get("target_user_id")
+    try:
+        target_id = str(uuid.UUID(str(target_id)))
+    except (ValueError, AttributeError, TypeError):
+        return Response(
+            {"detail": "A valid target_user_id is required.", "code": "bad_target"},
+            status=400,
+        )
+
     participant = session.participants.filter(
         user_id=target_id, left_at__isnull=True
     ).first()
@@ -110,7 +124,12 @@ def request_remote_control(request, session_id):
         {
             "type": "remote_control_requested",
             "grant_id": grant.id,
-            "target_user_id": int(target_id),
+            # str, NOT int. `User.id` is a UUIDField, so `int(target_id)`
+            # raised ValueError on every well-formed target — and it raised
+            # AFTER the grant row was already committed, leaving a dangling
+            # `requested` grant behind each 500. The consumer that reads this
+            # key compares it as a string for the same reason.
+            "target_user_id": str(target_id),
             "controller": request.user.get_full_name() or request.user.username,
         },
     )
