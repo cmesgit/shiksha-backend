@@ -11,9 +11,22 @@
 //!
 //! Run it through the driver, not directly.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+use livekit::webrtc::video_source::native::NativeVideoSource;
+use livekit::webrtc::video_source::VideoResolution;
+use livekit::webrtc::native::yuv_helper;
+use serde_json::json;
+use shiksha_companion_core::adapter::FakeInputAdapter;
+use shiksha_companion_core::clock::SystemClock;
+use shiksha_companion_core::companion::{Companion, DeviceIdentity, InputOrigin, StopLatch};
 use shiksha_companion_core::dpop::ClockOffset;
+use shiksha_companion_livekit::share::publish_screen;
+use shiksha_companion_livekit::join;
+use shiksha_companion_transport::share as share_api;
 use shiksha_companion_transport::device_api::{ApiConfig, DeviceApi, Proofs};
 use shiksha_companion_transport::entropy::OsEntropy;
 use shiksha_companion_transport::http::ReqwestHttp;
@@ -166,7 +179,135 @@ fn main() {
     };
     emit("PENDING_SHARE", &pending.id);
 
-    let _ = &mut access;
+    // ── 3. Share: the owner confirms locally, then we publish ────────────
+    // `approve_share` is the only thing that mints a JoinPermit, and it demands
+    // InputOrigin::Physical. On Windows that origin comes from a real native
+    // dialog; here it is asserted. That substitution is the ONLY safety
+    // property this harness does not reproduce, and it is deliberate — the
+    // native half is Windows-only and `e2e/run.py` covers it with a person.
+    let clock = SystemClock::new();
+    let mut co = Companion::new(
+        FakeInputAdapter::new(),
+        clock,
+        OsEntropy,
+        StopLatch::new(),
+        DeviceIdentity {
+            device_id: device.device_id.clone(),
+            key_thumbprint: "linux-harness".into(),
+        },
+    );
+    co.set_emergency_stop_ready(true);
+
+    // The display the owner picked. `track_sid` must NOT appear here: the
+    // track does not exist until it is published (validate_descriptor).
+    let display = json!({
+        "display_id": "harness-1", "pixel_width": 1280, "pixel_height": 720,
+        "rotation": 0, "dpi_scale": 1.0,
+        "desktop_bounds": {"x": 0, "y": 0, "width": 1280, "height": 720},
+        "source": "display",
+    });
+    // The real helper, not a hand-rolled share call: it checks the binding is
+    // actually shareable, verifies the returned identity against
+    // `expected_identity`, and reads the room name out of the token's own claim.
+    //
+    // 🔴 That last part is worth knowing when reading `join`'s WrongRoom check.
+    // The server never tells the device its LiveKit room name by any other
+    // route — `PendingHostBinding` and `HostBindingView` carry `session_id` and
+    // a human `room_label`, but no `room_name`. So WrongRoom compares the room
+    // we landed in against the room this same token asked for. That catches a
+    // swapped token or a server that connects us somewhere else; it cannot
+    // catch a server that mints a token for the wrong room outright, because
+    // both sides of the comparison come from that token.
+    let begun = match share_api::begin(&mut api, &access, &pending.id, display) {
+        Ok(v) => v,
+        Err(e) => {
+            emit("FATAL", &format!("share begin failed: {e:?}"));
+            std::process::exit(1);
+        }
+    };
+    step(&format!(
+        "share token issued for identity {} into room {}",
+        begun.identity, begun.room_name
+    ));
+    emit("SHARE_TOKEN", &begun.identity);
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    let stop_screen = Arc::new(AtomicBool::new(false));
+    let published = rt.block_on(async {
+        let permit = co
+            .approve_share(InputOrigin::Physical, &begun.room_name, &pending.id)
+            .map_err(|e| format!("approve_share refused: {e:?}"))?;
+        let joined = join(permit, &begun.livekit_url, &begun.token)
+            .await
+            .map_err(|e| format!("join refused: {e:?}"))?;
+        let room = joined.room;
+        let sid = room.local_participant().sid().to_string();
+
+        let source = NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, true);
+        spawn_synthetic_screen(source.clone(), stop_screen.clone());
+        let p = publish_screen(&room, source)
+            .await
+            .map_err(|e| format!("publish_screen: {e:?}"))?;
+        Ok::<_, String>((sid, p.track_sid, room))
+    });
+    let (companion_sid, track_sid, _room) = match published {
+        Ok(v) => v,
+        Err(e) => {
+            emit("FATAL", &e);
+            std::process::exit(1);
+        }
+    };
+    step(&format!("published screen track {track_sid} as {companion_sid}"));
+    emit("PUBLISHED", &track_sid);
+
+    // ── 4. Ready: the server asks LiveKit whether we really published ────
+    match api.host_ready(&access, &pending.id, &companion_sid, &track_sid, 1) {
+        Ok(_) => {
+            step("server accepted ready (it verified the SID against LiveKit)");
+            emit("READY", &track_sid);
+        }
+        Err(e) => {
+            emit("FATAL", &format!("host_ready failed: {e:?}"));
+            std::process::exit(1);
+        }
+    }
+
+    stop_screen.store(true, Ordering::SeqCst);
     step("reached the end of the implemented flow");
-    emit("DONE", "pairing+heartbeat+pending_share");
+    emit("DONE", "pairing+heartbeat+pending_share+share+ready");
+}
+
+/// A moving picture, so the track carries real frames rather than a still.
+fn spawn_synthetic_screen(source: NativeVideoSource, stop: Arc<AtomicBool>) {
+    const W: u32 = 1280;
+    const H: u32 = 720;
+    tokio::spawn(async move {
+        let t0 = Instant::now();
+        let mut bgra = vec![0u8; (W * H * 4) as usize];
+        while !stop.load(Ordering::SeqCst) {
+            let shift = (t0.elapsed().as_millis() / 20) as u32;
+            for y in 0..H {
+                for x in 0..W {
+                    let i = ((y * W + x) * 4) as usize;
+                    let v = ((x + shift) % 256) as u8;
+                    bgra[i] = v;
+                    bgra[i + 1] = (y % 256) as u8;
+                    bgra[i + 2] = 255 - v;
+                    bgra[i + 3] = 255;
+                }
+            }
+            let mut buf = I420Buffer::new(W, H);
+            let (sy, su, sv) = buf.strides();
+            let (dy, du, dv) = buf.data_mut();
+            yuv_helper::argb_to_i420(&bgra, W * 4, dy, sy, du, su, dv, sv, W as i32, H as i32);
+            let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, buf);
+            frame.timestamp_us = t0.elapsed().as_micros() as i64;
+            source.capture_frame(&frame);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
 }

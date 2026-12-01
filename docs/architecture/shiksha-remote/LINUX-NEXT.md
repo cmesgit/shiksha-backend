@@ -176,6 +176,39 @@ the browser-simulation side.
 * **Pairing endpoints:** `pairings/` (anonymous, DPoP), `pairings/confirm/` (browser, recent
   auth), `pairings/{id}/poll/`, `pairings/{id}/finalize/` (`local_confirm`), `device-token/`.
 
+### Status: built and passing (2026-12-01)
+
+`e2e/run_linux.py` + the `live_companion` example. **13/13, and repeatable** —
+it unlinks previously paired devices first, because an account may hold only
+five and every run pairs a new one.
+
+```bash
+# one-time: migrate + seed against a persistent sqlite file, then
+#   livekit-server --dev   and   daphne -p 8100
+E2E=.../e2e
+export PYTHONPATH=$E2E DJANGO_SETTINGS_MODULE=settings_e2e
+export E2E_DB=$E2E/work/e2e.sqlite3 SEED_OUT=$E2E/work/seed.json
+export E2E_BASE=http://127.0.0.1:8100      # 8000 is usually taken already
+python manage.py migrate && python $E2E/seed.py
+cargo build -p shiksha-companion-livekit --features testkit --example live_companion
+python $E2E/run_linux.py
+```
+
+Proven against real tokens rather than fixtures: anonymous DPoP pairing, the
+browser's confirm, finalize, the device credential, `device-heartbeat`, a
+participant binding whose SID the server verifies against LiveKit,
+`host-bindings/` create, **the pending share arriving on the heartbeat reply**
+(the only way a device learns of one — there is no device socket), `share`,
+joining the real room through `core`'s `JoinPermit`, publishing a real screen
+track, and `ready` being accepted after the server checks the SID with LiveKit.
+
+`e2e/probe_browsers.py` is the browser half alone (10/10) — run it first to
+tell "the stack is down" apart from "the companion is wrong".
+
+Not yet covered, in order: enable assistance → request → approve →
+`approved_grants` on the heartbeat → `get_grant` → `activate` → the lease loop,
+driving `FakeInputAdapter`.
+
 ## 5. Then the website (partly built — check before rebuilding)
 
 🔴 **Corrected 2026-12-01.** This section used to read "`shiksha-frontend` has no Astra work.

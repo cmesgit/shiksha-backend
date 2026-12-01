@@ -119,6 +119,17 @@ async def main():
     await th(ctrl.csrf)
     log("both browsers logged in")
 
+    # 🔴 Every run pairs a NEW device, and an account may hold at most five
+    # (device_limit_reached). Without this the harness works four times and
+    # then fails with an error that looks like a pairing bug. Unlinking first
+    # also makes the run idempotent, which matters more than tidiness: a
+    # harness you cannot re-run is a harness nobody runs.
+    existing = await th(owner.get, "/devices/")
+    if existing.status_code == 200:
+        for d in existing.json().get("devices", []):
+            await th(owner.post, f"/devices/{d['id']}/", None, "DELETE")
+        log(f"unlinked {len(existing.json().get('devices', []))} previously paired device(s)")
+
     comp = Companion()
     await comp.start()
 
@@ -162,6 +173,31 @@ async def main():
         check(pending == expected,
               "the binding the device saw is the one the browser created",
               f"{pending} == {expected}")
+
+    # ── Share: the device publishes, the server verifies against LiveKit ──
+    ident = await comp.expect("SHARE_TOKEN")
+    check(ident == f"rcdev_{pending}",
+          "share token carries the identity derived from the binding", ident)
+
+    track = await comp.expect("PUBLISHED")
+    check(track.startswith("TR_"), "device published a real screen track", track)
+
+    ready = await comp.expect("READY")
+    check(ready == track,
+          "server accepted ready after checking the SID against LiveKit", ready)
+
+    # The owner's own view should now show the share as live, which is what the
+    # browser UI renders. Reading it proves the state reached the browser plane.
+    snap = await th(owner.get, f"/snapshot/?binding_id={o_bid}")
+    # The browser plane reports `ready: true`, not the device plane's `state`
+    # string — the two views of a host binding are deliberately not the same
+    # shape, and `allow_requests` is still false until the owner enables it.
+    hbs = snap.json().get("host_bindings", []) if snap.status_code == 200 else []
+    mine = [h for h in hbs if h.get("host_binding_id") == pending]
+    check(len(mine) == 1 and mine[0].get("ready") is True,
+          "the owner's snapshot shows the share ready", show(snap))
+    check(len(mine) == 1 and mine[0].get("allow_requests") is False,
+          "assistance is still off until the owner enables it")
 
     await comp.expect("DONE")
     await o_room.disconnect()

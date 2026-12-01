@@ -36,3 +36,8 @@ required-features = ["testkit"]
 name = "mint_token"
 required-features = ["testkit"]
 
+# The Linux full-stack harness: real transport against a real Django server.
+[[example]]
+name = "live_companion"
+required-features = ["testkit"]
+
