@@ -350,6 +350,19 @@ def mark_ready(host_binding_id, *, device, participant_sid, track_sid,
         raise HostBindingError("invalid_body",
                                "participant_sid and track_sid are required.",
                                status=400)
+    # Bounded here, not at the database. Both land in max_length=128 columns on
+    # the grant at activation (`RemoteControlGrant.track_sid`/`companion_sid`),
+    # so an over-long value was accepted with 200 OK at this step and surfaced
+    # as an unhandled DataError 500 from `activate/` on Postgres — a failure
+    # with no useful message, two requests away from its cause.
+    # `validate_descriptor` bounds every other device-supplied field; these two
+    # were the pair that crossed into a bounded column unchecked.
+    for name, value in (("participant_sid", participant_sid),
+                        ("track_sid", track_sid)):
+        if not isinstance(value, str) or len(value) > MAX_SID:
+            raise HostBindingError(
+                "invalid_body",
+                f"{name} must be a string of 1..{MAX_SID} chars.", status=400)
 
     from .companion_tokens import companion_identity
     identity = companion_identity(host_binding_id)
@@ -568,6 +581,9 @@ MAX_PIXEL_AREA = 268435456
 ROTATIONS = frozenset({0, 90, 180, 270})
 MIN_SCALE, MAX_SCALE = 0.25, 8.0
 MAX_DISPLAY_ID = 128
+#: Matches `RemoteControlGrant.track_sid` / `companion_sid` (max_length=128),
+#: which is where these values end up at activation.
+MAX_SID = 128
 INT32 = 2 ** 31
 
 

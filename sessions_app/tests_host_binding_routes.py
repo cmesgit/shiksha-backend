@@ -187,6 +187,26 @@ class DevicePlaneTests(HostBindingRouteBase):
         self.assertEqual(res.status_code, 403)
         self.assertEqual(res.json()["code"], "local_confirm_required")
 
+    def test_an_over_long_sid_is_refused_at_ready_not_at_activation(self):
+        """🔴 These two land in max_length=128 columns on the grant.
+
+        Unbounded, a 200-character track_sid was 200 OK here and an unhandled
+        DataError 500 from `activate/` on Postgres — a crash two requests away
+        from its cause, with no message naming the field. Every other
+        device-supplied field is bounded by `validate_descriptor`; these were
+        the pair that reached a bounded column unchecked.
+        """
+        hb_id = self.create_binding()
+        self.device_post(f"/host-bindings/{hb_id}/share/",
+                         {"display": DISPLAY, "local_confirm": True})
+        for field in ("track_sid", "participant_sid"):
+            body = {"participant_sid": "PA_x", "track_sid": "TR_x",
+                    "capture_generation": 1}
+            body[field] = "X" * 200
+            res = self.device_post(f"/host-bindings/{hb_id}/ready/", body)
+            self.assertEqual(res.status_code, 400, (field, res.content))
+            self.assertEqual(res.json()["code"], "invalid_body", field)
+
     def test_a_malformed_descriptor_is_refused(self):
         hb_id = self.create_binding()
         res = self.device_post(

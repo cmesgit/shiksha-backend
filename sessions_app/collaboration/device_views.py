@@ -426,13 +426,20 @@ def unlink_device(request, device_id):
 def device_heartbeat(request):
     """Liveness and version negotiation. The first consumer of a device credential.
 
-    🔴 "must never renew a control grant implicitly". This touches liveness
-    and version metadata only — it does not read, extend or refresh any
-    grant or lease, and a test asserts a live grant's `expires_at` is
-    untouched across a heartbeat. Lease renewal is RC-008's explicit route
-    and must stay that way: a heartbeat is sent unconditionally by a
-    background loop, so letting it extend authority would mean authority
-    that never lapses while the process runs.
+    🔴 "must never renew a control grant implicitly". A heartbeat never
+    extends or refreshes authority, and a test asserts a live grant's
+    `expires_at` is untouched across one. Lease renewal is RC-008's explicit
+    route and must stay that way: a heartbeat is sent unconditionally by a
+    background loop, so letting it extend authority would mean authority that
+    never lapses while the process runs.
+
+    ⚠ It is **not** side-effect-free, and this docstring used to claim it was.
+    Since the host-binding discovery work it calls `pending_for_device`, which
+    resolves the device's live binding through `get()` — and `get()` on a
+    lapsed binding calls `fail()`, terminating any grants on it and releasing
+    the device. So a heartbeat can write the binding record and END grants.
+    The direction is what makes that safe: it can only ever terminate, never
+    extend. Keep it that way.
     """
     body = parse_body(
         request,

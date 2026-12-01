@@ -140,16 +140,17 @@ again.
   every other call site passes `grant.session_ref()`. **Fixed** in this branch:
   `policy.session_ref_for(session)` derives the ref from the instance and fails
   closed on an unrecognised type.
-* `host_binding_views.py:265-274` → `host_bindings.py:349` bounds-checks neither
-  `track_sid` nor `participant_sid`, which land in `max_length=128` columns at
-  activation. A 200-character value is `200 OK` at `ready/` and an unhandled
-  `DataError` 500 at `activate/` on Postgres. Device-authenticated and
-  self-inflicted, so low — but `validate_descriptor` (`:574`) bounds every other
-  device-supplied field.
-* `device_views.py:426-434`'s docstring still claims the heartbeat "does not
-  read, extend or refresh any grant". Since `76e7e78e` it can terminate grants
-  via `pending_for_device` → `_device_live_binding` → `fail()`. The direction is
-  safe (terminate only, never extend); fix the docstring, not the code.
+* `host_bindings.py:349` bounds-checked neither `track_sid` nor
+  `participant_sid`, which land in `max_length=128` columns at activation. A
+  200-character value was `200 OK` at `ready/` and an unhandled `DataError` 500
+  at `activate/` on Postgres. **Fixed:** both are bounded by `MAX_SID` at
+  `ready/`, with a regression test in
+  `tests_host_binding_routes.py`.
+* `device_views.py`'s heartbeat docstring claimed it "does not read, extend or
+  refresh any grant". Since `76e7e78e` it can terminate grants via
+  `pending_for_device` → `get()` → `fail()`. The direction is safe (terminate
+  only, never extend). **Fixed:** docstring corrected to say so, and to say why
+  that direction is the thing to preserve. No code change.
 * `host_bindings.py:174` copies `GroupSession.topic` — set by the room's **host**,
   who need not be the device owner — into `room_label`, which `76e7e78e` now
   shows on the native consent prompt. Bounded to 120 chars and no cross-user
