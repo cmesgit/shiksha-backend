@@ -15,6 +15,8 @@ pair, and neither can a stolen code.** `BrowserAloneTest` and
 `DeviceAloneTest` each take one half of the handshake and prove it is
 worthless without the other.
 """
+import hashlib
+import hmac
 import json
 import time
 import uuid
@@ -53,6 +55,22 @@ def public_jwk(private_key):
         "x": dpop.b64url(numbers.x.to_bytes(32, "big")),
         "y": dpop.b64url(numbers.y.to_bytes(32, "big")),
     }
+
+
+def _forge_hs256(header, payload, secret):
+    """Build an HS256 JWS without PyJWT, for the algorithm-confusion test.
+
+    An attacker writes their own encoder; they are not constrained by the
+    guards our JWT library puts on its `encode` path. Constructing the token
+    here keeps that test measuring `verify_proof`'s behaviour rather than
+    PyJWT's willingness to produce the payload.
+    """
+    def segment(obj):
+        return dpop.b64url(json.dumps(obj, separators=(",", ":"), sort_keys=True).encode())
+
+    signing_input = f"{segment(header)}.{segment(payload)}".encode()
+    sig = hmac.new(secret, signing_input, hashlib.sha256).digest()
+    return f"{signing_input.decode()}.{dpop.b64url(sig)}"
 
 
 def make_proof(private_key, *, method, path, access_token=None, jti=None,
@@ -210,12 +228,16 @@ class DPoPProofTest(PairingTestBase):
         the public JWK verifies on any server that trusts `alg` — and the
         public key is sitting right there in the proof."""
         jwk = public_jwk(self.key)
-        forged = jwt.encode(
+        # Forged by hand rather than with `jwt.encode`. PyJWT >= 2.11 refuses to
+        # use anything that looks like a JWK as an HMAC secret, so the encoder
+        # cannot build this payload any more — and a test that cannot construct
+        # the attack proves nothing about the defence. Signing the JWS directly
+        # keeps the attacker's capability independent of our library version.
+        forged = _forge_hs256(
+            {"typ": "dpop+jwt", "alg": "HS256", "jwk": jwk},
             {"jti": uuid.uuid4().hex * 2, "htm": "POST",
              "htu": f"{CANONICAL}/pairings/", "iat": int(time.time())},
-            json.dumps(jwk, sort_keys=True),      # the public key as an HMAC secret
-            algorithm="HS256",
-            headers={"typ": "dpop+jwt", "jwk": jwk},
+            json.dumps(jwk, sort_keys=True).encode(),   # the public key as the secret
         )
         with self.assertRaises(dpop.DPoPError) as ctx:
             dpop.verify_proof(forged, method="POST", path="pairings/")
