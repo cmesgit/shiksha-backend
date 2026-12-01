@@ -47,6 +47,8 @@ const HEARTBEAT_EVERY_MS: u64 = 2_000;
 const HEARTBEAT_GIVE_UP_MS: u64 = 5_000;
 const FPS: u32 = 15;
 
+// The fields are read through `Debug` (the coordinator logs them), which dead-code analysis ignores.
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum StartError {
     NoDisplay,
@@ -137,11 +139,16 @@ impl Partial {
     }
 }
 
-fn confirmation_lines(d: &DisplayDescriptor, shortcut: &str) -> Vec<String> {
+fn confirmation_lines(d: &DisplayDescriptor, shortcut: &str, label: &str) -> Vec<String> {
     // 🔴 Placeholder wording for the safeguarding review (T22). It must say that others
     // see everything, and that sharing is not control.
     vec![
-        format!("Share this computer's screen ({} × {}) into your Shiksha session?", d.pixel_width, d.pixel_height),
+        if label.trim().is_empty() {
+            format!("Share this computer's screen ({} × {}) into your Shiksha session?", d.pixel_width, d.pixel_height)
+        } else {
+            // What the owner calls the room, so they can tell it is the one they meant.
+            format!("Share this computer's screen ({} × {}) into \"{}\"?", d.pixel_width, d.pixel_height, label.trim())
+        },
         "Everyone in the session will be able to see everything on this screen, including notifications and other windows."
             .to_string(),
         "Sharing does not let anyone control your computer. Control is a separate request that you must approve.".to_string(),
@@ -163,6 +170,7 @@ pub fn start<H, A, C, E>(
     access: &str,
     hb: &str,
     generation: u64,
+    room_label: &str,
     slot: &OutboxSlot,
     revoke: &RevokeTx,
 ) -> Result<Sharing, StartError>
@@ -178,12 +186,14 @@ where
     let b = display.bounds;
     let region = Region { left: b.x, top: b.y, width: b.width, height: b.height };
 
-    // Before asking anyone: is there something to share at all?
+    // Before asking anyone: is there something to share at all, and does the server still
+    // want it? The owner is never asked to confirm something already closed.
     let source = find_source(region).ok_or(StartError::NoCaptureSource)?;
+    share_api::precheck(api, access, hb).map_err(StartError::Server)?;
 
     let grant_active = lock_driver(driver).companion().is_controlled();
     let guard = kit
-        .confirm_share(clock, "Share your screen?".to_string(), confirmation_lines(&display, &kit.stop_shortcut()), grant_active)
+        .confirm_share(clock, "Share your screen?".to_string(), confirmation_lines(&display, &kit.stop_shortcut(), room_label), grant_active)
         .map_err(StartError::Declined)?;
     let mut partial = Partial { room: None, published: None, capture: None, guard: Some(guard), server_told: false };
 

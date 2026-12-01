@@ -103,6 +103,18 @@ fn a_binding_that_is_not_waiting_is_refused_before_any_share_request() {
 }
 
 #[test]
+fn precheck_passes_only_for_a_binding_that_is_waiting_and_sends_nothing_else() {
+    use shiksha_companion_transport::share::precheck;
+    let http = FakeHttp::default();
+    http.push(200, &binding("awaiting_local_share"));
+    http.push(200, &binding("closed"));
+    let mut a = api(http.clone());
+    assert_eq!(precheck(&mut a, "tok", HB), Ok(()));
+    assert_eq!(precheck(&mut a, "tok", HB), Err(ShareError::NotShareable("closed".into())));
+    assert!(http.sent().iter().all(|r| r.method == "GET"), "a precheck must never change anything");
+}
+
+#[test]
 fn a_token_for_another_identity_is_refused() {
     let http = FakeHttp::default();
     http.push(200, &binding("awaiting_local_share"));

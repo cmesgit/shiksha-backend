@@ -35,7 +35,7 @@ use shiksha_companion_core::secrets::{
 };
 use shiksha_companion_core::ticket::KeySet;
 
-use crate::device_api::{ApiError, DeviceApi};
+use crate::device_api::{ApiError, DeviceApi, PendingHostBinding};
 use crate::http::{Http, HttpError};
 use crate::jwt::{self, TrustRoot};
 use crate::session::{Driver, Effects, NetEvent};
@@ -47,6 +47,9 @@ pub trait EffectSink: Send {
 }
 
 pub type SharedCreds = Arc<Mutex<Credentials>>;
+
+/// The owner's pending request to share, from the last heartbeat reply, and when it was seen.
+pub type SharedPending = Arc<Mutex<Option<(PendingHostBinding, Mono)>>>;
 pub type SharedDriver<A, C, E> = Arc<Mutex<Driver<A, C, E>>>;
 
 fn lock_creds(c: &SharedCreds) -> MutexGuard<'_, Credentials> {
@@ -243,6 +246,8 @@ pub struct DeviceWorker<H: Http> {
     /// Mirrors the server's kill switch. When set, the caller must stop sharing
     /// and refuse new requests.
     pub disabled: Arc<AtomicBool>,
+    /// Filled from each heartbeat reply. Information only: nothing here authorises sharing.
+    pub pending_host_binding: SharedPending,
 }
 
 impl<H: Http> DeviceWorker<H> {
@@ -306,6 +311,9 @@ impl<H: Http> DeviceWorker<H> {
         match r {
             Ok(hb) => {
                 self.disabled.store(hb.disabled, Ordering::SeqCst);
+                if let Ok(mut g) = self.pending_host_binding.lock() {
+                    *g = hb.pending_host_binding.map(|p| (p, now));
+                }
                 self.heartbeat.on_success(now, hb.disabled);
             }
             Err(ApiError::Server { status: 401, ref code, .. })

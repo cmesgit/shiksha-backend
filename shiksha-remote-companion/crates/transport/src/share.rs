@@ -117,6 +117,21 @@ pub fn room_from_token(jwt: &str) -> Option<String> {
     (!room.is_empty()).then(|| room.to_owned())
 }
 
+/// Is the binding still waiting for this device? Ask **before** showing the owner a
+/// dialog, so they are never asked to confirm something the server has already closed.
+pub fn precheck<H: Http>(
+    api: &mut DeviceApi<H>,
+    access: &str,
+    host_binding_id: &str,
+) -> Result<(), ShareError> {
+    let view = api.get_host_binding(access, host_binding_id)?;
+    if view.state == "awaiting_local_share" {
+        Ok(())
+    } else {
+        Err(ShareError::NotShareable(view.state))
+    }
+}
+
 /// Check the binding is waiting for us, then exchange the owner's confirmed display for a
 /// join token. Call **only after** the owner physically confirmed `display` on this
 /// device: the server takes `local_confirm: true` on trust of the device's key.

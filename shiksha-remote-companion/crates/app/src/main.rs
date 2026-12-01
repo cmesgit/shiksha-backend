@@ -20,11 +20,15 @@
 //! NOT YET COMPILED (see HANDOFF).
 
 // Not called yet: see the module docs for what is missing before it can be.
+// The share/control flow uses Windows-only pieces (native dialogs, capture, the Stop chord).
+#[cfg(windows)]
 #[allow(dead_code)]
 mod control;
+#[cfg(windows)]
+mod coordinator;
+mod offer;
 mod pump;
-// Not called yet: no trigger starts a share (the device cannot learn a host binding id).
-#[allow(dead_code)]
+#[cfg(windows)]
 mod share;
 
 use std::io::{BufRead, Write};
@@ -288,6 +292,8 @@ fn run() -> Result<(), String> {
             None
         }
     };
+    #[cfg(windows)]
+    let kit = kit.map(Arc::new);
     #[cfg(not(windows))]
     let kit: Option<()> = {
         let _ = &physical; // only the Windows chord above consumes it
@@ -329,6 +335,7 @@ fn run() -> Result<(), String> {
     {
         let driver = driver.clone();
         let (outbox, revoke_tx) = (outbox.clone(), revoke_tx.clone());
+        let kit = kit.clone();
         thread::Builder::new()
             .name("watchdog".into())
             .spawn(move || loop {
@@ -352,6 +359,9 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
 
+    let sharing_flag = Arc::new(AtomicBool::new(false));
+    let disabled = Arc::new(AtomicBool::new(false));
+    let pending: shiksha_companion_transport::runtime::SharedPending = Arc::new(Mutex::new(None));
     let mut worker = DeviceWorker {
         api: make_api(&args.api_base, &secret, https_only, DEVICE_HTTP_TIMEOUT)?,
         creds: creds.clone(),
@@ -360,11 +370,41 @@ fn run() -> Result<(), String> {
         heartbeat: HeartbeatSchedule::new(Mono(0)),
         app_version: APP_VERSION.to_string(),
         protocol: PROTOCOL,
-        sharing: Arc::new(AtomicBool::new(false)),
-        disabled: Arc::new(AtomicBool::new(false)),
+        sharing: sharing_flag.clone(),
+        disabled: disabled.clone(),
+        pending_host_binding: pending.clone(),
     };
 
-    println!("shiksha-companion running: refresh + heartbeat only. No room joined; nothing asks for control yet.");
+    // The coordinator: turns an owner's request to share into a share. Windows only, and
+    // only if there is an emergency Stop and a safe input adapter to go with it.
+    #[cfg(windows)]
+    if let Some(kit) = kit.clone() {
+        if input_ok {
+            let rt = Arc::new(
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?,
+            );
+            let (base, sec) = (args.api_base.clone(), secret.clone());
+            coordinator::spawn(coordinator::Coordinator {
+                rt,
+                driver: driver.clone(),
+                kit,
+                creds: creds.clone(),
+                clock,
+                pending: pending.clone(),
+                slot: outbox.clone(),
+                revoke: revoke_tx.clone(),
+                make_api: Arc::new(move || make_api(&base, &sec, https_only, DEVICE_HTTP_TIMEOUT)),
+                sharing_flag: sharing_flag.clone(),
+                disabled: disabled.clone(),
+            })?;
+        }
+    }
+
+    println!("shiksha-companion running: refresh, heartbeat, and shares when the owner asks. Control needs the activation path (not wired).");
     loop {
         worker.step();
         if let Some(why) = creds.lock().ok().and_then(|c| c.needs_pairing().cloned()) {
