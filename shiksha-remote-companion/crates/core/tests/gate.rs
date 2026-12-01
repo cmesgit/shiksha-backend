@@ -916,6 +916,53 @@ fn a_host_that_cannot_produce_a_key_pauses_instead_of_guessing() {
     assert_eq!(stopped(&out), Some("unsupported_key"));
 }
 
+#[test]
+fn a_refused_reliable_packet_does_not_leave_a_gap_that_ends_the_grant() {
+    // An unsupported key is refused with an error, and the grant must survive it: the next
+    // packet is in sequence. (It used to end with `sequence_gap`.)
+    let mut r = Rig::open_all();
+    let out = r.send(key("F13", true));
+    assert!(out.iter().any(|o| matches!(o, Outbound::Status { status: Status::Error { code: "unsupported_key" }, .. })), "{out:?}");
+    assert!(r.co.is_controlled(), "refusing a key is not ending the grant");
+    let out = r.send(key("KeyA", true));
+    assert_eq!(stopped(&out), None, "the next in-order packet is not a gap");
+    assert_eq!(r.co.adapter().injected().len(), 1, "and it is applied normally");
+    assert!(r.co.adapter().injected().iter().all(|a| !format!("{a:?}").contains("F13")), "the refused key never ran");
+}
+
+#[test]
+fn a_refused_packet_consumes_only_the_next_sequence_number() {
+    // A refused packet far ahead of the sequence must NOT be treated as in order: the gap
+    // that follows still ends the grant.
+    let mut r = Rig::open_all();
+    r.seq += 5; // packets 1..5 never arrive
+    let out = r.send(key("F13", true)); // refused; seq 6 is not the next number, so not consumed
+    assert!(out.iter().any(|o| matches!(o, Outbound::Status { status: Status::Error { code: "unsupported_key" }, .. })), "{out:?}");
+    let out = r.send(key("KeyA", true)); // seq 7: the gap is still a gap
+    assert_eq!(stopped(&out), Some("sequence_gap"));
+    assert!(r.co.adapter().injected().is_empty(), "nothing after the gap ran");
+}
+
+#[test]
+fn a_packet_the_decoder_refused_still_holds_its_place_in_the_sequence() {
+    // The transport decodes first; a refused packet never reaches `on_packet`, but its sequence
+    // number can still be read and handed over so the next packet is not a gap.
+    let mut r = Rig::open_all();
+    r.send(key("KeyA", true));
+    r.seq += 1; // the refused packet's number
+    let from = Some(Sender { identity: "ctrl".into(), sid: "PA_ctrl".into() });
+    let out = r.co.on_malformed_packet(from.as_ref(), "unsupported_key", Topic::Input, Some(r.seq));
+    assert!(out.iter().any(|o| matches!(o, Outbound::Status { status: Status::Error { code: "unsupported_key" }, .. })));
+    let out = r.send(key("KeyA", false));
+    assert_eq!(stopped(&out), None, "the next in-order packet is not a gap");
+    // A stranger's refused packet changes nothing.
+    r.seq += 1;
+    let stranger = Some(Sender { identity: "other".into(), sid: "PA_x".into() });
+    r.co.on_malformed_packet(stranger.as_ref(), "unsupported_key", Topic::Input, Some(r.seq));
+    let out = r.send(key("KeyA", true));
+    assert_eq!(stopped(&out), Some("sequence_gap"), "a stranger cannot fill a gap for the controller");
+}
+
 // ── Never-injectable chords ───────────────────────────────────────────────
 
 #[test]

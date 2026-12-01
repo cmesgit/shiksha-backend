@@ -130,7 +130,12 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Driver<A, C, E> {
                         outs.extend(self.companion.pump());
                         lower(outs)
                     }
-                    Err(e) => lower(self.companion.on_malformed(sender.as_ref(), e.reason())),
+                    Err(e) => lower(self.companion.on_malformed_packet(
+                        sender.as_ref(),
+                        e.reason(),
+                        t,
+                        peek_seq(&payload),
+                    )),
                 }
             }
         }
@@ -143,4 +148,11 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Driver<A, C, E> {
         outs.extend(self.companion.pump());
         lower(outs)
     }
+}
+
+/// The `seq` of a packet the decoder refused, if it can still be read. It is only a hint for the
+/// core (which consumes it only when it is the next number); a packet with no readable `seq`
+/// simply leaves the gap it always did.
+fn peek_seq(payload: &[u8]) -> Option<u64> {
+    serde_json::from_slice::<serde_json::Value>(payload).ok()?.get("seq")?.as_u64()
 }

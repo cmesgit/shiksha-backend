@@ -44,7 +44,9 @@ investigated further, so a *human* press during a live grant is still worth one 
 
 **Keyboard** input is proven too: with `keyboard.physical` approved, `key` down/up for H and I typed "hi" into a focused window the run opens itself (`e2e/keytarget.py`, so a keystroke can never land in a person's own window).
 
-Not covered: **key refusals on real hardware** (unsupported key, never-injectable chords, capability not granted: tested in the core only); the app **reconnecting**
+**Key refusals** are proven too (`refusals`, `nocap` rounds): a key outside the allowlist (`unsupported_key`), Ctrl+Alt+Shift+F12 injected as a chord (`prohibited_chord`, never reached the OS), and a key without `keyboard.physical` (`capability_denied`) are each refused, nothing is typed, and the grant survives to type a normal key afterwards. This found a real bug: a refused reliable packet never recorded its sequence number, so the controller's NEXT packet looked like a gap and ended the grant with `sequence_gap` (fixed in the core and in how the transport hands over a decoder-refused packet's `seq`).
+
+Not covered: the app **reconnecting**
 mid-grant; **two displays**. Extend `e2e/run.py` for each.
 
 ### 2. Hardware and accessibility passes not yet done

@@ -337,6 +337,19 @@ struct Active {
     last_ack: (u64, u64),
 }
 
+impl Active {
+    /// A reliable packet the core refuses (invalid, stale capture, stale challenge) still held
+    /// its place in the controller's sequence. Without this the controller's *next* packet
+    /// looks like a gap and ends the grant, so an error that tells the controller "that one
+    /// was refused" would be followed by the grant dying (found by the first end-to-end run).
+    /// Only the very next number is consumed, and it has no effect: nothing is queued.
+    fn consume_refused_seq(&mut self, seq: u64, reliable: bool) {
+        if reliable && seq == self.reliable_last + 1 {
+            self.reliable_last = seq;
+        }
+    }
+}
+
 enum Closed {
     /// Authority is gone; end the epoch.
     End(StopReason),
@@ -800,14 +813,17 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             status: Status::Error { code },
         };
 
+        let reliable = p.topic != Topic::Motion;
         if let Err(rej) = e.validate() {
             a.malformed_run += 1;
             if a.malformed_run >= MAX_CONSECUTIVE_MALFORMED {
                 return self.end(StopReason::ProtocolViolation);
             }
+            a.consume_refused_seq(e.seq, reliable);
             return vec![err(rej.reason())];
         }
         if e.capture_generation != a.claims.capture_generation {
+            a.consume_refused_seq(e.seq, reliable);
             return vec![err("stale_capture")];
         }
         if e.body.is_motion() != (p.topic == Topic::Motion) {
@@ -823,7 +839,10 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             .find(|(n, until)| n == &e.challenge && now < *until)
         {
             Some((_, until)) => *until,
-            None => return vec![err("stale_challenge")],
+            None => {
+                a.consume_refused_seq(e.seq, reliable);
+                return vec![err("stale_challenge")];
+            }
         };
 
         if p.topic == Topic::Motion {
@@ -838,6 +857,20 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
     /// from anyone other than the bound controller are ignored entirely: a
     /// stranger must not be able to disturb, or even answer, the grant.
     pub fn on_malformed(&mut self, sender: Option<&Sender>, reason: &'static str) -> Vec<Outbound> {
+        self.on_malformed_packet(sender, reason, Topic::Input, None)
+    }
+
+    /// As [`Self::on_malformed`], for a refused packet whose sequence number the transport could
+    /// still read. On the reliable lane that packet held its place in the sequence: consume it
+    /// (only if it is the very next number, and it has no effect) so the controller's next
+    /// packet is not mistaken for a gap that ends the grant.
+    pub fn on_malformed_packet(
+        &mut self,
+        sender: Option<&Sender>,
+        reason: &'static str,
+        topic: Topic,
+        seq: Option<u64>,
+    ) -> Vec<Outbound> {
         let Some(a) = self.active.as_mut() else {
             return Vec::new();
         };
@@ -845,6 +878,9 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             Some(s) if s.identity == a.claims.controller_identity && s.sid == a.controller_sid);
         if !from_controller {
             return Vec::new();
+        }
+        if let Some(seq) = seq {
+            a.consume_refused_seq(seq, topic != Topic::Motion);
         }
         a.malformed_run += 1;
         if a.malformed_run >= MAX_CONSECUTIVE_MALFORMED {
@@ -907,6 +943,8 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             return Vec::new();
         }
         if e.seq != a.reliable_last + 1 {
+            // Numbers only, no payload: which side lost or reordered a packet is otherwise a guess.
+            eprintln!("reliable sequence gap: got {}, expected {}", e.seq, a.reliable_last + 1);
             return self.end(StopReason::SequenceGap);
         }
         a.reliable_last = e.seq;

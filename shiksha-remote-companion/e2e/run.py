@@ -191,7 +191,7 @@ async def main():
         """how: owner (browser terminates), silent (controller stops heartbeating),
         chord (a person presses the Stop chord)."""
         status.update(ready=False, nonces=[], stopped=None, errors=[], packets=0)
-        gcaps = caps + ["keyboard.physical"] if how == "keys" else caps
+        gcaps = caps + ["keyboard.physical"] if how in ("keys", "refusals") else caps
         r = await th(ctrl.post, "/grants/", {"controller_binding_id": cb_id, "host_binding_id": hb_id, "capabilities": gcaps})
         log(f"[{how}] grant request", show(r))
         g = r.json()
@@ -220,17 +220,24 @@ async def main():
                                "challenge": status["nonces"][-1] if status["nonces"] else "",
                                "capture_generation": 1, "kind": kind, "body": body}).encode()
 
+        order = asyncio.Lock()
+
         async def send(kind, body, reliable):
-            key = "r" if reliable else "m"
-            seq[key] += 1
-            await cr.local_participant.publish_data(env(kind, body, seq[key]), reliable=reliable,
-                                                    destination_identities=[comp_ident],
-                                                    topic=T_INPUT if reliable else T_MOTION)
+            # One lock covers "take the next sequence number" and "publish", so reliable packets
+            # leave in sequence order even when the heartbeat task and a test send together
+            # (an unordered pair looks to the core like a sequence gap).
+            async with order:
+                key = "r" if reliable else "m"
+                seq[key] += 1
+                await cr.local_participant.publish_data(env(kind, body, seq[key]), reliable=reliable,
+                                                        destination_identities=[comp_ident],
+                                                        topic=T_INPUT if reliable else T_MOTION)
         beating = {"on": True}
+        held = []  # keys this controller is holding: the heartbeat must say so, or the core releases them
 
         async def hb():
             while beating["on"] and status["stopped"] is None:
-                await send("heartbeat", {"keys": [], "buttons": [], "last_ack": 0}, True)
+                await send("heartbeat", {"keys": list(held), "buttons": [], "last_ack": 0}, True)
                 await asyncio.sleep(0.4)
         hbtask = asyncio.create_task(hb())
         await asyncio.sleep(1.0)
@@ -248,7 +255,7 @@ async def main():
         log(f"[{how}] MOVE expected {exp} cursor {pos} {'PASS' if ok else 'FAIL'}")
         verdicts[f"{how}: moved"] = ok
 
-        if how == "keys":
+        if how in ("keys", "refusals", "nocap"):
             # Type into our own window, never the person's: a focused Tk box that logs its text.
             target = os.path.join(WORK, "keytarget.txt")
             for f in (target, target + ".quit"):
@@ -258,23 +265,68 @@ async def main():
                     pass
             tp = subprocess.Popen([sys.executable, os.path.join(HERE, "keytarget.py"), target])
             await asyncio.sleep(2.0)
-            for code in ("KeyH", "KeyI"):
+
+            def typed_now():
+                try:
+                    return open(target, encoding="utf8").read()
+                except OSError:
+                    return None
+
+            async def tap(code):
                 await send("key", {"code": code, "down": True}, True)
                 await asyncio.sleep(0.08)
                 await send("key", {"code": code, "down": False}, True)
                 await asyncio.sleep(0.15)
-            await asyncio.sleep(0.8)
-            try:
-                typed = open(target, encoding="utf8").read()
-            except OSError:
-                typed = None
-            log(f"[keys] the target window contains {typed!r}")
-            verdicts["keys: 'hi' arrived in the focused window"] = typed == "hi"
+
+            if how == "keys":
+                for code in ("KeyH", "KeyI"):
+                    await tap(code)
+                await asyncio.sleep(0.8)
+                typed = typed_now()
+                log(f"[keys] the target window contains {typed!r}")
+                verdicts["keys: 'hi' arrived in the focused window"] = typed == "hi"
+
+            elif how == "nocap":
+                # Approved for the pointer only: a key must be refused, and nothing typed.
+                await tap("KeyH")
+                await wait_until("a capability_denied error", lambda: "capability_denied" in status["errors"], 5)
+                verdicts["nocap: a key without the capability is refused (capability_denied)"] = "capability_denied" in status["errors"]
+                verdicts["nocap: nothing was typed"] = typed_now() == ""
+                verdicts["nocap: the grant is still active after the refusal"] = status["stopped"] is None
+
+            else:
+                # (a) a key outside the allowlist
+                await send("key", {"code": "F13", "down": True}, True)
+                await wait_until("an unsupported_key error", lambda: "unsupported_key" in status["errors"], 5)
+                verdicts["refusals: a key outside the allowlist is refused (unsupported_key)"] = "unsupported_key" in status["errors"]
+                # (b) a never-injectable chord. Ctrl+Alt+Shift+F12 is the Stop chord itself: if it
+                # leaked through, the grant would end with local_stop. (Win+L is not used here:
+                # a leak would lock the person's screen.)
+                for code in ("ControlLeft", "AltLeft", "ShiftLeft"):
+                    held.append(code)
+                    await send("key", {"code": code, "down": True}, True)
+                    await asyncio.sleep(0.1)
+                await send("key", {"code": "F12", "down": True}, True)
+                await wait_until("a prohibited_chord error", lambda: "prohibited_chord" in status["errors"], 5)
+                verdicts["refusals: Ctrl+Alt+Shift+F12 is refused (prohibited_chord)"] = "prohibited_chord" in status["errors"]
+                await asyncio.sleep(0.6)
+                verdicts["refusals: the chord did not reach the OS (grant not stopped by it)"] = status["stopped"] is None
+                for code in ("F12", "ShiftLeft", "AltLeft", "ControlLeft"):
+                    if code in held:
+                        held.remove(code)
+                    await send("key", {"code": code, "down": False}, True)
+                    await asyncio.sleep(0.1)
+                await asyncio.sleep(0.5)
+                # (c) nothing was typed by any of it, and the grant still works afterwards.
+                verdicts["refusals: nothing was typed by the refused keys"] = typed_now() == ""
+                await tap("KeyH")
+                await asyncio.sleep(0.6)
+                verdicts["refusals: a normal key still works afterwards (grant alive, modifiers released)"] = typed_now() == "h"
             open(target + ".quit", "w").close()
             tp.wait(timeout=10)
 
         t_end = None
-        if how in ("owner", "keys"):
+        if how in ("owner", "keys", "refusals", "nocap"):
             cur = (await th(owner.get, f"/grants/{gid}/")).json()
             cur = cur.get("grant", cur)
             r = await th(owner.post, f"/grants/{gid}/terminate/", {"reason": "user_stop", "expected_version": cur.get("version")})
@@ -303,7 +355,7 @@ async def main():
         await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how == "chord" else 10)
         took = (time.time() - t_end) if t_end else None
         log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
-        want = {"owner": "server_inactive", "keys": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop"}[how]
+        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop"}[how]
         verdicts[f"{how}: reason {want}"] = status["stopped"] == want
         beating["on"] = False
         hbtask.cancel()
@@ -321,9 +373,13 @@ async def main():
         log(f"[{how}] share state after the grant ended: {st}")
         return st
 
-    only = [x for x in os.environ.get("E2E_SCENARIOS", "keys,owner,silent,chord").split(",") if x]
+    only = [x for x in os.environ.get("E2E_SCENARIOS", "keys,refusals,nocap,owner,silent,chord").split(",") if x]
     if "keys" in only:
         await scenario("keys")
+    if "refusals" in only:
+        await scenario("refusals")
+    if "nocap" in only:
+        await scenario("nocap")
     if "owner" in only:
         st = await scenario("owner")
         verdicts["owner: the share survives the grant ending"] = st == "ready"
