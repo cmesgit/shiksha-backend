@@ -9,13 +9,16 @@
 //! backend's tokens are minted locally with the dev key (`testkit`). What *is* real is
 //! everything the companion's room code does: `join` (with its room and identity checks),
 //! `publish_screen`, the event pump `run`, directed status, and the core's gate with its
-//! activation, lease and challenge protocol. The harness plays the server (activation and
-//! lease claims are built directly, as the gate's own tests do) and the controller (a second
-//! participant speaking the wire protocol).
+//! activation, lease and challenge protocol, on the real clock. The harness plays the server
+//! (activation and lease claims are built directly, as the gate's own tests do) and the
+//! controller (a second participant speaking the wire protocol, heartbeating from the start
+//! like a real one).
 //!
-//! It prints PASS or FAIL per check and exits non-zero if any failed. **It has not been run
-//! against a server yet** (none was available when it was written): the first run is the
-//! first real evidence, and a FAIL may be a harness mistake as easily as a product one.
+//! Two grants are run: the first is ended by the owner's Stop, the second by the controller
+//! going silent (heartbeat loss), so both ways authority ends are seen on the real clock.
+//!
+//! It prints PASS or FAIL per check and exits non-zero if any failed (2: could not join,
+//! 3: overall timeout).
 //!
 //! Environment: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (defaults above).
 
@@ -34,7 +37,7 @@ use livekit::webrtc::video_stream::native::NativeVideoStream;
 use serde_json::{json, Value};
 use shiksha_companion_core::adapter::{Action, FakeInputAdapter};
 use shiksha_companion_core::clock::{Entropy, MonotonicClock, SystemClock};
-use shiksha_companion_core::companion::{Capture, Companion, DeviceIdentity, InputOrigin, Outbound, StopReason};
+use shiksha_companion_core::companion::{Capture, Companion, DeviceIdentity, InputOrigin, StopLatch, StopReason};
 use shiksha_companion_core::ticket::{
     ActivationClaims, KeySet, LeaseClaims, VerifiedHeader, ACTIVATION_TYP, AUDIENCE, LEASE_TYP,
 };
@@ -49,6 +52,7 @@ type Core = Arc<Mutex<Driver<FakeInputAdapter, SystemClock, OsEntropy>>>;
 
 const W: u32 = 640;
 const H: u32 = 360;
+const OVERALL_TIMEOUT_S: u64 = 150;
 
 // ── Reporting ─────────────────────────────────────────────────────────────
 
@@ -59,7 +63,11 @@ struct Report {
 
 impl Report {
     fn check(&mut self, name: &str, ok: bool, detail: &str) {
-        println!("{}  {name}{}", if ok { "PASS" } else { "FAIL" }, if detail.is_empty() { String::new() } else { format!("  ({detail})") });
+        println!(
+            "{}  {name}{}",
+            if ok { "PASS" } else { "FAIL" },
+            if detail.is_empty() { String::new() } else { format!("  ({detail})") }
+        );
         if !ok {
             self.failed.push(name.to_string());
         }
@@ -137,27 +145,65 @@ fn parse_status(payload: &[u8], seen: &Mutex<Seen>) {
     }
 }
 
-struct Wire {
-    grant: String,
+/// Which grant is live, shared by the controller's sender, the lease renewer and the checks.
+struct GrantIds {
+    grant_id: String,
     epoch: String,
+    lease_seq: u64,
+}
+
+type Ids = Arc<Mutex<GrantIds>>;
+
+/// The controller's packet writer. One lock covers "take the next sequence number" and "send",
+/// so reliable packets leave in sequence order even when the heartbeat task and a test send at
+/// the same moment (an unordered pair would look to the gate like a sequence gap).
+struct Wire {
+    ids: Ids,
     seq: AtomicU64,
     motion_seq: AtomicU64,
+    order: tokio::sync::Mutex<()>,
 }
 
 impl Wire {
+    fn new(ids: Ids) -> Self {
+        Self { ids, seq: AtomicU64::new(0), motion_seq: AtomicU64::new(0), order: tokio::sync::Mutex::new(()) }
+    }
+
+    /// A new grant starts its sequences afresh.
+    fn reset(&self) {
+        self.seq.store(0, Ordering::SeqCst);
+        self.motion_seq.store(0, Ordering::SeqCst);
+    }
+
     fn envelope(&self, kind: &str, body: Value, challenge: &str, seq: u64) -> Vec<u8> {
+        let ids = self.ids.lock().unwrap();
         json!({
-            "v": 1, "grant_id": self.grant, "epoch": self.epoch, "seq": seq,
+            "v": 1, "grant_id": ids.grant_id, "epoch": ids.epoch, "seq": seq,
             "challenge": challenge, "capture_generation": 1, "kind": kind, "body": body
         })
         .to_string()
         .into_bytes()
     }
-    fn next_seq(&self) -> u64 {
-        self.seq.fetch_add(1, Ordering::SeqCst) + 1
+
+    async fn reliable(&self, room: &Room, to: &str, kind: &str, body: Value, challenge: &str) {
+        let _g = self.order.lock().await;
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        send_to(room, to, TOPIC_INPUT, true, self.envelope(kind, body, challenge, seq)).await;
     }
-    fn next_motion(&self) -> u64 {
-        self.motion_seq.fetch_add(1, Ordering::SeqCst) + 1
+
+    /// A packet that is supposed to have **no effect** (a stranger's, or one with an invented
+    /// challenge). It carries the next sequence number *without taking it*, so it cannot make a
+    /// gap in the controller's own sequence: only the gate's refusal is being tested.
+    async fn reliable_without_taking_a_seq(&self, room: &Room, to: &str, kind: &str, body: Value, challenge: &str) {
+        let _g = self.order.lock().await;
+        let seq = self.seq.load(Ordering::SeqCst) + 1;
+        send_to(room, to, TOPIC_INPUT, true, self.envelope(kind, body, challenge, seq)).await;
+    }
+
+    async fn motion(&self, room: &Room, to: &str, kind: &str, body: Value, challenge: &str) {
+        let _g = self.order.lock().await;
+        let seq = self.motion_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        send_to(room, to, TOPIC_MOTION, false, self.envelope(kind, body, challenge, seq)).await;
     }
 }
 
@@ -189,10 +235,108 @@ fn hdr(typ: &str) -> VerifiedHeader {
     VerifiedHeader { alg: "EdDSA".into(), typ: typ.into(), kid: "k1".into() }
 }
 
+/// What the "server" needs to know to sign a grant for this companion.
+struct Setup {
+    room_name: String,
+    hb: String,
+    companion_identity: String,
+    companion_sid: String,
+    controller_identity: String,
+    controller_sid: String,
+    track_sid: String,
+    /// The core's own clock: `Mono` readings are only comparable within one clock.
+    clock: SystemClock,
+}
+
+fn lease_claims(ids: &GrantIds, nonce: String, seq: u64) -> LeaseClaims {
+    let now = unix_now() as i64;
+    LeaseClaims {
+        aud: AUDIENCE.into(),
+        protocol: 1,
+        grant_id: ids.grant_id.clone(),
+        grant_version: 2,
+        epoch: ids.epoch.clone(),
+        device_id: "dev-1".into(),
+        lease_seq: seq,
+        nonce,
+        activation_hash: "hash".into(),
+        iat: now,
+        exp: now + 3,
+    }
+}
+
+/// Activate grant number `n`, with the claims the server would have signed, and take its first
+/// lease. Returns what the transport must send (`ready` and the first challenge).
+fn activate_grant(core: &Core, ids: &Ids, s: &Setup, n: u32) -> Result<Effects, String> {
+    let grant_id = format!("00000000-0000-4000-8000-0000000000a{n}");
+    let epoch = format!("00000000-0000-4000-8000-0000000000e{n}");
+    {
+        let mut g = ids.lock().unwrap();
+        g.grant_id = grant_id.clone();
+        g.epoch = epoch.clone();
+        g.lease_seq = 1;
+    }
+    let caps: Vec<String> = ["pointer.move", "keyboard.physical"].iter().map(|c| c.to_string()).collect();
+    let wall = unix_now() as i64;
+    let claims = ActivationClaims {
+        aud: AUDIENCE.into(),
+        protocol: 1,
+        grant_id,
+        grant_version: 2,
+        epoch,
+        room_name: s.room_name.clone(),
+        controller_identity: s.controller_identity.clone(),
+        controller_sid: s.controller_sid.clone(),
+        companion_identity: s.companion_identity.clone(),
+        companion_sid: s.companion_sid.clone(),
+        device_id: "dev-1".into(),
+        device_thumbprint: "thumb".into(),
+        host_binding_id: s.hb.clone(),
+        capabilities: caps.clone(),
+        capture_generation: 1,
+        track_sid: s.track_sid.clone(),
+        display_id: "harness".into(),
+        nbf: wall - 5,
+        exp: wall + 600,
+    };
+    let keys = KeySet::new(vec!["k1".into()]);
+    let mut d = core.lock().unwrap();
+    let co = d.companion_mut();
+    let sent = s.clock.now();
+    co.activate(InputOrigin::Physical, &hdr(ACTIVATION_TYP), &keys, claims, "hash".into(), caps, wall, sent)
+        .map_err(|e| format!("activate: {e:?}"))?;
+    let nonce = format!("harness-lease-nonce-{n:04}");
+    if !co.adopt_activation_lease(nonce.clone(), sent) {
+        return Err("the activation lease was not adopted".into());
+    }
+    let lc = lease_claims(&ids.lock().unwrap(), nonce, 1);
+    let outs = co.on_lease(&hdr(LEASE_TYP), &keys, &lc).map_err(|e| format!("first lease: {e:?}"))?;
+    Ok(lower(outs))
+}
+
 // ── The run ───────────────────────────────────────────────────────────────
 
-#[tokio::main]
-async fn main() {
+/// The run is one long `async` function with a large state; the default main-thread stack
+/// (1 MB on Windows) overflows on it, so it runs on a thread with room to spare.
+fn main() {
+    let t = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+            rt.block_on(real_main());
+        })
+        .expect("spawn");
+    let _ = t.join();
+}
+
+async fn real_main() {
+    // A hard stop: a hang must never look like a pass, or a stuck CI job.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(OVERALL_TIMEOUT_S));
+        println!("FAIL  the harness did not finish within {OVERALL_TIMEOUT_S} s (a hang: see the last line above)");
+        std::process::exit(3);
+    });
+
     let url = std::env::var("LIVEKIT_URL").unwrap_or_else(|_| "ws://127.0.0.1:7880".into());
     let key = std::env::var("LIVEKIT_API_KEY").unwrap_or_else(|_| "devkey".into());
     let secret = std::env::var("LIVEKIT_API_SECRET").unwrap_or_else(|_| "secret".into());
@@ -208,7 +352,7 @@ async fn main() {
 
     println!("room {room_name} on {url}");
 
-    // 1. Controller first: its LiveKit SID is what the activation ticket must name.
+    // 1. Controller first: its LiveKit SID is what an activation ticket must name.
     let (c_room, mut c_events) = match Room::connect(&url, &token(&controller_identity, participant_grants(&room_name)), RoomOptions::default()).await {
         Ok(x) => x,
         Err(e) => {
@@ -220,13 +364,13 @@ async fn main() {
     let controller_sid = c_room.local_participant().sid().to_string();
     report.check("controller joined", !controller_sid.is_empty(), &controller_sid);
 
-    // 2. The companion: the real core, the real join (with its room/identity checks).
+    // 2. The companion: the real core, the real join (with its room and identity checks).
     let clock = SystemClock::new();
     let mut co = Companion::new(
         FakeInputAdapter::new(),
         clock,
         OsEntropy,
-        shiksha_companion_core::companion::StopLatch::new(),
+        StopLatch::new(),
         DeviceIdentity { device_id: "dev-1".into(), key_thumbprint: "thumb".into() },
     );
     co.set_emergency_stop_ready(true);
@@ -283,70 +427,20 @@ async fn main() {
             }
         });
     }
-    let s_frame = {
-        let b = I420Buffer::new(160, 90);
-        VideoFrame::new(VideoRotation::VideoRotation0, b)
-    };
-    s_source.capture_frame(&s_frame);
+    s_source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, I420Buffer::new(160, 90)));
 
-    // 5. Activate the grant, with the claims the server would sign. The gate's own tests do
-    //    the same; what is real here is everything the room layer does with the result.
-    let grant_id = "00000000-0000-4000-8000-0000000000a1".to_string();
-    let epoch = "00000000-0000-4000-8000-0000000000e1".to_string();
-    let caps: Vec<String> = ["pointer.move", "keyboard.physical"].iter().map(|s| s.to_string()).collect();
-    let wall = unix_now() as i64;
-    let claims = ActivationClaims {
-        aud: AUDIENCE.into(),
-        protocol: 1,
-        grant_id: grant_id.clone(),
-        grant_version: 2,
-        epoch: epoch.clone(),
+    // 5. The core, the pump, the watchdog and the lease renewer.
+    let setup = Setup {
         room_name: room_name.clone(),
-        controller_identity: controller_identity.clone(),
-        controller_sid: controller_sid.clone(),
+        hb: hb.clone(),
         companion_identity: companion_identity.clone(),
-        companion_sid: companion_sid.clone(),
-        device_id: "dev-1".into(),
-        device_thumbprint: "thumb".into(),
-        host_binding_id: hb.clone(),
-        capabilities: caps.clone(),
-        capture_generation: 1,
+        companion_sid,
+        controller_identity: controller_identity.clone(),
+        controller_sid,
         track_sid: published.track_sid.clone(),
-        display_id: "harness".into(),
-        nbf: wall - 5,
-        exp: wall + 600,
+        clock,
     };
-    let keys = KeySet::new(vec!["k1".into()]);
-    let sent = clock.now();
-    let activated = co.activate(InputOrigin::Physical, &hdr(ACTIVATION_TYP), &keys, claims, "hash".into(), caps, wall, sent);
-    report.check("the core accepted the activation", activated.is_ok(), &format!("{activated:?}"));
-    let lease_nonce_ok = co.adopt_activation_lease(String::from("harness-lease-nonce-0000"), sent);
-    report.check("the activation lease was adopted", lease_nonce_ok, "");
-
-    // The first lease, as the server would have signed it.
-    let lease_seq = 1u64;
-    let mut outs: Vec<Outbound> = Vec::new();
-    let give_lease = |co: &mut Companion<FakeInputAdapter, SystemClock, OsEntropy>, nonce: String, seq: u64| -> Vec<Outbound> {
-        let now = unix_now() as i64;
-        let lc = LeaseClaims {
-            aud: AUDIENCE.into(),
-            protocol: 1,
-            grant_id: grant_id.clone(),
-            grant_version: 2,
-            epoch: epoch.clone(),
-            device_id: "dev-1".into(),
-            lease_seq: seq,
-            nonce,
-            activation_hash: "hash".into(),
-            iat: now,
-            exp: now + 3,
-        };
-        co.on_lease(&hdr(LEASE_TYP), &keys, &lc).unwrap_or_default()
-    };
-    outs.extend(give_lease(&mut co, "harness-lease-nonce-0000".into(), lease_seq));
-    let first_fx: Effects = lower(outs);
-
-    // 6. The core, the pump and the watchdog.
+    let ids: Ids = Arc::new(Mutex::new(GrantIds { grant_id: String::new(), epoch: String::new(), lease_seq: 1 }));
     let core: Core = Arc::new(Mutex::new(Driver::new(co)));
     let (out_tx, out_rx) = tokio::sync::mpsc::channel::<Effects>(64);
     let revokes = Arc::new(Mutex::new(Vec::<(String, StopReason)>::new()));
@@ -356,16 +450,13 @@ async fn main() {
             run(&room, events, core, out_rx, Box::new(move |g, r| revokes.lock().unwrap().push((g, r)))).await;
         });
     }
-    let _ = out_tx.send(first_fx).await; // `ready` and the first challenge
     let stop_all = Arc::new(AtomicBool::new(false));
     {
-        // The watchdog tick and the lease renewal, off the async runtime like the app's.
-        let (core, tx, stop) = (core.clone(), out_tx.clone(), stop_all.clone());
-        let (grant_id, epoch) = (grant_id.clone(), epoch.clone());
-        let keys = KeySet::new(vec!["k1".into()]);
+        // Off the async runtime, like the app's own watchdog thread.
+        let (core, tx, stop, ids) = (core.clone(), out_tx.clone(), stop_all.clone(), ids.clone());
         std::thread::spawn(move || {
+            let keys = KeySet::new(vec!["k1".into()]);
             let mut last_lease = Instant::now();
-            let mut seq = lease_seq;
             while !stop.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(50));
                 let mut d = core.lock().unwrap();
@@ -373,20 +464,11 @@ async fn main() {
                 if last_lease.elapsed() >= Duration::from_millis(1000) {
                     last_lease = Instant::now();
                     if let Some(req) = d.companion_mut().begin_lease() {
-                        seq += 1;
-                        let now = unix_now() as i64;
-                        let lc = LeaseClaims {
-                            aud: AUDIENCE.into(),
-                            protocol: 1,
-                            grant_id: grant_id.clone(),
-                            grant_version: 2,
-                            epoch: epoch.clone(),
-                            device_id: "dev-1".into(),
-                            lease_seq: seq,
-                            nonce: req.nonce,
-                            activation_hash: "hash".into(),
-                            iat: now,
-                            exp: now + 3,
+                        let lc = {
+                            let mut g = ids.lock().unwrap();
+                            g.lease_seq += 1;
+                            let seq = g.lease_seq;
+                            lease_claims(&g, req.nonce, seq)
                         };
                         if let Ok(outs) = d.companion_mut().on_lease(&hdr(LEASE_TYP), &keys, &lc) {
                             fx.extend(lower(outs));
@@ -401,11 +483,11 @@ async fn main() {
         });
     }
 
-    // 7. The controller: listens for status, subscribes to the screen, then speaks the protocol.
+    // 6. The controller: listens for status and for the screen track.
     let seen = Arc::new(Mutex::new(Seen::default()));
     let subscribed_screen = Arc::new(Mutex::new(None::<RemoteVideoTrack>));
     {
-        let (seen, sub, companion_identity) = (seen.clone(), subscribed_screen.clone(), companion_identity.clone());
+        let (seen, sub, who) = (seen.clone(), subscribed_screen.clone(), companion_identity.clone());
         tokio::spawn(async move {
             while let Some(ev) = c_events.recv().await {
                 match ev {
@@ -413,7 +495,7 @@ async fn main() {
                         parse_status(&payload, &seen)
                     }
                     RoomEvent::TrackSubscribed { track: RemoteTrack::Video(t), publication, participant }
-                        if participant.identity().as_str() == companion_identity && publication.source() == TrackSource::Screenshare =>
+                        if participant.identity().as_str() == who && publication.source() == TrackSource::Screenshare =>
                     {
                         *sub.lock().unwrap() = Some(t);
                     }
@@ -423,11 +505,40 @@ async fn main() {
         });
     }
 
-    // ── Checks ────────────────────────────────────────────────────────────
+    // ════ Grant 1: a normal grant, ended by the owner's Stop ═════════════════
+    println!("\n-- grant 1: input, refusals, Stop");
+    match activate_grant(&core, &ids, &setup, 1) {
+        Ok(fx) => {
+            report.check("the core accepted the activation and its first lease", true, "");
+            let _ = out_tx.send(fx).await; // `ready` and the first challenge
+        }
+        Err(e) => {
+            report.check("the core accepted the activation and its first lease", false, &e);
+            std::process::exit(1);
+        }
+    }
+
     let got_ready = wait_for(10, || seen.lock().unwrap().ready).await;
     report.check("controller received `ready` from the companion", got_ready, "");
     let got_challenge = wait_for(10, || !seen.lock().unwrap().nonces.is_empty()).await;
     report.check("controller received a freshness challenge", got_challenge, "");
+
+    // The controller heartbeats from the first moment, like a real one: the gate ends a grant
+    // that goes a second without one.
+    let wire = Arc::new(Wire::new(ids.clone()));
+    let beating = Arc::new(AtomicBool::new(true));
+    {
+        let (c_room, seen, wire, beating, to) = (c_room.clone(), seen.clone(), wire.clone(), beating.clone(), companion_identity.clone());
+        tokio::spawn(async move {
+            while beating.load(Ordering::SeqCst) {
+                let ch = seen.lock().unwrap().nonces.last().cloned();
+                if let Some(ch) = ch {
+                    wire.reliable(&c_room, &to, "heartbeat", json!({"keys": [], "buttons": [], "last_ack": 0}), &ch).await;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        });
+    }
 
     // Subscription: does the controller actually receive the published screen?
     let got_track = wait_for(15, || subscribed_screen.lock().unwrap().is_some()).await;
@@ -435,16 +546,12 @@ async fn main() {
     if got_track {
         let track = subscribed_screen.lock().unwrap().clone().unwrap();
         let mut stream = NativeVideoStream::new(track.rtc_track());
-        let mut frames = 0u32;
-        let mut dims = (0u32, 0u32);
+        let (mut frames, mut dims) = (0u32, (0u32, 0u32));
         let end = Instant::now() + Duration::from_secs(4);
         while Instant::now() < end {
-            match tokio::time::timeout(Duration::from_millis(500), stream.next()).await {
-                Ok(Some(f)) => {
-                    frames += 1;
-                    dims = (f.buffer.width(), f.buffer.height());
-                }
-                _ => {}
+            if let Ok(Some(f)) = tokio::time::timeout(Duration::from_millis(500), stream.next()).await {
+                frames += 1;
+                dims = (f.buffer.width(), f.buffer.height());
             }
         }
         report.check("the controller decoded real frames of the screen", frames >= 5, &format!("{frames} frames, {}x{}", dims.0, dims.1));
@@ -453,8 +560,7 @@ async fn main() {
     // Isolation: the companion joined with auto-subscribe off. It must hold no subscription,
     // including to the stranger's published track.
     tokio::time::sleep(Duration::from_secs(2)).await;
-    let mut subscribed_to_anything = false;
-    let mut saw_stranger_track = false;
+    let (mut subscribed_to_anything, mut saw_stranger_track) = (false, false);
     for (_, p) in room.remote_participants() {
         for (_, publication) in p.track_publications() {
             if p.identity().as_str() == stranger_identity {
@@ -467,54 +573,33 @@ async fn main() {
     }
     report.check("the stranger's track is visible to the companion (so the next check means something)", saw_stranger_track, "");
     report.check("the companion subscribed to no one's media", !subscribed_to_anything, "");
+    report.check("the grant is still live after all of that (heartbeats are being accepted)", core.lock().unwrap().companion().is_controlled(), "");
 
-    // The protocol: heartbeats, then input.
-    let wire = Arc::new(Wire { grant: grant_id.clone(), epoch: epoch.clone(), seq: AtomicU64::new(0), motion_seq: AtomicU64::new(0) });
-    let beating = Arc::new(AtomicBool::new(true));
-    {
-        let (c_room, seen, wire, beating, to) = (c_room.clone(), seen.clone(), wire.clone(), beating.clone(), companion_identity.clone());
-        tokio::spawn(async move {
-            while beating.load(Ordering::SeqCst) {
-                let ch = seen.lock().unwrap().nonces.last().cloned();
-                if let Some(ch) = ch {
-                    let seq = wire.next_seq();
-                    let body = json!({"keys": [], "buttons": [], "last_ack": 0});
-                    send_to(&c_room, &to, TOPIC_INPUT, true, wire.envelope("heartbeat", body, &ch, seq)).await;
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-        });
-    }
-    tokio::time::sleep(Duration::from_millis(600)).await;
-
+    // Input through the gate.
     let before = injected(&core).len();
     let ch = seen.lock().unwrap().nonces.last().cloned().unwrap_or_default();
-    let (kd, ku) = (wire.next_seq(), wire.next_seq());
-    send_to(&c_room, &companion_identity, TOPIC_INPUT, true, wire.envelope("key", json!({"code": "KeyA", "down": true}), &ch, kd)).await;
-    send_to(&c_room, &companion_identity, TOPIC_INPUT, true, wire.envelope("key", json!({"code": "KeyA", "down": false}), &ch, ku)).await;
+    wire.reliable(&c_room, &companion_identity, "key", json!({"code": "KeyA", "down": true}), &ch).await;
+    wire.reliable(&c_room, &companion_identity, "key", json!({"code": "KeyA", "down": false}), &ch).await;
     let keys_arrived = wait_for(5, || injected(&core).iter().filter(|a| matches!(a, Action::Key { .. })).count() >= 2).await;
-    report.check("the controller's key press reached the adapter through the gate", keys_arrived, &format!("{} -> {} actions", before, injected(&core).len()));
+    report.check("the controller's key press reached the adapter through the gate", keys_arrived, &format!("{before} -> {} actions", injected(&core).len()));
 
-    let ms = wire.next_motion();
-    send_to(&c_room, &companion_identity, TOPIC_MOTION, false, wire.envelope("move", json!({"u": 0.25, "v": 0.75}), &ch, ms)).await;
+    wire.motion(&c_room, &companion_identity, "move", json!({"u": 0.25, "v": 0.75}), &ch).await;
     let moved = wait_for(3, || injected(&core).iter().any(|a| matches!(a, Action::MoveTo { .. }))).await;
     report.check("a lossy pointer move reached the adapter", moved, "");
 
-    // Refusals: each has the positive twin above.
+    // Refusals: each has its positive twin above.
     let n = injected(&core).len();
-    let st = wire.next_seq();
-    send_to(&s_room, &companion_identity, TOPIC_INPUT, true, wire.envelope("key", json!({"code": "KeyB", "down": true}), &ch, st)).await;
+    wire.reliable_without_taking_a_seq(&s_room, &companion_identity, "key", json!({"code": "KeyB", "down": true}), &ch).await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     report.check("the same bytes from a stranger inject nothing", injected(&core).len() == n, "");
 
-    let bad = wire.next_seq();
-    send_to(&c_room, &companion_identity, TOPIC_INPUT, true, wire.envelope("key", json!({"code": "KeyC", "down": true}), "not-a-live-challenge", bad)).await;
+    wire.reliable_without_taking_a_seq(&c_room, &companion_identity, "key", json!({"code": "KeyC", "down": true}), "not-a-live-challenge").await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     report.check("a key with a stale or invented challenge injects nothing", injected(&core).len() == n, "");
 
     report.check("status is directed: the stranger received no status packet", stranger_status.lock().unwrap().status_packets == 0, "");
 
-    // Stop: the owner's physical Stop closes the gate and the controller is told.
+    // The owner's Stop closes the gate and the controller is told.
     {
         let latch = core.lock().unwrap().companion().stop_handle();
         latch.stop();
@@ -524,21 +609,51 @@ async fn main() {
         let _ = out_tx.send(fx).await;
     }
     let told = wait_for(5, || seen.lock().unwrap().stopped.is_some()).await;
-    report.check("after Stop the controller received `stopped`", told, &format!("{:?}", seen.lock().unwrap().stopped));
+    let reason = seen.lock().unwrap().stopped.clone();
+    report.check("after Stop the controller received `stopped` for the right reason", told && reason.as_deref() == Some("local_stop"), &format!("{reason:?}"));
     let after = injected(&core).len();
-    let late = wire.next_seq();
-    send_to(&c_room, &companion_identity, TOPIC_INPUT, true, wire.envelope("key", json!({"code": "KeyD", "down": true}), &ch, late)).await;
+    wire.reliable(&c_room, &companion_identity, "key", json!({"code": "KeyD", "down": true}), &ch).await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     report.check("after Stop nothing more is injected", injected(&core).len() == after, "");
-    report.check("the server was told to revoke", !revokes.lock().unwrap().is_empty(), &format!("{:?}", revokes.lock().unwrap()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let revoke_snapshot = revokes.lock().unwrap().clone(); // one lock, released before formatting
+    report.check("the server was told to revoke", !revoke_snapshot.is_empty(), &format!("{revoke_snapshot:?}"));
+
+    // ════ Grant 2: authority ends because the controller goes silent ═════════
+    println!("\n-- grant 2: heartbeat loss on the real clock");
+    wire.reset();
+    {
+        let mut s = seen.lock().unwrap();
+        s.ready = false;
+        s.stopped = None;
+    }
+    match activate_grant(&core, &ids, &setup, 2) {
+        Ok(fx) => {
+            report.check("a fresh grant activates after the first one ended", true, "");
+            let _ = out_tx.send(fx).await;
+        }
+        Err(e) => report.check("a fresh grant activates after the first one ended", false, &e),
+    }
+    let ready2 = wait_for(10, || seen.lock().unwrap().ready).await;
+    report.check("controller received `ready` for the second grant", ready2, "");
+    let live_before = core.lock().unwrap().companion().is_controlled();
+    beating.store(false, Ordering::SeqCst); // the controller goes silent
+    let silent_at = Instant::now();
+    let ended = wait_for(8, || seen.lock().unwrap().stopped.is_some()).await;
+    let reason2 = seen.lock().unwrap().stopped.clone();
+    report.check(
+        "with no heartbeats the grant ended and the controller was told why",
+        live_before && ended && reason2.as_deref() == Some("heartbeat_timeout"),
+        &format!("{reason2:?} after {:.1}s", silent_at.elapsed().as_secs_f32()),
+    );
+    report.check("the gate is closed afterwards", !core.lock().unwrap().companion().is_controlled(), "");
 
     // Teardown.
-    beating.store(false, Ordering::SeqCst);
     stop_all.store(true, Ordering::SeqCst);
     stop_screen.store(true, Ordering::SeqCst);
-    let _ = room.close().await;
-    let _ = c_room.close().await;
-    let _ = s_room.close().await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), room.close()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), c_room.close()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), s_room.close()).await;
 
     println!();
     if report.failed.is_empty() {

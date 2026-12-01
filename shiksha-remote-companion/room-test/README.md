@@ -78,18 +78,28 @@ PASS  the companion subscribed to no one's media
 ALL CHECKS PASSED
 ```
 
-## ⚠ Honest status
+## Status: it has run, and passed
 
-**This harness has never been run against a server.** It was written and compiled on a
-machine with no LiveKit server. Its first run is the first real evidence, and a FAIL may be a
-mistake in the harness (a wrong packet field, a timing assumption) as easily as in the
-product. Read a failure as "look here", not as a verdict. Things most likely to need a
-tweak on first contact:
+First real run: 2026-12-01, Windows 11, `livekit-server` v1.13.11 (official release, SHA-256
+checked against the published checksums) in `--dev` mode. After fixing three mistakes **in the
+harness** (not the product), it passed all 23 checks four runs in a row, plus once through
+`run.ps1` end to end.
 
-* timeouts (10 to 15 s) on a slow machine;
-* the lossy `move` packet's sequence rules (the one packet shape not covered by a gate test
-  with real bytes);
-* the container's ICE address if you do not use host networking.
+What the first runs taught (so the next person is not surprised):
+
+* The controller must **heartbeat from the first moment**. An early version only started after
+  ten seconds of other checks; the gate (correctly) ended the grant on heartbeat timeout and
+  every later input check failed. A real controller heartbeats at 250 ms from activation.
+* A packet that is meant to have **no effect** (a stranger's, or one with an invented
+  challenge) must not consume the controller's sequence number, or the gate sees a gap and
+  ends the grant, which it should.
+* Use **one clock** for the whole run. `Mono` readings from two `SystemClock::new()`
+  instances are not comparable, and a fresh one made the second grant's first lease "Late".
+* The run is one large `async` function; on Windows it needs a big stack (it runs on a
+  64 MB thread) and a hard overall timeout so a hang cannot look like a pass.
+
+The harness has real teeth: each refusal check has a positive twin that goes through the same
+path, and the early failures above were genuine detections, not noise.
 
 ## What it does NOT test
 
