@@ -31,6 +31,7 @@ mod pump;
 #[cfg(windows)]
 mod share;
 
+#[cfg(not(windows))]
 use std::io::{BufRead, Write};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -49,9 +50,15 @@ use shiksha_companion_core::secrets::{
 use shiksha_companion_platform_windows::dpapi::DpapiStore;
 #[cfg(windows)]
 use shiksha_companion_platform_windows::display::{enumerate_displays, ensure_per_monitor_v2, virtual_desktop_bounds, Bounds, DisplayDescriptor};
-use shiksha_companion_platform_windows::grant::{supervise, GrantKit};
+// `supervise` and `HelperHealth` are platform-neutral; the rest is Windows-only.
+use shiksha_companion_platform_windows::grant::supervise;
+#[cfg(windows)]
+use shiksha_companion_platform_windows::grant::{confirm_physical, GrantKit};
+#[cfg(windows)]
 use shiksha_companion_platform_windows::input::{Win32Sink, WindowsInput};
-use shiksha_companion_platform_windows::watchdog::{GuardedAdapter, HelperHealth, PipeHoldSink};
+use shiksha_companion_platform_windows::watchdog::HelperHealth;
+#[cfg(windows)]
+use shiksha_companion_platform_windows::watchdog::{GuardedAdapter, PipeHoldSink};
 use shiksha_companion_platform_windows::provenance::PhysicalState;
 use shiksha_companion_transport::device_api::{ApiConfig, DeviceApi, Proofs};
 use shiksha_companion_transport::entropy::OsEntropy;
@@ -67,37 +74,44 @@ const WORKER_PERIOD: Duration = Duration::from_millis(500);
 /// Device worker HTTP timeout. Long is fine: it never carries a lease.
 const DEVICE_HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 
+#[cfg(windows)]
 type RealInput = GuardedAdapter<WindowsInput<Win32Sink, Arc<PhysicalState>>, PipeHoldSink>;
 
 /// The one input adapter the companion owns. Failing closed is the point: if anything
 /// the real adapter needs is missing, `Unavailable` refuses every call, so a machine
 /// that cannot do this safely injects nothing.
 enum AppInput {
+    #[cfg(windows)]
     Real(RealInput),
+    /// The only variant off Windows: there is no input adapter to build.
     Unavailable(&'static str),
 }
 
 impl InputAdapter for AppInput {
     fn supports_key(&self, code: &str) -> bool {
         match self {
+            #[cfg(windows)]
             AppInput::Real(r) => r.supports_key(code),
             AppInput::Unavailable(_) => false,
         }
     }
     fn inject(&mut self, event: &ValidatedEvent) -> Result<(), AdapterError> {
         match self {
+            #[cfg(windows)]
             AppInput::Real(r) => r.inject(event),
             AppInput::Unavailable(why) => Err(AdapterError(why)),
         }
     }
     fn release(&mut self, what: &Release) -> Result<(), AdapterError> {
         match self {
+            #[cfg(windows)]
             AppInput::Real(r) => r.release(what),
             AppInput::Unavailable(_) => Ok(()),
         }
     }
     fn physically_held(&self, code: &str) -> bool {
         match self {
+            #[cfg(windows)]
             AppInput::Real(r) => r.physically_held(code),
             AppInput::Unavailable(_) => false,
         }
@@ -107,12 +121,14 @@ impl InputAdapter for AppInput {
 impl HelperHealth for AppInput {
     fn helper_lost(&mut self) -> bool {
         match self {
+            #[cfg(windows)]
             AppInput::Real(r) => r.helper_lost(),
             AppInput::Unavailable(_) => false,
         }
     }
 }
 
+#[cfg(windows)]
 impl AppInput {
     /// For the share flow, when the owner picks a display. Only between shares.
     #[allow(dead_code)]
@@ -123,6 +139,12 @@ impl AppInput {
     }
 }
 
+#[cfg(not(windows))]
+fn build_input(_physical: Arc<PhysicalState>) -> AppInput {
+    AppInput::Unavailable("not_windows")
+}
+
+#[cfg(windows)]
 fn build_input(physical: Arc<PhysicalState>) -> AppInput {
     // Pointer coordinates are only meaningful under per-monitor DPI awareness.
     if ensure_per_monitor_v2().is_err() {
@@ -154,8 +176,10 @@ fn build_input(physical: Arc<PhysicalState>) -> AppInput {
 /// is reported as physical, which is a promise the console cannot keep: a script
 /// can type it. RC-014 replaces this with a native dialog whose provenance the
 /// Windows adapter can actually check.
+#[cfg(not(windows))]
 struct ConsoleUi;
 
+#[cfg(not(windows))]
 impl PairingUi for ConsoleUi {
     fn show_code(&mut self, user_code: &str) {
         println!("\nOn a signed-in browser, open Shiksha settings > Devices and enter this code:\n\n    {user_code}\n");
@@ -170,6 +194,36 @@ impl PairingUi for ConsoleUi {
         let mut line = String::new();
         let _ = std::io::stdin().lock().read_line(&mut line);
         (InputOrigin::Physical, matches!(line.trim(), "y" | "Y" | "yes"))
+    }
+}
+
+/// The pairing confirmation on Windows: a native dialog that only a real person can answer
+/// (the same rules as every consent dialog: Deny by default, a dwell before Allow, physical
+/// input only, deny on timeout). Anything that goes wrong is a "no". The code the owner types
+/// into their browser is still printed, since the browser is where it is entered.
+#[cfg(windows)]
+struct NativeUi {
+    physical: Arc<PhysicalState>,
+    clock: SystemClock,
+}
+
+#[cfg(windows)]
+impl PairingUi for NativeUi {
+    fn show_code(&mut self, user_code: &str) {
+        println!("\nOn a signed-in browser, open Shiksha settings > Devices and enter this code:\n\n    {user_code}\n");
+        println!("Waiting for you to enter it...");
+    }
+
+    fn ask_owner(&mut self, account: &str, phrase: &str) -> (InputOrigin, bool) {
+        let lines = shiksha_companion_core::consent::pairing_copy(account, phrase);
+        match confirm_physical(self.clock, self.physical.clone(), "Pair this computer?".to_string(), lines) {
+            // `confirm_physical` returns Ok only for a physical Allow, so this origin is true.
+            Ok(()) => (InputOrigin::Physical, true),
+            Err(e) => {
+                eprintln!("Pairing was not confirmed: {e:?}");
+                (InputOrigin::Physical, false)
+            }
+        }
     }
 }
 
@@ -244,10 +298,16 @@ fn run() -> Result<(), String> {
 
     if args.pair {
         let mut api = make_api(&args.api_base, &secret, https_only, DEVICE_HTTP_TIMEOUT)?;
+        // Windows: a native confirmation a script cannot answer. Elsewhere only the console
+        // stand-in exists (development only; see its docs).
+        #[cfg(windows)]
+        let mut ui = NativeUi { physical: Arc::new(PhysicalState::new()), clock };
+        #[cfg(not(windows))]
+        let mut ui = ConsoleUi;
         let creds = pair(
             &mut api,
             &clock,
-            &mut ConsoleUi,
+            &mut ui,
             &store,
             &hostname(),
             "windows",
@@ -341,7 +401,11 @@ fn run() -> Result<(), String> {
         let kit = kit.clone();
         thread::Builder::new()
             .name("watchdog".into())
-            .spawn(move || loop {
+            .spawn(move || {
+                // Reported once: the core also blocks new activations after it.
+                #[allow(unused_mut, unused_variables)]
+                let mut chord_lost_reported = false;
+                loop {
                 thread::sleep(WATCHDOG_PERIOD);
                 let mut d = lock_driver(&driver);
                 let mut fx = d.tick();
@@ -354,10 +418,20 @@ fn run() -> Result<(), String> {
                 if kit.as_ref().map_or(false, |k| k.take_chord_idle()) {
                     fx.extend(lower(d.companion_mut().sync_after_latch_stop()));
                 }
+                // A dead chord means no emergency Stop: end the grant and refuse new ones.
+                #[cfg(windows)]
+                if !chord_lost_reported && kit.as_ref().map_or(false, |k| !k.chord_alive()) {
+                    chord_lost_reported = true;
+                    eprintln!("The Stop chord is no longer registered: remote control is withdrawn.");
+                    fx.extend(lower(
+                        d.companion_mut().on_transport(shiksha_companion_core::companion::TransportEvent::EmergencyStopLost),
+                    ));
+                }
                 drop(d);
                 // Status to the room (if one is joined) and revoke notices to the server:
                 // before this, every output here was thrown away.
                 pump::route(fx, &outbox, &revoke_tx);
+                }
             })
             .map_err(|e| e.to_string())?;
     }

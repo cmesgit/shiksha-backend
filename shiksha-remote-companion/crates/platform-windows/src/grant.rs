@@ -86,7 +86,7 @@ pub fn supervise<A: InputAdapter + HelperHealth, C: MonotonicClock, E: Entropy>(
 }
 
 #[cfg(all(windows, target_pointer_width = "64"))]
-pub use native::{AskError, Approved, GrantGuard, GrantKit, ShareGuard};
+pub use native::{confirm_physical, Approved, AskError, GrantGuard, GrantKit, ShareGuard};
 
 #[cfg(all(windows, target_pointer_width = "64"))]
 mod native {
@@ -111,6 +111,28 @@ mod native {
         Declined { outcome: Outcome, refused_approvals: u32 },
         /// Allowed, but the indicator could not be shown, so nothing may activate.
         NoIndicator(WindowError),
+    }
+
+    /// A one-off native confirmation that only a real person can answer, with the same rules
+    /// as every other consent dialog (Deny by default, a dwell before Allow, physical input
+    /// only, deny on timeout). For pairing, where there is no chord or latch yet.
+    ///
+    /// `Ok(())` only for a physical Allow. Anything else, including a failure to show the
+    /// dialog or to start the input monitor, is an `Err`: the answer is "no".
+    pub fn confirm_physical<C: MonotonicClock + Copy + 'static>(
+        clock: C,
+        physical: Arc<PhysicalState>,
+        title: String,
+        lines: Vec<String>,
+    ) -> Result<(), AskError> {
+        let monitor = PhysicalMonitor::start_with(physical).map_err(AskError::Monitor)?;
+        let dialog = ConsentDialog::open_confirmation(clock.now(), title, lines, false).map_err(AskError::Refused)?;
+        let res = run_consent(dialog, clock, monitor.state()).map_err(AskError::Window)?;
+        if res.outcome == Outcome::Allowed {
+            Ok(())
+        } else {
+            Err(AskError::Declined { outcome: res.outcome, refused_approvals: res.refused_approvals })
+        }
     }
 
     /// Owns the Stop chord for as long as sharing can be controlled.
@@ -139,6 +161,12 @@ mod native {
         /// The chord, as the owner is told it.
         pub fn stop_shortcut(&self) -> String {
             self.chord.shortcut_text()
+        }
+
+        /// Is the Stop chord still registered and being listened for? See
+        /// [`EmergencyStop::is_alive`].
+        pub fn chord_alive(&self) -> bool {
+            self.chord.is_alive()
         }
 
         /// Has the chord fired while no grant was active? The latch is already closed.
@@ -202,7 +230,7 @@ mod native {
             Ok(Approved {
                 decision,
                 refused_approvals: res.refused_approvals,
-                guard: GrantGuard { status, monitor, chord: self.chord.clone(), physical: self.physical.clone() },
+                guard: GrantGuard { status, base_text: status_text(&name, &shortcut), monitor, chord: self.chord.clone(), physical: self.physical.clone() },
             })
         }
     }
@@ -233,6 +261,8 @@ mod native {
     /// the monitor.
     pub struct GrantGuard {
         status: StatusWindow,
+        /// What the indicator says normally, so a warning can be replaced and then undone.
+        base_text: String,
         // Declared after `status` so the indicator goes first, the monitor last.
         monitor: PhysicalMonitor,
         chord: Arc<EmergencyStop>,
@@ -259,6 +289,16 @@ mod native {
 
         pub fn set_status_text(&self, t: String) {
             self.status.set_text(t);
+        }
+
+        /// Put the normal indicator text back after a warning.
+        pub fn restore_status_text(&self) {
+            self.status.set_text(self.base_text.clone());
+        }
+
+        /// The normal text with a warning line added: the owner and anyone watching see it.
+        pub fn warn_status_text(&self, warning: &str) {
+            self.status.set_text(format!("{}\r\n{warning}", self.base_text));
         }
 
         pub fn monitor_state(&self) -> Arc<PhysicalState> {

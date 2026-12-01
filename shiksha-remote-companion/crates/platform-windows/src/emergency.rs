@@ -192,6 +192,14 @@ mod win {
         pub fn shortcut_text(&self) -> String {
             describe(&self.chord)
         }
+
+        /// Is the thread that owns the registration still running? If it died (a panic, an
+        /// OS refusal) the chord is silently dead and there is **no emergency Stop**. The app
+        /// polls this and tells the core, which ends the grant and blocks new ones
+        /// (`TransportEvent::EmergencyStopLost`); before this nothing ever noticed.
+        pub fn is_alive(&self) -> bool {
+            self.join.as_ref().is_some_and(|j| !j.is_finished())
+        }
     }
 
     impl Drop for EmergencyStop {
@@ -243,5 +251,17 @@ mod tests {
         // this test is the reminder that they are one decision.
         assert_eq!(DEFAULT_STOP_SHORTCUT, "Ctrl+Alt+Shift+F12");
         assert!(shiksha_companion_core::wire::is_allowed_key("F12"), "F12 is injectable alone, only the full chord is not");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_registered_chord_reports_alive() {
+        use shiksha_companion_core::companion::StopLatch;
+        // Ctrl+Alt+Shift+F10: held for a moment only. If another program already owns it,
+        // there is nothing to assert about *our* registration, so the test passes vacuously.
+        let chord = Chord { mods: MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, vk: 0x79 };
+        if let Ok(stop) = EmergencyStop::register(StopLatch::new(), chord) {
+            assert!(stop.is_alive(), "the listener thread is running while the chord is registered");
+        }
     }
 }

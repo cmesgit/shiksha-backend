@@ -5,6 +5,7 @@
 
 pub mod display;
 pub mod dpapi;
+pub mod elevation;
 pub mod emergency;
 pub mod grant;
 pub mod input;

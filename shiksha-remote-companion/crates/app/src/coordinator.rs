@@ -35,6 +35,7 @@ use shiksha_companion_core::clock::{MonotonicClock, SystemClock};
 use shiksha_companion_core::companion::StopReason;
 use shiksha_companion_core::credentials::Credentials;
 use shiksha_companion_core::drivers::{LeaseDriver, LEASE_HTTP_TIMEOUT_MS};
+use shiksha_companion_platform_windows::elevation::{front_window, Front};
 use shiksha_companion_platform_windows::grant::{apply, GrantGuard, GrantKit};
 use shiksha_companion_transport::device_api::DeviceApi;
 use shiksha_companion_transport::entropy::OsEntropy;
@@ -58,6 +59,7 @@ pub type MakeApi = Arc<dyn Fn(Duration) -> Result<DeviceApi<ReqwestHttp>, String
 const POLL: Duration = Duration::from_millis(200);
 const TICK: Duration = Duration::from_millis(100);
 const GUARD_POLL: Duration = Duration::from_millis(50);
+const FRONT_POLL: Duration = Duration::from_millis(500);
 
 pub struct Coordinator {
     pub rt: Arc<Runtime>,
@@ -331,8 +333,24 @@ fn run_grant(c: &Arc<Coordinator>, trust: &Arc<TrustRoot>, guard: GrantGuard, gr
         grant_id: Some(grant_id.clone()),
     };
 
+    // Windows silently drops injected input aimed at an administrator window. Say so on the
+    // always-visible indicator rather than letting a controller wonder why nothing happens.
+    let mut last_front_check = std::time::Instant::now() - FRONT_POLL;
+    let mut shown = Front::Unknown;
+
     loop {
         thread::sleep(GUARD_POLL);
+        if last_front_check.elapsed() >= FRONT_POLL {
+            last_front_check = std::time::Instant::now();
+            let now_front = front_window();
+            if now_front != shown {
+                match now_front {
+                    Front::ElevatedAbove => guard.warn_status_text("An administrator window is in front: input may be blocked."),
+                    _ => guard.restore_status_text(),
+                }
+                shown = now_front;
+            }
+        }
         for ev in guard.poll() {
             let fx = lower(apply(lock_driver(&c.driver).companion_mut(), ev));
             route(fx, &c.slot, &c.revoke);
