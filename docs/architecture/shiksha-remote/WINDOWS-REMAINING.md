@@ -42,7 +42,9 @@ share ends too, cursor stops following; the chord was pressed with synthetic key
 `E2E_AUTO_CHORD=1`; two attempts with a person pressing it did not register and were not
 investigated further, so a *human* press during a live grant is still worth one more look).
 
-Not covered: **keyboard** input (the runs used `pointer.move` only); the app **reconnecting**
+**Keyboard** input is proven too: with `keyboard.physical` approved, `key` down/up for H and I typed "hi" into a focused window the run opens itself (`e2e/keytarget.py`, so a keystroke can never land in a person's own window).
+
+Not covered: **key refusals on real hardware** (unsupported key, never-injectable chords, capability not granted: tested in the core only); the app **reconnecting**
 mid-grant; **two displays**. Extend `e2e/run.py` for each.
 
 ### 2. Hardware and accessibility passes not yet done

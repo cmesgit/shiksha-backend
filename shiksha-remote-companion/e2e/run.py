@@ -191,13 +191,14 @@ async def main():
         """how: owner (browser terminates), silent (controller stops heartbeating),
         chord (a person presses the Stop chord)."""
         status.update(ready=False, nonces=[], stopped=None, errors=[], packets=0)
-        r = await th(ctrl.post, "/grants/", {"controller_binding_id": cb_id, "host_binding_id": hb_id, "capabilities": caps})
+        gcaps = caps + ["keyboard.physical"] if how == "keys" else caps
+        r = await th(ctrl.post, "/grants/", {"controller_binding_id": cb_id, "host_binding_id": hb_id, "capabilities": gcaps})
         log(f"[{how}] grant request", show(r))
         g = r.json()
         grant = g.get("grant", g)
         gid, ver = grant.get("id") or grant.get("grant_id"), grant["version"]
         prompt(f"[{how}] CONTROL dialog will appear in a few seconds. Wait ~3 s, then click ALLOW, then HANDS OFF the mouse.")
-        r = await th(owner.post, f"/grants/{gid}/decision/", {"allow": True, "capabilities": caps, "expected_version": ver})
+        r = await th(owner.post, f"/grants/{gid}/decision/", {"allow": True, "capabilities": gcaps, "expected_version": ver})
         log(f"[{how}] owner decision", show(r))
 
         def active():
@@ -247,8 +248,33 @@ async def main():
         log(f"[{how}] MOVE expected {exp} cursor {pos} {'PASS' if ok else 'FAIL'}")
         verdicts[f"{how}: moved"] = ok
 
+        if how == "keys":
+            # Type into our own window, never the person's: a focused Tk box that logs its text.
+            target = os.path.join(WORK, "keytarget.txt")
+            for f in (target, target + ".quit"):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+            tp = subprocess.Popen([sys.executable, os.path.join(HERE, "keytarget.py"), target])
+            await asyncio.sleep(2.0)
+            for code in ("KeyH", "KeyI"):
+                await send("key", {"code": code, "down": True}, True)
+                await asyncio.sleep(0.08)
+                await send("key", {"code": code, "down": False}, True)
+                await asyncio.sleep(0.15)
+            await asyncio.sleep(0.8)
+            try:
+                typed = open(target, encoding="utf8").read()
+            except OSError:
+                typed = None
+            log(f"[keys] the target window contains {typed!r}")
+            verdicts["keys: 'hi' arrived in the focused window"] = typed == "hi"
+            open(target + ".quit", "w").close()
+            tp.wait(timeout=10)
+
         t_end = None
-        if how == "owner":
+        if how in ("owner", "keys"):
             cur = (await th(owner.get, f"/grants/{gid}/")).json()
             cur = cur.get("grant", cur)
             r = await th(owner.post, f"/grants/{gid}/terminate/", {"reason": "user_stop", "expected_version": cur.get("version")})
@@ -277,7 +303,7 @@ async def main():
         await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how == "chord" else 10)
         took = (time.time() - t_end) if t_end else None
         log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
-        want = {"owner": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop"}[how]
+        want = {"owner": "server_inactive", "keys": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop"}[how]
         verdicts[f"{how}: reason {want}"] = status["stopped"] == want
         beating["on"] = False
         hbtask.cancel()
@@ -295,7 +321,9 @@ async def main():
         log(f"[{how}] share state after the grant ended: {st}")
         return st
 
-    only = [x for x in os.environ.get("E2E_SCENARIOS", "owner,silent,chord").split(",") if x]
+    only = [x for x in os.environ.get("E2E_SCENARIOS", "keys,owner,silent,chord").split(",") if x]
+    if "keys" in only:
+        await scenario("keys")
     if "owner" in only:
         st = await scenario("owner")
         verdicts["owner: the share survives the grant ending"] = st == "ready"
