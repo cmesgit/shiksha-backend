@@ -102,3 +102,71 @@ class CaptureBindingTests(GrantMachineBase):
                                 expected_version=grant.version, capture_generation=3,
                                 local_confirm=True)
         self.assertEqual((caught.exception.code, caught.exception.status), ("dependency_unavailable", 503))
+
+
+class CaptureMovedUnderALiveGrantTests(GrantMachineBase):
+    """🔴 The capture must not be swapped under a grant that is already live.
+
+    `heartbeat` always refused a changed descriptor; `ready/` absorbed it
+    silently, and nothing re-checked at lease time — so the same change was
+    fatal on one route and invisible on the other, and leases kept minting
+    against a generation the owner never consented to. Only the paired device
+    can reach `ready/`, so this was an invariant failure rather than a
+    controller bypass, but the server should not be the component that forgets
+    what was consented to.
+    """
+
+    def _activated(self):
+        grant = self._request()
+        self._approve(grant)
+        grant.refresh_from_db()
+        nonce = grants.issue_consent_nonce(grant.public_id, device=self.device)
+        grant.refresh_from_db()
+        return grants.activate(grant.public_id, device=self.device,
+                               consent_nonce=nonce,
+                               expected_version=grant.version,
+                               capture_generation=3, local_confirm=True)
+
+    def _redeclare(self, *, track_sid="TR_other", generation=4):
+        return host_store.mark_ready(
+            self.host_binding, device=self.device,
+            participant_sid="PA_companion", track_sid=track_sid,
+            capture_generation=generation, verify_sid=lambda *a: True)
+
+    def test_moving_the_capture_under_an_active_grant_is_refused(self):
+        self._activated()
+        with self.assertRaises(host_store.HostBindingError) as caught:
+            self._redeclare()
+        self.assertEqual((caught.exception.code, caught.exception.status),
+                         ("capture_changed", 409))
+
+    def test_and_it_ends_the_grant_rather_than_leaving_it_live(self):
+        """Refusing the call is not enough on its own: the grant that was
+        authorised against the old capture must stop, the way it does when the
+        same change arrives on the heartbeat."""
+        from sessions_app.models import RemoteControlGrant
+
+        grant = self._activated()
+        with self.assertRaises(host_store.HostBindingError):
+            self._redeclare()
+        after = RemoteControlGrant.objects.get(pk=grant.pk)
+        self.assertNotEqual(after.status, grants.ACTIVE)
+
+    def test_re_declaring_the_SAME_capture_is_still_fine(self):
+        """The negative control. A companion that re-sends what it already
+        published has not moved anything, and must not be punished for it."""
+        self._activated()
+        rec = self._redeclare(track_sid="TR_screen", generation=3)
+        self.assertEqual(rec["state"], host_store.STATE_READY)
+
+    def test_re_declaring_before_activation_is_still_fine(self):
+        """🔴 The case that makes this scoped rather than blanket. Re-entering
+        `ready/` after a capture restart is how the flow is meant to work while
+        a grant is only REQUESTED or APPROVED — the ticket is not minted yet,
+        and the server learns the generation at activation. Breaking this would
+        break the restart path the existing tests already pin."""
+        grant = self._request()
+        self._approve(grant)
+        rec = self._redeclare()
+        self.assertEqual(rec["state"], host_store.STATE_READY)
+        self.assertEqual(rec["capture_generation"], 4)

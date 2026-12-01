@@ -438,3 +438,30 @@ class SigningKeyTests(LeaseBase):
         pem = leases.public_key_pem()
         self.assertIn("BEGIN PUBLIC KEY", pem)
         self.assertNotIn("PRIVATE", pem)
+
+
+class CaptureMovedMidGrantTests(LeaseBase):
+    """🔴 Belt and braces for the capture-swap gap.
+
+    `mark_ready` and `heartbeat` both now invalidate a capture that moves under
+    an activated grant. This is the check that does not depend on either of
+    them noticing: a lease must not outlive the capture its grant was
+    activated against, whichever route moved it.
+    """
+
+    def test_a_lease_is_refused_once_the_live_capture_no_longer_matches(self):
+        from .collaboration import host_bindings as host_store
+
+        record = host_store.get(str(self.host_binding))
+        record["capture"]["track_sid"] = "TR_somewhere_else"
+        record["capture_generation"] = 9
+        host_store._write(str(self.host_binding), record, 60)
+
+        with self.assertRaises(grants.GrantError) as caught:
+            self._lease()
+        self.assertEqual((caught.exception.code, caught.exception.status),
+                         ("capture_lost", 409))
+
+    def test_an_unchanged_capture_still_renews(self):
+        """The control: this must not refuse every lease."""
+        self.assertTrue(self._lease())

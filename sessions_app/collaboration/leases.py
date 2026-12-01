@@ -462,6 +462,20 @@ def _assert_bindings_fresh(grant):
             raise GrantError("capture_lost",
                              "The shared display is no longer live.",
                              status=409)
+        if who == "host":
+            # 🔴 Ready is not enough: it must be the SAME capture this grant was
+            # activated against. The activation ticket binds a track and a
+            # generation, but nothing re-checked them afterwards, so a capture
+            # that moved under a live grant left every gate saying yes while a
+            # different screen was driven. Belt and braces to the invalidation
+            # in `mark_ready`/`heartbeat`: whichever route moved the capture,
+            # a lease cannot outlive the capture it was authorised against.
+            live_track = (record.get("capture") or {}).get("track_sid")
+            if grant.capture_generation is not None and (
+                    record.get("capture_generation") != grant.capture_generation
+                    or (grant.track_sid and live_track != grant.track_sid)):
+                raise GrantError("capture_lost",
+                                 "The shared display changed.", status=409)
         if not store.is_fresh_for_lease(record):
             raise GrantError("binding_stale",
                              f"The {who} connection is stale.", status=409)

@@ -1,9 +1,34 @@
 # The live capture can be swapped under an ACTIVE grant via `ready/`
 
-Date: 1 December 2026. **No production code changed** — this needs a decision
-from whoever owns the companion contract, and there are two defensible fixes.
-Found while reviewing `d0955a55` (activation ticket bound to the live capture)
-on `docs/shiksha-remote-plan-on-dev`.
+Date: 1 December 2026. Found while reviewing `d0955a55` (activation ticket
+bound to the live capture) on `docs/shiksha-remote-plan-on-dev`.
+
+> ## ✅ FIXED — option 2, invalidate-and-pause, plus the lease-time check
+>
+> `mark_ready` now invalidates the share when the descriptor moves **and a
+> grant on that binding is ACTIVE**, exactly as `heartbeat` already did, which
+> terminates the dependent grants and sends the owner back to the consent they
+> gave. `leases._assert_bindings_fresh` additionally compares the grant's
+> `capture_generation`/`track_sid` against the live binding, so a lease cannot
+> outlive the capture it was authorised against whichever route moved it.
+>
+> 🔴 **Scoped to ACTIVE, not "activated".** Including PAUSED broke
+> `test_resuming_keeps_the_original_hard_expiry` — "a resume may follow a
+> restarted capture" is the documented restart path, and resuming already
+> requires a fresh activation against the current generation plus a
+> `resume_intent` from the target's own browser. APPROVED is excluded for the
+> same reason its `capture_generation` is null: the server learns it at
+> activation. The dangerous case is a capture moving while input is actually
+> flowing.
+>
+> Six tests added (`CaptureMovedUnderALiveGrantTests`,
+> `CaptureMovedMidGrantTests`), including the two negative controls that make
+> the rest mean something: re-declaring the SAME capture still works, and
+> re-declaring before activation still works. `sessions_app`: 621 tests, 5
+> failures, all the pre-existing legacy ones.
+>
+> The analysis below is kept as written, because the reasoning is what makes
+> the scoping defensible.
 
 ## The claim
 

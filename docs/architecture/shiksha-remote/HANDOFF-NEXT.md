@@ -100,7 +100,6 @@ Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: 
 
 | Item | Notes |
 |---|---|
-| 🔴 Capture swap under an ACTIVE grant | `mark_ready` absorbs a capture change that `heartbeat` refuses, and no lease-time check catches it. Reproduced; needs a reject-vs-invalidate decision. [evidence/capture-rebind-under-active-grant.md](evidence/capture-rebind-under-active-grant.md) |
 | App reconnecting mid-grant | SDK reconnect must end authority; untested live. |
 | Two displays | Only the primary display is shared; selection UI not written (`AppInput::retarget` exists). |
 | Human Stop-chord press during a live grant | Proven with synthetic keys only. Worth one manual check. |

@@ -376,6 +376,37 @@ def mark_ready(host_binding_id, *, device, participant_sid, track_sid,
         )
 
     generation = _coerce_generation(capture_generation)
+
+    # 🔴 A re-declare that MOVES the capture under a grant that was already
+    # activated against the old one.
+    #
+    # Re-entering `ready/` is legitimate twice over: before activation, and
+    # while paused — that is how a companion re-declares a capture after a
+    # restart, and the tests cover it. What is not legitimate is changing the
+    # track or generation once a grant has been activated against them: the
+    # owner consented to one display, and every server-side gate would go on
+    # saying yes while a different screen is driven.
+    #
+    # `heartbeat` already refuses exactly this (see its docstring: "track
+    # replacement invalidates capture_generation and pauses"). This path did
+    # not, so the same change was fatal on one route and silent on the other,
+    # and leases kept minting against a stale generation. Invalidate here too,
+    # which terminates the dependent grants and sends the owner back to the
+    # consent they actually gave.
+    if record.get("state") == STATE_READY:
+        moved = (
+            participant_sid != record.get("participant_sid")
+            or track_sid != (record.get("capture") or {}).get("track_sid")
+            or generation != record.get("capture_generation")
+        )
+        if moved and _has_activated_grant(host_binding_id):
+            fail(host_binding_id, reason="capture_changed")
+            raise HostBindingError(
+                "capture_changed",
+                "The shared display changed. Share again from the companion.",
+                status=409,
+            )
+
     capture = dict(record.get("capture") or {})
     capture["track_sid"] = track_sid
     capture["capture_generation"] = generation
@@ -465,6 +496,35 @@ def close(host_binding_id, *, principal=None, device=None,
     record = _require(host_binding_id, principal=principal, device=device)
     _terminate(record, STATE_CLOSED, reason)
     return record
+
+
+def _has_activated_grant(host_binding_id):
+    """Is a grant on this binding injecting input right now?
+
+    🔴 ACTIVE only, and the two exclusions are the whole subtlety:
+
+    * **APPROVED** has not been activated — its `capture_generation` is still
+      null, because the server learns it from the companion's activate request.
+    * **PAUSED** is the documented restart path: "a resume may follow a
+      restarted capture". Resuming is not silent — it needs a fresh activation
+      against the *current* generation (`_capture_binding`) and a
+      `resume_intent` written by the target's own browser, so the owner is
+      back in the loop either way.
+
+    Including PAUSED here broke `test_resuming_keeps_the_original_hard_expiry`,
+    which is the suite doing its job: the dangerous case is a capture moving
+    while input is actually flowing, not a companion re-declaring one.
+    """
+    from sessions_app.models import RemoteControlGrant
+    from . import grants as grant_svc
+
+    if not host_binding_id:
+        return False
+    return RemoteControlGrant.objects.filter(
+        host_binding_id=str(host_binding_id),
+        schema_version=RemoteControlGrant.SCHEMA_V1,
+        status=grant_svc.ACTIVE,
+    ).exists()
 
 
 def fail(host_binding_id, *, reason):
