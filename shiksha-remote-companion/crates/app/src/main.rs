@@ -331,11 +331,13 @@ fn run() -> Result<(), String> {
     };
     // A marker means the previous run died mid-refresh: the outcome is unknown.
     let in_flight = store.get(REFRESH_INFLIGHT_NAME).map_err(|e| e.0.to_string())?.is_some();
+    let own_device_id = device_id.clone();
     let creds = Arc::new(Mutex::new(Credentials::restored(device_id, refresh, in_flight, clock.now())));
 
     // Print the thumbprint so an operator can match it to the account's device list.
     let (x, y) = key.public_xy();
-    println!("device key thumbprint: {}", thumbprint(&Sha256Hasher, &x, &y));
+    let own_thumbprint = thumbprint(&Sha256Hasher, &x, &y);
+    println!("device key thumbprint: {own_thumbprint}");
 
     let latch = StopLatch::new();
     // Held-modifier state, shared by the input monitor and (later) the adapter.
@@ -373,7 +375,9 @@ fn run() -> Result<(), String> {
         clock,
         OsEntropy,
         latch,
-        DeviceIdentity { device_id: String::new(), key_thumbprint: String::new() },
+        // The core compares every ticket and lease against this: an empty identity would refuse
+        // every activation as "wrong device" (found by the first end-to-end run).
+        DeviceIdentity { device_id: own_device_id, key_thumbprint: own_thumbprint },
     );
     // Stop is only "ready" if there is also something safe to stop: a real adapter with
     // its cleanup helper. Core refuses every activation while this is false.
@@ -502,7 +506,7 @@ fn run() -> Result<(), String> {
         }
     }
 
-    println!("shiksha-companion running: refresh, heartbeat, and shares when the owner asks. Control needs the activation path (not wired).");
+    println!("shiksha-companion running: refresh, heartbeat, and shares and accepts control when the owner asks (control needs --trust-key).");
     loop {
         worker.step();
         if let Some(why) = creds.lock().ok().and_then(|c| c.needs_pairing().cloned()) {

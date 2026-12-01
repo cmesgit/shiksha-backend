@@ -602,7 +602,7 @@ async fn real_main() {
     // The owner's Stop closes the gate and the controller is told.
     {
         let latch = core.lock().unwrap().companion().stop_handle();
-        latch.stop();
+        latch.owner_stop();
         let mut d = core.lock().unwrap();
         let fx = lower(d.companion_mut().sync_after_latch_stop());
         drop(d);

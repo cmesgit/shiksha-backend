@@ -5,7 +5,7 @@
 //! heartbeat reply -> pending request -> (once) share::start: owner confirms natively
 //!   -> room joined, screen published
 //!        |- this thread: tick every 100 ms (heartbeat, Stop, capture)
-//!        |- notify thread: device socket -> "a grant changed" -> grant id
+//!        |- the share heartbeat (2 s) lists grants the owner approved -> grant id (once each)
 //!        '- control thread: per id: get_grant -> native consent -> activate -> lease loop
 //!   -> end: tell the core, the server and the room
 //! ```
@@ -21,11 +21,13 @@
 //! 🔴 **Never run against a real server or room.** Compiled; the pieces are tested separately
 //! (HTTP against fakes, the socket against a loopback server, consent on hardware).
 //!
-//! 🔴 **Known gap:** the device learns of a grant only from a notification event. A missed
-//! event (a reconnect in the wrong second) is never recovered: there is no device-side route
-//! to list its grants, so an approved grant could lapse unnoticed. See HANDOFF.
+//! The device learns of an approved grant from the host-binding heartbeat reply
+//! (`approved_grants`), because the contract's device notification socket was never built on
+//! the server (found by the first end-to-end run). Each id is offered to the control thread
+//! once per share: a "no" at the dialog is not worn down by the next heartbeat.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashSet;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -41,11 +43,9 @@ use shiksha_companion_transport::device_api::DeviceApi;
 use shiksha_companion_transport::entropy::OsEntropy;
 use shiksha_companion_transport::http::ReqwestHttp;
 use shiksha_companion_transport::jwt::TrustRoot;
-use shiksha_companion_transport::notify::{Incoming, Resource, Timing};
 use shiksha_companion_transport::request::Context;
 use shiksha_companion_transport::runtime::{lock_driver, LeaseWorker, SharedDriver, SharedPending};
 use shiksha_companion_transport::session::lower;
-use shiksha_companion_transport::ws::{check_ws_url, run as run_socket, Ended};
 use tokio::runtime::Runtime;
 
 use crate::control::{self, Outcome};
@@ -141,9 +141,8 @@ fn run(c: Arc<Coordinator>) {
 fn keep(c: &Arc<Coordinator>, api: &mut DeviceApi<ReqwestHttp>, mut sharing: Sharing, label: &str) {
     // Control is only possible with a pinned key; sharing never needs one.
     let stop = Arc::new(AtomicBool::new(false));
-    if c.trust.is_some() {
-        start_control(c, sharing.host_binding_id().to_string(), sharing.generation(), label.to_string(), stop.clone());
-    }
+    let grant_tx = if c.trust.is_some() { Some(start_control(c, sharing.generation(), label.to_string(), stop.clone())) } else { None };
+    let mut offered: HashSet<String> = HashSet::new();
 
     loop {
         thread::sleep(TICK);
@@ -153,6 +152,14 @@ fn keep(c: &Arc<Coordinator>, api: &mut DeviceApi<ReqwestHttp>, mut sharing: Sha
         } else {
             sharing.tick(api, access.as_deref(), c.clock.now())
         };
+        for id in sharing.take_approved() {
+            if let Some(tx) = &grant_tx {
+                if offered.insert(id.clone()) {
+                    println!("The owner approved a control request ({id}); checking it.");
+                    let _ = tx.send(id);
+                }
+            }
+        }
         if let Some(reason) = ended {
             eprintln!("share ended: {reason:?}");
             // Stop listening first: no new request may start once the share is going down.
@@ -165,103 +172,11 @@ fn keep(c: &Arc<Coordinator>, api: &mut DeviceApi<ReqwestHttp>, mut sharing: Sha
 
 // ── The notification and control threads ──────────────────────────────────
 
-fn start_control(c: &Arc<Coordinator>, hb: String, generation: u64, label: String, stop: Arc<AtomicBool>) {
+fn start_control(c: &Arc<Coordinator>, generation: u64, label: String, stop: Arc<AtomicBool>) -> Sender<String> {
     let (grant_tx, grant_rx) = channel::<String>();
-    {
-        let (c, stop) = (c.clone(), stop.clone());
-        let hb = hb.clone();
-        let _ = thread::Builder::new().name("notify".into()).spawn(move || notify_loop(c, hb, grant_tx, stop));
-    }
     let c = c.clone();
     let _ = thread::Builder::new().name("control".into()).spawn(move || control_loop(c, grant_rx, generation, label, stop));
-}
-
-/// Wait before reconnecting the notification socket. Grows, capped, never zero.
-pub fn backoff_ms(attempt: u32) -> u64 {
-    match attempt {
-        0 => 1_000,
-        1 => 2_000,
-        2 => 5_000,
-        _ => 10_000,
-    }
-}
-
-/// The grant a notification is about, if it is a grant change. Everything else is ignored
-/// here: a closed binding is noticed by the share's own heartbeat.
-pub fn grant_id_of(inc: &Incoming) -> Option<String> {
-    match inc {
-        Incoming::Change(ch) if ch.resource == Resource::Grant => Some(ch.id.clone()),
-        _ => None,
-    }
-}
-
-fn sleep_unless(stop: &AtomicBool, ms: u64) {
-    let mut left = ms;
-    while left > 0 && !stop.load(Ordering::SeqCst) {
-        let step = left.min(100);
-        thread::sleep(Duration::from_millis(step));
-        left -= step;
-    }
-}
-
-/// Keep the device notification socket up for as long as the share lives. Every connection
-/// uses a **new** ticket (they are single-use and last 30 s).
-fn notify_loop(c: Arc<Coordinator>, hb: String, grants: Sender<String>, stop: Arc<AtomicBool>) {
-    let mut api = match (c.make_api)(crate::DEVICE_HTTP_TIMEOUT) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("notification thread could not start: {e}");
-            return;
-        }
-    };
-    let mut attempt: u32 = 0;
-    while !stop.load(Ordering::SeqCst) {
-        let Some(access) = current_access(&c.creds, &c.clock) else {
-            sleep_unless(&stop, 1_000);
-            continue;
-        };
-        let ticket = match api.ws_ticket(&access, &hb) {
-            Ok(t) => t,
-            Err(_) => {
-                sleep_unless(&stop, backoff_ms(attempt));
-                attempt = attempt.saturating_add(1);
-                continue;
-            }
-        };
-        if let Err(e) = check_ws_url(&ticket.ws_url, &c.api_base, c.allow_insecure) {
-            eprintln!("refusing the notification address the server gave: {e:?}");
-            sleep_unless(&stop, backoff_ms(attempt));
-            attempt = attempt.saturating_add(1);
-            continue;
-        }
-
-        let (tx, rx) = channel::<Incoming>();
-        let fwd_grants = grants.clone();
-        let forwarder = thread::spawn(move || {
-            let mut authenticated = false;
-            for inc in rx {
-                if matches!(inc, Incoming::Authenticated { .. }) {
-                    authenticated = true;
-                }
-                if let Some(id) = grant_id_of(&inc) {
-                    let _ = fwd_grants.send(id);
-                }
-            }
-            authenticated
-        });
-        let ended = run_socket(&ticket.ws_url, &ticket.ticket, &c.clock, Timing::default(), c.allow_insecure, &tx, &stop);
-        drop(tx);
-        let was_up = forwarder.join().unwrap_or(false);
-        if was_up {
-            attempt = 0;
-        }
-        if matches!(ended, Ended::Stopped) || stop.load(Ordering::SeqCst) {
-            return;
-        }
-        eprintln!("notification socket ended: {ended:?}");
-        sleep_unless(&stop, backoff_ms(attempt));
-        attempt = attempt.saturating_add(1);
-    }
+    grant_tx
 }
 
 /// One grant at a time. Each id is checked against the server (`get_grant`), so a
@@ -368,30 +283,4 @@ fn run_grant(c: &Arc<Coordinator>, trust: &Arc<TrustRoot>, guard: GrantGuard, gr
         }
     }
     // `guard` drops here: the indicator and the input monitor go away.
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use shiksha_companion_transport::notify::Change;
-
-    #[test]
-    fn backoff_grows_then_caps_and_is_never_zero() {
-        let v: Vec<u64> = (0..8).map(backoff_ms).collect();
-        assert_eq!(v, vec![1_000, 2_000, 5_000, 10_000, 10_000, 10_000, 10_000, 10_000]);
-        assert!(v.iter().all(|&m| m > 0));
-        assert_eq!(backoff_ms(u32::MAX), 10_000, "a huge attempt count must not overflow or wrap");
-    }
-
-    #[test]
-    fn only_grant_changes_start_a_control_check() {
-        let change = |r| Incoming::Change(Change { resource: r, id: "x".into(), version: 1 });
-        assert_eq!(grant_id_of(&change(Resource::Grant)), Some("x".to_string()));
-        for r in [Resource::Device, Resource::HostBinding, Resource::Transfer, Resource::Session] {
-            assert_eq!(grant_id_of(&change(r)), None, "{r:?}");
-        }
-        assert_eq!(grant_id_of(&Incoming::Pong), None);
-        assert_eq!(grant_id_of(&Incoming::Ignored), None);
-        assert_eq!(grant_id_of(&Incoming::Authenticated { binding_id: "b".into() }), None);
-    }
 }

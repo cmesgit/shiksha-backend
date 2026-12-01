@@ -364,8 +364,14 @@ impl<H: Http, A: InputAdapter, C: MonotonicClock, E: Entropy> LeaseWorker<H, A, 
         };
 
         self.schedule.begin(now);
+        let started = std::time::Instant::now();
         let result = self.api.lease(&token, &grant_id, &req.epoch, req.expected_version, &req.nonce);
         self.schedule.finish();
+        // A lease that is not renewed ends control about a second later, and without a line
+        // here "stale_lease" cannot be told from a slow server, a refusal or a bad signature.
+        if let Err(e) = &result {
+            eprintln!("lease renewal failed after {} ms: {}", started.elapsed().as_millis(), describe(e));
+        }
 
         match self.interpret(result) {
             LeaseCallResult::Lease(jwt_str) => self.apply(&jwt_str),
@@ -388,14 +394,26 @@ impl<H: Http, A: InputAdapter, C: MonotonicClock, E: Entropy> LeaseWorker<H, A, 
     }
 
     fn apply(&mut self, lease_jwt: &str) {
-        let Ok(v) = jwt::verify(lease_jwt, &self.trust) else { return };
-        let Ok(claims) = jwt::lease_claims(&v.payload) else { return };
+        let v = match jwt::verify(lease_jwt, &self.trust) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("a lease did not verify: {e:?}");
+                return;
+            }
+        };
+        let Ok(claims) = jwt::lease_claims(&v.payload) else {
+            eprintln!("a lease's claims did not parse");
+            return;
+        };
         let keys = KeySet::new(self.trust.kids());
         let mut d = lock_driver(&self.driver);
         // A rejected lease simply does not extend anything; the deadline stands.
-        if let Ok(outs) = d.companion_mut().on_lease(&v.header, &keys, &claims) {
-            drop(d);
-            self.sink.emit(crate::session::lower(outs));
+        match d.companion_mut().on_lease(&v.header, &keys, &claims) {
+            Ok(outs) => {
+                drop(d);
+                self.sink.emit(crate::session::lower(outs));
+            }
+            Err(e) => eprintln!("a lease was rejected by the core: {e:?}"),
         }
     }
 }
@@ -470,12 +488,20 @@ where
     };
 
     // From here the server believes the grant is active.
-    let verified = match jwt::verify(&act.activation_jwt, trust)
-        .ok()
-        .and_then(|v| jwt::activation_claims(&v.payload).ok().map(|c| (v.header, v.token_hash, c)))
-    {
-        Some(x) => x,
-        None => return Err(fail(api, ActivationFailure::ReplyInvalid)),
+    // Why a reply was refused goes to the log (never the token itself): "ReplyInvalid" alone
+    // cannot tell a bad signature from a ticket that does not match the live capture.
+    let verified = match jwt::verify(&act.activation_jwt, trust) {
+        Err(e) => {
+            eprintln!("activation refused: the ticket's signature or header did not verify ({e:?})");
+            return Err(fail(api, ActivationFailure::ReplyInvalid));
+        }
+        Ok(v) => match jwt::activation_claims(&v.payload) {
+            Err(e) => {
+                eprintln!("activation refused: the ticket's claims did not parse ({e:?})");
+                return Err(fail(api, ActivationFailure::ReplyInvalid));
+            }
+            Ok(c) => (v.header, v.token_hash, c),
+        },
     };
     let (header, hash, claims) = verified;
     let keys = KeySet::new(trust.kids());
@@ -483,7 +509,7 @@ where
     let outs = {
         let mut d = lock_driver(driver);
         let c = d.companion_mut();
-        if c.activate(
+        if let Err(e) = c.activate(
             origin,
             &header,
             &keys,
@@ -492,11 +518,14 @@ where
             p.approved_capabilities.clone(),
             p.wall_now_unix,
             sent,
-        )
-        .is_err()
-            || !c.adopt_activation_lease(nonce, sent)
-        {
+        ) {
             drop(d);
+            eprintln!("activation refused by the core: {e:?}");
+            return Err(fail(api, ActivationFailure::ReplyInvalid));
+        }
+        if !c.adopt_activation_lease(nonce, sent) {
+            drop(d);
+            eprintln!("activation refused: the first lease could not be adopted");
             return Err(fail(api, ActivationFailure::ReplyInvalid));
         }
         let lease = jwt::verify(&act.lease_jwt, trust)
@@ -505,16 +534,18 @@ where
         match lease {
             Some((h, lc)) => match c.on_lease(&h, &keys, &lc) {
                 Ok(outs) => outs,
-                Err(_) => {
+                Err(e) => {
                     // We activated locally but the lease is bad: end it here too.
                     let _ = c.local_stop();
                     drop(d);
+                    eprintln!("activation refused: the first lease was rejected ({e:?})");
                     return Err(fail(api, ActivationFailure::ReplyInvalid));
                 }
             },
             None => {
                 let _ = c.local_stop();
                 drop(d);
+                eprintln!("activation refused: the first lease did not verify or parse");
                 return Err(fail(api, ActivationFailure::ReplyInvalid));
             }
         }
@@ -522,6 +553,14 @@ where
     // `ready` and the first challenge. The caller must emit these: without them
     // the controller never learns it may start.
     Ok(crate::session::lower(outs))
+}
+
+/// A short, secret-free description of a failed call, for the log.
+fn describe(e: &ApiError) -> String {
+    match e {
+        ApiError::Server { status, code, .. } => format!("server {status} {code}"),
+        other => format!("{other:?}"),
+    }
 }
 
 /// The server's `code` for a failed call, if it sent one.

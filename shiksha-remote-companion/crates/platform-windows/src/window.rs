@@ -677,7 +677,7 @@ mod native {
                     // Stopping is the safe direction, so any origin may do it, and it
                     // acts on the lock-free latch: no lock, no server, works offline.
                     if command_id(w) == ID_STOP && notify_code(w) == BN_CLICKED {
-                        st.latch.stop();
+                        st.latch.owner_stop();
                         st.stop_pressed.store(true, Ordering::SeqCst);
                     }
                     false

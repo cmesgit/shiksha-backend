@@ -103,6 +103,8 @@ pub struct Sharing {
     revoke: RevokeTx,
     last_heartbeat: Mono,
     last_ok: Mono,
+    /// Grant ids the last heartbeat reply listed as approved, not yet taken by the coordinator.
+    approved: Vec<String>,
     rt: Arc<Runtime>,
 }
 
@@ -295,6 +297,7 @@ where
         revoke: revoke.clone(),
         last_heartbeat: now,
         last_ok: now,
+        approved: Vec::new(),
         rt: rt.clone(),
     })
 }
@@ -307,6 +310,12 @@ impl Sharing {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Grant ids the server reported as approved since the last call (each reported once per
+    /// call, however many heartbeats repeated it). The caller reads each grant from the server.
+    pub fn take_approved(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.approved)
     }
 
     /// Call about every 100 ms. `access` is the current access token, if there is one.
@@ -328,8 +337,13 @@ impl Sharing {
             return (now.since(self.last_ok) > HEARTBEAT_GIVE_UP_MS).then_some(EndReason::HeartbeatLost);
         };
         match share_api::heartbeat(api, token, &self.hb, &self.participant_sid, &self.track_sid, self.generation) {
-            Ok(()) => {
+            Ok(ids) => {
                 self.last_ok = now;
+                for id in ids {
+                    if !self.approved.contains(&id) {
+                        self.approved.push(id);
+                    }
+                }
                 None
             }
             // The server refused: closed, failed, or the identifiers no longer match.
@@ -355,7 +369,9 @@ impl Sharing {
         // out while the room is still up, with a moment for the pump to publish it.
         let fx = lower(lock_driver(driver).companion_mut().end_share(why.stop_reason()));
         route(fx, &self.slot, &self.revoke);
-        self.rt.block_on(tokio::time::sleep(Duration::from_millis(300)));
+        // The sleep is built inside the runtime: `tokio::time::sleep(..)` as the argument of
+        // `block_on` is created before the runtime is entered and panics ("no reactor running").
+        self.rt.block_on(async { tokio::time::sleep(Duration::from_millis(300)).await });
         if let Ok(mut g) = self.slot.lock() {
             *g = None;
         }

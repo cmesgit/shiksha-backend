@@ -160,7 +160,7 @@ mod win {
                             if msg.message == WM_HOTKEY && msg.w_param == HOTKEY_ID as usize {
                                 // Close the gate FIRST, lock-free, before anything
                                 // else can observe it open.
-                                latch.stop();
+                                latch.owner_stop();
                                 fired_t.store(true, Ordering::SeqCst);
                             }
                         }

@@ -59,18 +59,35 @@ const MOTION_BURST: u64 = 60;
 /// Stopping is `fetch_add`: lock-free, so a physical Stop works even if the
 /// thread holding the companion is stuck. An epoch is armed with the generation
 /// current at consent time; any later stop makes the two differ, permanently.
-pub struct StopLatch(AtomicU64);
+///
+/// A second counter records only the **owner's** Stop (the chord or the status window's
+/// button). The gate closes for many reasons (a silent controller, a stale lease, a grant
+/// ending), but only the owner's Stop means "end the whole screen share"; telling them apart
+/// is what stops a controller's heartbeat timeout from taking the share down (found by the
+/// first end-to-end run).
+pub struct StopLatch(AtomicU64, AtomicU64);
 
 impl StopLatch {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self(AtomicU64::new(0)))
+        Arc::new(Self(AtomicU64::new(0), AtomicU64::new(0)))
     }
     pub fn generation(&self) -> u64 {
         self.0.load(Ordering::SeqCst)
     }
+    /// How many times the owner pressed Stop. Never moved by the core closing the gate.
+    pub fn owner_generation(&self) -> u64 {
+        self.1.load(Ordering::SeqCst)
+    }
     /// Close the gate. Returns the new generation.
     pub fn stop(&self) -> u64 {
         self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    /// The owner pressed Stop: close the gate **and** record that it was the owner. Order
+    /// matters: the gate closes first, so nothing is injected between the two.
+    pub fn owner_stop(&self) -> u64 {
+        let g = self.stop();
+        self.1.fetch_add(1, Ordering::SeqCst);
+        g
     }
 }
 
@@ -1186,5 +1203,17 @@ mod unit {
         assert_eq!(l.stop(), 1);
         assert_eq!(l.stop(), 2);
         assert_eq!(l.generation(), 2);
+    }
+
+    #[test]
+    fn only_the_owners_stop_moves_the_owner_counter() {
+        // The gate closing for any other reason (a silent controller, a stale lease) must not
+        // look like "the owner pressed Stop", or it would end the whole screen share.
+        let l = StopLatch::new();
+        l.stop();
+        l.stop();
+        assert_eq!((l.generation(), l.owner_generation()), (2, 0));
+        l.owner_stop();
+        assert_eq!((l.generation(), l.owner_generation()), (3, 1), "the owner's Stop closes the gate too");
     }
 }

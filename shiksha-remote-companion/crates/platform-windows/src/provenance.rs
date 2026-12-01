@@ -139,6 +139,14 @@ impl PhysicalState {
     /// position; the position is held only to measure that distance.
     pub fn on_mouse_move(&self, x: i32, y: i32, flags: u32) {
         if mouse_injected(flags) {
+            // The remote controller moved the pointer. That is not activity, but the hook
+            // reports the pointer's *absolute* position, so a real sensor twitch afterwards
+            // arrives at the remote's position. Measured from the old position it would look
+            // like a huge move and end the grant (found by the first end-to-end run), so the
+            // baseline follows the pointer.
+            self.last_x.store(x, Ordering::SeqCst);
+            self.last_y.store(y, Ordering::SeqCst);
+            self.have_pos.store(true, Ordering::SeqCst);
             return;
         }
         if !self.have_pos.swap(true, Ordering::SeqCst) {
@@ -526,12 +534,25 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_move_cannot_disturb_the_physical_baseline() {
+    fn a_remote_move_is_not_activity_and_moves_the_baseline_with_the_pointer() {
         let s = PhysicalState::new();
         s.on_mouse_move(100, 100, 0);
         s.on_mouse_move(900, 900, LLMHF_INJECTED); // the remote controller moving it
-        s.on_mouse_move(103, 101, 0);
-        assert!(!s.take_activity(), "measured from the last PHYSICAL position");
+        assert!(!s.take_activity(), "an injected move is never activity");
+        // A twitch of the real sensor arrives at the pointer's *current* position.
+        s.on_mouse_move(903, 902, 0);
+        assert!(!s.take_activity(), "a twitch near where the remote put the pointer is noise");
+        // The owner really grabbing the mouse and moving it is still caught.
+        s.on_mouse_move(900 + MOVE_DEADZONE_PX + 5, 900, 0);
+        assert!(s.take_activity());
+    }
+
+    #[test]
+    fn a_remote_move_before_any_physical_sample_still_sets_the_baseline() {
+        let s = PhysicalState::new();
+        s.on_mouse_move(500, 500, LLMHF_INJECTED);
+        s.on_mouse_move(503, 500, 0);
+        assert!(!s.take_activity());
     }
 
     #[test]

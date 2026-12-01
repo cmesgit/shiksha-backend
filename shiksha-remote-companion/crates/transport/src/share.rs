@@ -184,8 +184,31 @@ pub fn heartbeat<H: Http>(
     participant_sid: &str,
     track_sid: &str,
     capture_generation: u64,
-) -> Result<(), ApiError> {
-    api.host_heartbeat(access, host_binding_id, participant_sid, track_sid, capture_generation).map(|_| ())
+) -> Result<Vec<String>, ApiError> {
+    api.host_heartbeat(access, host_binding_id, participant_sid, track_sid, capture_generation)
+        .map(|v| approved_grants(&v))
+}
+
+/// The most grant ids taken from one heartbeat reply. The server holds one live grant per
+/// device, so more than a couple is nonsense; the cap bounds what a bad reply can cause.
+pub const MAX_APPROVED_PER_REPLY: usize = 4;
+
+/// The grant ids a heartbeat reply lists as approved for this device. Anything that is not a
+/// non-empty string is dropped: the list only *prompts a read*; the grant itself is fetched
+/// and checked (signed ticket and all) before anything happens.
+pub fn approved_grants(reply: &serde_json::Value) -> Vec<String> {
+    reply
+        .get("approved_grants")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty() && s.len() <= 64)
+                .take(MAX_APPROVED_PER_REPLY)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Stop sharing. Best effort by design: the binding also lapses on its own.
@@ -196,6 +219,19 @@ pub fn close<H: Http>(api: &mut DeviceApi<H>, access: &str, host_binding_id: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approved_grants_keeps_only_sane_strings_and_is_bounded() {
+        let v = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        assert_eq!(approved_grants(&v(r#"{"expires_in":6}"#)), Vec::<String>::new());
+        assert_eq!(approved_grants(&v(r#"{"approved_grants":null}"#)), Vec::<String>::new());
+        assert_eq!(approved_grants(&v(r#"{"approved_grants":"g1"}"#)), Vec::<String>::new());
+        assert_eq!(approved_grants(&v(r#"{"approved_grants":["g1","",7,null,"g2"]}"#)), vec!["g1", "g2"]);
+        let many = format!("{{\"approved_grants\":[{}]}}", (0..20).map(|i| format!("\"g{i}\"")).collect::<Vec<_>>().join(","));
+        assert_eq!(approved_grants(&v(&many)).len(), MAX_APPROVED_PER_REPLY);
+        let long = format!("{{\"approved_grants\":[\"{}\"]}}", "x".repeat(65));
+        assert!(approved_grants(&v(&long)).is_empty());
+    }
 
     fn token(payload: &str) -> String {
         format!("h.{}.s", URL_SAFE_NO_PAD.encode(payload))

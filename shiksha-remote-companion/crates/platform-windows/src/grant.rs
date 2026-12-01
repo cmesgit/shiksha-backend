@@ -194,7 +194,7 @@ mod native {
             }
             let text = format!("Sharing your screen\nStop: {} or this button", self.chord.shortcut_text());
             let status = StatusWindow::open(self.latch.clone(), text).map_err(AskError::NoIndicator)?;
-            let generation_at_start = self.latch.generation();
+            let generation_at_start = self.latch.owner_generation();
             Ok(ShareGuard { status, latch: self.latch.clone(), generation_at_start })
         }
 
@@ -249,7 +249,7 @@ mod native {
     impl ShareGuard {
         /// Has the owner pressed Stop (chord or button) since sharing began?
         pub fn stop_requested(&self) -> bool {
-            self.latch.generation() != self.generation_at_start
+            self.latch.owner_generation() != self.generation_at_start
         }
 
         pub fn set_text(&self, t: String) {
