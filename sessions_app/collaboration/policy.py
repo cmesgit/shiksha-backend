@@ -77,6 +77,28 @@ RECORDING_UNKNOWN = "unknown"
 _PARTICIPANT_ONLY_KINDS = frozenset({"group", "private"})
 
 
+def session_ref_for(session):
+    """The ``SessionRef`` for a session *instance*.
+
+    For call sites that hold the session object rather than a grant, and
+    which would otherwise have to name the kind themselves.
+    ``RemoteControlGrant.session_ref()`` is the equivalent for a saved row;
+    this keeps the pre-grant path reading the same shape from the same
+    source of truth.
+
+    🔴 Derived from the instance, never asserted by the caller. A gate that
+    is *told* its room's kind can be told the wrong one — and OD-03 refuses
+    based on exactly that value. An unrecognised type yields ``kind: None``,
+    which `session_policy` reads as broadcast and therefore blocks, matching
+    the adapter rule above: unknown is DISABLED, not quietly group.
+    """
+    from sessions_app.models import GroupSession
+
+    if isinstance(session, GroupSession):
+        return {"kind": SESSION_KIND_GROUP, "id": str(session.pk)}
+    return {"kind": None, "id": None}
+
+
 def session_policy(session_ref, *, now=None):
     """The server's statement about recording and audience for one session.
 

@@ -59,6 +59,7 @@ from . import devices as device_svc
 from . import events
 from .policy import (
     ALL_CAPABILITIES, PolicyError, assistance_block, session_policy,
+    session_ref_for,
 )
 
 logger = logging.getLogger(__name__)
@@ -553,7 +554,13 @@ def request_control(*, principal, session, device, target_user,
     from sessions_app.models import PairedDevice, RemoteControlGrant
 
     assert_control_enabled()
-    assert_assistance_allowed({"kind": "group"})
+    # Not a hardcoded {"kind": "group"}: every other OD-03 call site passes
+    # `grant.session_ref()`, and this one ran the gate against a kind it
+    # asserted rather than the room it was handed. Harmless while `group` is
+    # the only enabled kind, but it would have let a request into a broadcast
+    # room raise a consent prompt on the owner's screen before the later
+    # gates refused it — and not raising that prompt is what OD-03 is for.
+    assert_assistance_allowed(session_ref_for(session))
     assert_may_request_control(principal, session, target_user)
     caps = normalise_capabilities(capabilities)
 

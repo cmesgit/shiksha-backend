@@ -78,6 +78,28 @@ class DerivationTests(TestCase):
 
 class EnforcementTests(GrantMachineBase):
 
+    def test_the_ref_is_derived_from_the_session_not_asserted_by_the_caller(self):
+        """🔴 `request_control` used to pass a hardcoded {"kind": "group"}.
+
+        It is the one OD-03 call site with no grant to ask, so it named the
+        kind itself — and a gate told its own answer is not a gate. Every
+        other call site passes `grant.session_ref()`. A session this adapter
+        does not recognise must come out as something `session_policy`
+        blocks, never as a quiet "group".
+        """
+        self.assertEqual(policy.session_ref_for(self.session),
+                         {"kind": "group", "id": str(self.session.pk)})
+
+        class NotASession:
+            pk = uuid.uuid4()
+
+        ref = policy.session_ref_for(NotASession())
+        self.assertIsNone(ref["kind"])
+        blocked = policy.session_policy(ref)
+        self.assertEqual((blocked["recording"], blocked["broadcast"]),
+                         ("unknown", True))
+        self.assertEqual(policy.assistance_block(blocked), "broadcast")
+
     def test_by_default_nothing_changes(self):
         """The switch is off by default, so existing behaviour is untouched."""
         _recording_switch(False)
