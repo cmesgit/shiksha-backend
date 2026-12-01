@@ -1103,3 +1103,26 @@ def terminate_for_device(device, *, reason="local_stop"):
         except GrantError:
             continue
     return stopped
+
+
+def approved_grant_ids_for_host(host_binding_id, device):
+    """Public ids of grants the owner has approved on this host binding and this device,
+    still inside their approval window, that the device has not yet activated.
+
+    The device has no socket (the contract's device notification socket was never built), so
+    this rides on the 2 s host-binding heartbeat. It only *informs*: activation still needs
+    the owner's physical confirmation on the device. Read-only; a lapsed approval is not
+    listed (the lazy expiry sweep owns changing its state).
+    """
+    from sessions_app.models import RemoteControlGrant
+
+    now = timezone.now()
+    rows = (
+        RemoteControlGrant.objects
+        .filter(schema_version=RemoteControlGrant.SCHEMA_V1, status=APPROVED,
+                device_id=device.id, host_binding_id=host_binding_id,
+                approval_expires_at__gt=now)
+        .order_by("pk")
+        .values_list("public_id", flat=True)
+    )
+    return [str(i) for i in rows if i]

@@ -1092,6 +1092,10 @@ class RemoteControlGrant(models.Model):
 
     # One-use activation/resume challenge. The nonce itself is never stored.
     consent_nonce_hash = models.BinaryField(max_length=32, null=True, blank=True)
+    # SHA-256 (base64url) of the activation ticket this grant was last activated with. Every
+    # lease repeats it so a lease cannot be moved to another ticket; written once per
+    # activation, read on every renewal. Empty until activated.
+    activation_hash = models.CharField(max_length=64, blank=True, default="")
     reason = models.CharField(max_length=64, blank=True)
 
     class Meta:

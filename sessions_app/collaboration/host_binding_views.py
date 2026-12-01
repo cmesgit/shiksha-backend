@@ -30,6 +30,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from . import bindings as binding_store
 from . import companion_tokens
 from . import devices as device_svc
+from . import grants as grant_svc
 from . import host_bindings as host_store
 from . import policy
 from .auth import collaboration_endpoint, error, idempotency_guard, ok, parse_body
@@ -310,7 +311,11 @@ def heartbeat(request, host_binding_id):
             capture_generation=body["capture_generation"])
     except host_store.HostBindingError as exc:
         raise _as_policy_error(exc)
-    return ok({"expires_in": host_store.READY_TTL_SECONDS})
+    # Tell the device which approved grants are waiting for its owner's local confirmation.
+    # Informs only: `activate` still demands `local_confirm`.
+    return ok({"expires_in": host_store.READY_TTL_SECONDS,
+               "approved_grants": grant_svc.approved_grant_ids_for_host(
+                   host_binding_id, device)})
 
 
 # ── PATCH host-bindings/{id}/preferences/ ─────────────────────────────────

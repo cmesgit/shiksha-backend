@@ -218,10 +218,19 @@ def mint_activation(grant, *, device, display_id=None):
         # 🔴 The grant's hard expiry, and NOT a licence to inject until then.
         "exp": int(grant.expires_at.timestamp()),
     }
-    return jwt.encode(
+    token = jwt.encode(
         claims, _signing_key(), algorithm=ALGORITHM,
         headers={"typ": ACTIVATION_TYP, "kid": key_id()},
     )
+    # Remember which ticket this is, so every later lease can repeat its hash: the companion
+    # refuses a lease that does not (found by the first end-to-end run, when every renewal
+    # after the first was rejected). One write per activation, none per lease.
+    from sessions_app.models import RemoteControlGrant
+
+    RemoteControlGrant.objects.filter(pk=grant.pk).update(
+        activation_hash=activation_hash(token))
+    grant.activation_hash = activation_hash(token)
+    return token
 
 
 def activation_hash(activation_jwt):
@@ -402,8 +411,9 @@ def mint_lease(grant_public_id, *, device, epoch, expected_version, nonce,
         "nbf": now,
         "exp": now + LEASE_TTL_SECONDS,
     }
-    if activation_jwt:
-        claims["activation_hash"] = activation_hash(activation_jwt)
+    bound = activation_hash(activation_jwt) if activation_jwt else grant.activation_hash
+    if bound:
+        claims["activation_hash"] = bound
 
     token = jwt.encode(
         claims, _signing_key(), algorithm=ALGORITHM,
