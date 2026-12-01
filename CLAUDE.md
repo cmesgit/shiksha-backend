@@ -14,7 +14,10 @@ real Windows hardware (T13 injected approval refused 60/60+; T09 release 5/5); s
 HANDOFF for exactly what is and is not proven. **Not built:** screen capture, the
 WebSocket client that tells the device a request is approved, and the real input adapter
 in `app`. **Open contract gap:** the server does not yet emit `Grant.policy` (recording/broadcast;
-see `grant-session-policy-proposal.md`), so the consent dialog refuses every request. Details: `evidence/companion-core.md`.
+see `grant-session-policy-proposal.md`), so the consent dialog refuses every request. **Handoff 2026-12-01:** Windows-only work is finished as far as it can be
+without hardware — read `WINDOWS-REMAINING.md` (what is proven, what still needs a
+Windows machine, with acceptance procedures) and `LINUX-NEXT.md` (setup, what to verify
+first, the full-stack-on-Linux task, how to drive the live backend). Details: `evidence/companion-core.md`.
 
 ## Known pre-existing test failures (not regressions — do not "fix" blindly)
 
