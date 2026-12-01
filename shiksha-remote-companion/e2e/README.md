@@ -11,7 +11,8 @@ What it proves, in order: pairing -> share (screen published, host binding `read
 enables assistance -> controller requests -> owner approves -> the app learns of it from the
 heartbeat -> control dialog -> activation -> three `pointer.move` packets, each checked against
 `GetCursorPos` (2 px budget) -> owner terminates -> the app stops and the cursor no longer
-follows.
+follows. `E2E_SCENARIOS=owner,silent,chord` picks rounds (it runs the three endings by default: owner
+terminate, controller silent, Stop chord); `E2E_AUTO_CHORD=1` presses the chord with synthetic keys.
 
 ## Setup (once)
 

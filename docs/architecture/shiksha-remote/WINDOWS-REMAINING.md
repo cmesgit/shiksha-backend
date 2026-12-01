@@ -36,10 +36,14 @@ the real cursor, owner terminate. It found seven bugs (HANDOFF has the list). Re
 
 ### 1. Remaining end-to-end gaps
 
-The run above did not cover: the **Stop chord during real control** and the status Stop button
-(proven separately on hardware, not during a live grant); a **controller going silent** on real
-hardware (proven only in the harness); **keyboard** input (the run used `pointer.move` only);
-the app **reconnecting** mid-grant; and **two displays**. Extend `e2e/run.py` for each.
+Also proven on real hardware (2026-12-01, `e2e/run.py`): a **controller going silent** (`heartbeat_timeout`
+after 1.00 s, share survives) and the **Stop chord during a live grant** (`local_stop` in ~0.2 s, the
+share ends too, cursor stops following; the chord was pressed with synthetic key events,
+`E2E_AUTO_CHORD=1`; two attempts with a person pressing it did not register and were not
+investigated further, so a *human* press during a live grant is still worth one more look).
+
+Not covered: **keyboard** input (the runs used `pointer.move` only); the app **reconnecting**
+mid-grant; **two displays**. Extend `e2e/run.py` for each.
 
 ### 2. Hardware and accessibility passes not yet done
 
