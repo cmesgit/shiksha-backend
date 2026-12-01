@@ -17,3 +17,22 @@ shiksha-companion-transport = { path = "../transport" }
 # proxies rely on.
 livekit = { version = "0.12", features = ["rustls-tls-native-roots"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "time"] }
+
+# Only for the real-room test harness (`--features testkit`); none of it ships in the companion.
+hmac = { version = "0.12", optional = true }
+sha2 = { version = "0.10", optional = true }
+base64 = { version = "0.22", optional = true }
+serde_json = { version = "1", optional = true }
+futures-util = { version = "0.3", optional = true, default-features = false }
+
+[features]
+testkit = ["dep:hmac", "dep:sha2", "dep:base64", "dep:serde_json", "dep:futures-util"]
+
+[[example]]
+name = "room_harness"
+required-features = ["testkit"]
+
+[[example]]
+name = "mint_token"
+required-features = ["testkit"]
+

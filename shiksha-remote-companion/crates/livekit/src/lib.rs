@@ -21,6 +21,8 @@
 //! Screen publish (capture) is RC-013, not here.
 
 pub mod capture;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 
 /// The SDK types the app needs to hold, re-exported so it does not depend on the SDK itself.
 pub use livekit::Room as LiveRoom;
