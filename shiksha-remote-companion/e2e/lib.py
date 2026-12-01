@@ -3,9 +3,12 @@ import json
 import re
 import uuid
 
+import os
+
 import requests
 
-BASE = "http://127.0.0.1:8000"
+# Must match `settings_e2e.BASE` exactly: it is the DPoP `htu` the server checks.
+BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000")
 API = BASE + "/api/sessions/collaboration/v1"
 ORIGIN = "http://localhost:5173"
 

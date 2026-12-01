@@ -16,7 +16,7 @@ from livekit import api as lkapi, rtc  # noqa: E402
 
 WORK = os.environ.get("E2E_WORK", os.path.join(HERE, "work"))  # seed.json in, app.log out
 APP = os.environ.get("E2E_APP", os.path.join(HERE, "..", "target", "debug", "shiksha-companion.exe"))
-API_BASE = "http://127.0.0.1:8000/api/sessions/collaboration/v1"
+API_BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000") + "/api/sessions/collaboration/v1"
 TRUST = os.environ["E2E_TRUST_KEY"]  # from `manage.py print_control_public_key`
 LK_URL, LK_KEY, LK_SECRET = "ws://127.0.0.1:7880", "devkey", "secret"
 APPLOG = os.path.join(WORK, "app.log")

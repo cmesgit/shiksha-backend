@@ -10,7 +10,11 @@ from config.settings_test import *  # noqa: F401,F403
 
 DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": os.environ["E2E_DB"]}}
 
-BASE = "http://127.0.0.1:8000"
+# Overridable because a developer box often already has a dev server on 8000 —
+# this one had one up for 30 hours. It must stay the EXACT base the companion
+# signs DPoP proofs against (it is the `htu`), so every consumer reads the same
+# variable: `settings_e2e`, `lib.Browser` and `run.py`.
+BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000")
 COLLABORATION_CANONICAL_URL = BASE + "/api/sessions/collaboration/v1"
 ORIGIN = "http://localhost:5173"
 COLLABORATION_ALLOWED_ORIGINS = [ORIGIN]
