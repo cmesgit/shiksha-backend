@@ -9,25 +9,59 @@ page.
 ```bash
 git clone <repo> && cd shiksha-backend && git checkout docs/shiksha-remote-plan-on-dev
 sudo apt install -y build-essential pkg-config libssl-dev libclang-dev libx11-dev \
-    libgl1-mesa-dev libxext-dev docker.io python3.12 python3.12-venv
+    libgl1-mesa-dev libxext-dev libglib2.0-dev python3.12 python3.12-venv
 # Rust via rustup. Python: use the project's pinned requirements (the Windows machine only had
 # Python 3.15, so the backend was tested there against UNPINNED, newer packages).
 python3.12 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
 ```
 
+🔴 **clang 21 or newer is required, and your distro probably does not have it.**
+`webrtc-sys` refuses to build against an older clang because libwebrtc ships a hermetic libc++
+that needs 21. It is a real gate, not a version check to paper over: GCC ignores libwebrtc's
+`trivial_abi` annotations and silently breaks the calling convention for `unique_ptr`/`shared_ptr`.
+Ubuntu/Pop!_OS noble ship at most clang-20.
+
+```bash
+wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+  | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+  | sudo tee /etc/apt/sources.list.d/llvm-21.list
+sudo apt update && sudo apt install -y clang-21 lld-21
+```
+
+🔴 **Then pin clang to a GCC whose libstdc++ headers you actually have.** clang-21 picks the
+highest GCC *directory* it finds, which on noble is gcc-14 — but only gcc-13's C++ headers are
+installed, so every C++ compile dies with `'algorithm' file not found`. Check with
+`ls -d /usr/include/c++/*` and point at that version:
+
+```bash
+export CC=clang-21 CXX=clang++-21
+export CFLAGS="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13"
+export CXXFLAGS="$CFLAGS"
+```
+
+GLib/GIO link flags are already handled by `.cargo/config.toml` — see the comment there.
+
 ## 1. First, make sure it all builds and tests on Linux
 
-Only `core` and `platform-windows` were type-checked for Linux from Windows; `transport`,
-`livekit` and `app` have **not** been built on Linux since the share/coordinator/pump/harness
-work. An earlier Linux run found four small cfg gaps; expect a similar handful.
+**Done 2026-12-01: the full workspace builds and passes on Linux — `cargo test --workspace`
+= 404 passed, 0 failed**, with the toolchain set up as in §0. That is the first time `livekit`
+and `app` have been built anywhere but Windows.
 
 ```bash
 cd shiksha-remote-companion
 cargo check --workspace --all-targets && cargo test --workspace
 ```
 
+🔴 **`cargo check` is not enough to call Linux green.** The GLib/GIO gap is a *link*-time
+failure, so `check` passed clean for an hour while `cargo test` could not link a single binary
+that touches libwebrtc. Always finish with `cargo test --workspace`.
+
+🔴 **Watch the real exit code.** `cargo … ; echo "done"` reports the *echo's* status. Two runs
+here looked like exit 0 while cargo had exited 101. Write `$?` somewhere you will read it.
+
 The app's Windows-only modules (`control`, `share`, `coordinator`) and imports are `cfg(windows)`;
-off Windows `AppInput` is `Unavailable("not_windows")`. Fix any residue and commit.
+off Windows `AppInput` is `Unavailable("not_windows")`.
 
 **2026-12-01 result on this box:** `cargo check --all-targets` and `cargo test` are green for the
 four crates that build on Linux — `core` (including its test binaries), `transport`,
@@ -52,13 +86,31 @@ Four unreviewed backend commits need a human owner: `Grant.policy` + OD-03 enfor
 binding + `print_control_public_key` (`d0955a55`), and their contract updates. Open decisions are
 in `grant-session-policy-proposal.md` and `host-binding-discovery-proposal.md`.
 
-## 3. The real-room test (already passing)
+## 3. The real-room test (passing on Linux as of 2026-12-01)
 
 ```bash
 ./room-test/run.sh          # Docker livekit-server --dev; 23 checks, exit 0 = all passed
 ```
 
-It uses only core/transport/livekit. It passed 4/4 on Windows against `livekit-server` v1.13.11.
+**`ALL CHECKS PASSED` (23/23) on Linux**, including the checks that need real media: the
+controller decoded 18 real frames at 640x360, keys and pointer moves reached the adapter through
+the gate, a stranger's identical bytes injected nothing, Stop was honoured and the server told to
+revoke, and a second grant died of `heartbeat_timeout` after 1.0s on the real clock. It had
+previously passed 4/4 on Windows against `livekit-server` v1.13.11.
+
+**No Docker needed.** `run.sh` only uses Docker to start the server; the harness itself doesn't
+care. If `docker` is absent, drop the same binary in and skip that step:
+
+```bash
+# livekit-server v1.13.11, the version this harness is verified against
+curl -sL https://github.com/livekit/livekit/releases/download/v1.13.11/livekit_1.13.11_linux_amd64.tar.gz \
+  | tar xz -C /tmp && install /tmp/livekit-server ~/.local/bin/
+~/.local/bin/livekit-server --dev --bind 0.0.0.0 --node-ip 127.0.0.1 &
+SKIP_SERVER=1 ./room-test/run.sh
+```
+
+`--dev` mode uses key `devkey` / secret `secret`, which is exactly what `run.sh` and the
+compose file default to, so nothing else changes.
 
 ## 4. What's left: a Linux-only full-stack run with no Windows code
 

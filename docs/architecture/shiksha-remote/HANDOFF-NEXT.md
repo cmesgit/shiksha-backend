@@ -20,15 +20,27 @@ Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: 
 
 ## 1b. Linux status (2026-12-01)
 
-* `core`, `transport`, `platform-windows`, `watchdog`: **387 tests, 0 failures**,
-  clean `cargo check --all-targets`.
-* 🔴 `livekit` and `app` **cannot be built on Linux without clang 21+**.
-  `webrtc-sys`'s build.rs refuses clang 18 because libwebrtc ships a hermetic
-  libc++ that needs 21. It is a deliberate gate, not a bug: GCC ignores
-  libwebrtc's `trivial_abi` annotations and silently breaks the calling
-  convention for `unique_ptr`/`shared_ptr`. Pop!_OS 24.04 / noble repos stop at
-  clang-20; install `clang-21` from apt.llvm.org and point `CC`/`CXX` at it.
-  This blocks `room-test/run.sh` on Linux.
+* ✅ **The whole workspace now builds and passes on Linux: `cargo test
+  --workspace` = 404 passed, 0 failed.** First time `livekit` and `app` have
+  been built anywhere but Windows. Setup recipe in
+  [LINUX-NEXT.md](LINUX-NEXT.md) §0 — it needs three things that are easy to
+  miss:
+  1. **clang 21+** from apt.llvm.org (`webrtc-sys` refuses older; libwebrtc's
+     hermetic libc++ needs it, and GCC silently breaks `trivial_abi`).
+  2. **Pin clang to gcc-13** (`--gcc-install-dir=…/gcc/x86_64-linux-gnu/13`).
+     clang-21 auto-selects gcc-14, whose libstdc++ headers are not installed on
+     noble, giving `'algorithm' file not found`.
+  3. **GLib/GIO link flags**, now in `.cargo/config.toml`. libwebrtc's Linux
+     capture path talks to xdg-desktop-portal over D-Bus and `webrtc-sys` does
+     not emit them.
+* ✅ **`room-test/run.sh`: `ALL CHECKS PASSED` (23/23) on Linux**, including
+  real frame decode, injection through the gate, stranger-packet refusal, Stop,
+  and a `heartbeat_timeout` death on the real clock. Docker is not required —
+  see LINUX-NEXT §3 for the plain-binary path.
+* 🔴 **`cargo check` is not evidence Linux works.** The GLib gap is link-time
+  only: `check` was clean while nothing that touches libwebrtc could link.
+  Finish with `cargo test --workspace`, and read cargo's real exit code — a
+  trailing `echo` masked a 101 as a 0 twice here.
 * Backend: `sessions_app` = **615 tests, 5 failures**, all the pre-existing
   legacy `sessions_app.tests` ones. The `DPoPProofTest` failure listed in §2
   below is **fixed** — it was the test unable to build its own attack payload on
