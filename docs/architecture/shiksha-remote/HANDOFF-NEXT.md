@@ -18,6 +18,23 @@ RUN" entry, plus the refused-packet sequence gap found later).
 
 Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: `4c0f9874`.
 
+## 1b. Linux status (2026-12-01)
+
+* `core`, `transport`, `platform-windows`, `watchdog`: **387 tests, 0 failures**,
+  clean `cargo check --all-targets`.
+* 🔴 `livekit` and `app` **cannot be built on Linux without clang 21+**.
+  `webrtc-sys`'s build.rs refuses clang 18 because libwebrtc ships a hermetic
+  libc++ that needs 21. It is a deliberate gate, not a bug: GCC ignores
+  libwebrtc's `trivial_abi` annotations and silently breaks the calling
+  convention for `unique_ptr`/`shared_ptr`. Pop!_OS 24.04 / noble repos stop at
+  clang-20; install `clang-21` from apt.llvm.org and point `CC`/`CXX` at it.
+  This blocks `room-test/run.sh` on Linux.
+* Backend: `sessions_app` = **615 tests, 5 failures**, all the pre-existing
+  legacy `sessions_app.tests` ones. The `DPoPProofTest` failure listed in §2
+  below is **fixed** — it was the test unable to build its own attack payload on
+  a newer PyJWT, not the defence. Note this box runs PyJWT 2.15.1 against a
+  pinned 2.10.1.
+
 ## 2. Prove it still works (15 minutes, a person at a Windows machine)
 
 1. Unit and integration: `cd shiksha-remote-companion; cargo test --workspace` (expect all green).
@@ -25,8 +42,10 @@ Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: 
    `.\room-test\run.ps1 -Server C:\path\to\livekit-server.exe` -> `ALL CHECKS PASSED` (23).
 3. Backend: `python manage.py test sessions_app.tests_collaboration_grants
    sessions_app.tests_collaboration_leases sessions_app.tests_collaboration_approved_grants
-   sessions_app.tests_host_binding_routes` (settings `config.settings_test`). One pairing test
-   (`DPoPProofTest`) fails only in an unpinned-dependency environment (PyJWT version), not on code.
+   sessions_app.tests_host_binding_routes` (settings `config.settings_test`). The `DPoPProofTest`
+   failure that used to appear on newer PyJWT is **fixed** (`dfc6d0b`): the test forged its HS256
+   token with `jwt.encode`, and PyJWT >= 2.11 refuses a JWK as an HMAC secret, so the test died in
+   its own setup. It now builds the JWS by hand. The defence was never implicated.
 4. **The full run**: follow [shiksha-remote-companion/e2e/README.md](../../../shiksha-remote-companion/e2e/README.md).
    It prints a PASS/FAIL list for six rounds (`keys`, `refusals`, `nocap`, `owner`, `silent`,
    `chord`). A person must click Allow on the native dialogs.
@@ -80,6 +99,28 @@ Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: 
 | Shipping | Signed installer, code signing, auto-update trust, TPM-held key, cleanup helper shipped and signed with the app. |
 | Browser input engine (controller side) | Not started; the e2e driver stands in for it. |
 | Dead-code warnings | `Coordinator.api_base`, `allow_insecure`, `Sharing::host_binding_id` are now unused. |
+
+## 4b. The two plan branches (measured 2026-12-01)
+
+`-on-main` is **not simply "behind"** `-on-dev`, and the standing advice to
+"cherry-pick before starting new work there" needs this detail to be actionable:
+
+* `-on-main`'s 35 unique commits are the **original** RC-001…RC-008pt1 work plus
+  merges of unrelated release traffic (`Release dev to main`, Dashboards v2,
+  counsellor console). `-on-dev` carries the same Astra work under **different
+  hashes**, so commit logs will not line up — compare trees, not logs.
+* The content gap is large: 229 files, +56,772/−168 overall; 173 files and
+  +40,549 of that is the companion and the spec pack.
+* 🔴 **Neither branch contains `origin/main` or `origin/dev`.** Verified with
+  `git merge-base --is-ancestor`: all four combinations are false. So this is
+  not a fast-forward in any direction, and "sync `-on-main`" is a port of ~84
+  commits across a different base, not a catch-up.
+
+Nothing in the current workflow reads `-on-main` — all work, including every
+hardware verification, happens on `-on-dev`. Treat reconciling them as its own
+scheduled task with a person watching, not as a prelude to something else. A
+past cherry-pick in this repo silently reverted work by replaying an old-base
+commit.
 
 ## 5. Traps
 
