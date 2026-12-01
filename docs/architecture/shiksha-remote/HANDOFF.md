@@ -1,5 +1,7 @@
 # REMOTE — Shiksha Remote handoff
 
+> **Picking this up? Start with [HANDOFF-NEXT.md](HANDOFF-NEXT.md)** (current state, how to prove it, what is left, traps).
+
 Everything another chat needs to continue the remote-control feature for
 shikshacom.com. Written 21 November 2026.
 
