@@ -300,6 +300,15 @@ where
 }
 
 impl Sharing {
+    /// The host binding id and capture generation: what a grant must be activated against.
+    pub fn host_binding_id(&self) -> &str {
+        &self.hb
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Call about every 100 ms. `access` is the current access token, if there is one.
     /// `Some(reason)` means: call [`Sharing::end`] now.
     pub fn tick<H: Http>(&mut self, api: &mut DeviceApi<H>, access: Option<&str>, now: Mono) -> Option<EndReason> {

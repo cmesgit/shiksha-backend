@@ -47,9 +47,27 @@ impl TrustRoot {
         self.keys.insert(kid.to_string(), vk);
         Ok(())
     }
+    /// Pin a key under the `kid` the backend derives from it (`leases.key_id()`), so an
+    /// operator supplies only the public key and cannot pair it with the wrong id.
+    pub fn pin_derived(&mut self, public_key: [u8; 32]) -> Result<String, JwtError> {
+        let kid = kid_for(&public_key);
+        self.pin(&kid, public_key)?;
+        Ok(kid)
+    }
     pub fn kids(&self) -> Vec<String> {
         self.keys.keys().cloned().collect()
     }
+}
+
+/// `base64url(sha256(raw public key)[..16])`, unpadded: the backend's `leases.key_id()`.
+pub fn kid_for(public_key: &[u8; 32]) -> String {
+    b64url(&Sha256::digest(public_key)[..16])
+}
+
+/// A raw 32-byte Ed25519 public key from its unpadded base64url form.
+pub fn public_key_from_b64url(text: &str) -> Option<[u8; 32]> {
+    let bytes = URL_SAFE_NO_PAD.decode(text.trim()).ok()?;
+    <[u8; 32]>::try_from(bytes.as_slice()).ok()
 }
 
 pub struct Verified {

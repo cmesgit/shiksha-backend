@@ -91,3 +91,116 @@ fn a_float_sequence_number_is_not_an_integer() {
     let e = decode_input("shiksha.rc.input.v1", raw).unwrap_err();
     assert_eq!(e.reason(), "bad_seq");
 }
+
+// ── Pinning ───────────────────────────────────────────────────────────────
+// Reference values computed in Python with `cryptography` for the seed [7u8; 32], using the
+// backend's own derivation (sessions_app/collaboration/leases.py::key_id).
+
+#[test]
+fn the_derived_kid_matches_the_backends_for_a_known_key() {
+    use shiksha_companion_transport::jwt::{kid_for, public_key_from_b64url, TrustRoot};
+    let pk = public_key_from_b64url("6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw").expect("32 bytes");
+    assert_eq!(kid_for(&pk), "_oEsEvOrTOasXbaaw1L5Bg");
+    let mut root = TrustRoot::new();
+    assert_eq!(root.pin_derived(pk).unwrap(), "_oEsEvOrTOasXbaaw1L5Bg");
+    assert_eq!(root.kids(), vec!["_oEsEvOrTOasXbaaw1L5Bg".to_string()]);
+}
+
+#[test]
+fn a_public_key_must_be_exactly_32_bytes_of_base64url() {
+    use shiksha_companion_transport::jwt::public_key_from_b64url;
+    for bad in ["", "AAAA", "not base64!!", "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw=="] {
+        assert_eq!(public_key_from_b64url(bad), None, "{bad:?}");
+    }
+    assert!(public_key_from_b64url("  6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\n").is_some(), "whitespace is trimmed");
+}
+
+// ── Real server-signed tokens ─────────────────────────────────────────────
+// `fixtures/server/signed_tokens.json` was produced by the Django backend itself
+// (`leases.mint_activation` / `mint_lease` after a real `grants.activate`, 2026-12-01), signed
+// with its own Ed25519 key. Until this test the verifier had only ever seen tokens signed by the
+// companion's own test code, and it exposed two real bugs: the backend never put the capture into
+// the ticket (fixed there), and the companion's parser required a string where the backend sent
+// null. The tokens are long expired by the time anyone reads this: verification covers signature,
+// header and claim shape; time is the core's job, against a monotonic clock, so the test passes
+// the wall time in explicitly.
+
+fn real() -> (serde_json::Value, shiksha_companion_transport::jwt::TrustRoot) {
+    use shiksha_companion_transport::jwt::{public_key_from_b64url, TrustRoot};
+    let t: serde_json::Value = serde_json::from_str(include_str!("fixtures/server/signed_tokens.json")).unwrap();
+    let mut root = TrustRoot::new();
+    let kid = root.pin_derived(public_key_from_b64url(t["public_key_b64url"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(kid, t["kid"].as_str().unwrap(), "the companion derives the backend's own kid");
+    (t, root)
+}
+
+fn expect_from(
+    c: &shiksha_companion_core::ticket::ActivationClaims,
+    t: &serde_json::Value,
+) -> shiksha_companion_core::ticket::ActivationExpect {
+    let p = &t["published"];
+    shiksha_companion_core::ticket::ActivationExpect {
+        room_name: c.room_name.clone(),
+        device_id: c.device_id.clone(),
+        device_thumbprint: c.device_thumbprint.clone(),
+        host_binding_id: p["host_binding_id"].as_str().unwrap().to_string(),
+        capture_generation: p["capture_generation"].as_u64().unwrap(),
+        track_sid: p["track_sid"].as_str().unwrap().to_string(),
+        display_id: p["display_id"].as_str().unwrap().to_string(),
+        companion_identity: format!("rcdev_{}", p["host_binding_id"].as_str().unwrap()),
+        companion_sid: p["companion_sid"].as_str().unwrap().to_string(),
+        approved_capabilities: vec!["pointer.move".to_string()],
+    }
+}
+
+#[test]
+fn a_real_server_ticket_verifies_parses_and_passes_the_companions_own_validation() {
+    use shiksha_companion_core::ticket::validate_activation;
+    use shiksha_companion_transport::jwt::{activation_claims, verify};
+
+    let (t, root) = real();
+    let act = verify(t["activation_jwt"].as_str().unwrap(), &root).expect("a real ticket verifies against the pinned key");
+    let c = activation_claims(&act.payload).expect("the real claim set parses");
+    assert_eq!(c.grant_id, t["grant_id"].as_str().unwrap());
+    assert_eq!(c.capabilities, vec!["pointer.move".to_string()]);
+    // The seam: the ticket describes the capture the companion published.
+    assert_eq!(validate_activation(&c, &expect_from(&c, &t), c.nbf + 1), Ok(()));
+}
+
+#[test]
+fn a_real_ticket_for_a_different_capture_or_companion_is_refused() {
+    use shiksha_companion_core::ticket::{validate_activation, TicketError};
+    use shiksha_companion_transport::jwt::{activation_claims, verify};
+
+    let (t, root) = real();
+    let act = verify(t["activation_jwt"].as_str().unwrap(), &root).unwrap();
+    let c = activation_claims(&act.payload).unwrap();
+    let now = c.nbf + 1;
+
+    let mut e = expect_from(&c, &t);
+    e.track_sid = "TR_someone_else".into();
+    assert_eq!(validate_activation(&c, &e, now), Err(TicketError::WrongCapture));
+    let mut e = expect_from(&c, &t);
+    e.display_id = "DISPLAY2".into();
+    assert_eq!(validate_activation(&c, &e, now), Err(TicketError::WrongCapture));
+    let mut e = expect_from(&c, &t);
+    e.companion_sid = "PA_other".into();
+    assert_eq!(validate_activation(&c, &e, now), Err(TicketError::WrongCompanion));
+    // And a ticket that has expired is refused by time, not by shape.
+    assert_eq!(validate_activation(&c, &expect_from(&c, &t), c.exp + 1), Err(TicketError::Expired));
+}
+
+#[test]
+fn a_real_lease_verifies_and_parses_and_only_the_pinned_key_is_trusted() {
+    use shiksha_companion_transport::jwt::{lease_claims, verify, TrustRoot};
+
+    let (t, root) = real();
+    let lease = verify(t["lease_jwt"].as_str().unwrap(), &root).expect("a real lease verifies");
+    let lc = lease_claims(&lease.payload).expect("the real lease claims parse");
+    assert_eq!(lc.nonce, t["lease_nonce"].as_str().unwrap());
+    assert_eq!(lc.grant_id, t["grant_id"].as_str().unwrap());
+
+    let mut other = TrustRoot::new();
+    other.pin_derived(*ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]).verifying_key().as_bytes()).unwrap();
+    assert!(verify(t["activation_jwt"].as_str().unwrap(), &other).is_err(), "pinned means pinned");
+}

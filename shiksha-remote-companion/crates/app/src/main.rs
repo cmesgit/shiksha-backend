@@ -12,7 +12,7 @@
 //! input adapter wired in is [`RefusingAdapter`], which fails every call, so a
 //! build that forgets to wire a real one injects nothing.
 //!
-//! Usage: `shiksha-companion --api-base <canonical url> [--pair] [--dev-http]`
+//! Usage: `shiksha-companion --api-base <canonical url> [--pair] [--dev-http] [--trust-key <b64url>]...`
 //! where `<canonical url>` is the server's `COLLABORATION_CANONICAL_URL`
 //! including the route prefix, e.g.
 //! `https://api.shikshacom.com/api/sessions/collaboration/v1`.
@@ -177,16 +177,19 @@ struct Args {
     api_base: String,
     pair: bool,
     dev_http: bool,
+    /// Raw Ed25519 public keys (unpadded base64url) the server signs tickets and leases with.
+    trust_keys: Vec<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { api_base: String::new(), pair: false, dev_http: false };
+    let mut a = Args { api_base: String::new(), pair: false, dev_http: false, trust_keys: Vec::new() };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         match x.as_str() {
             "--api-base" => a.api_base = it.next().ok_or("--api-base needs a value")?,
             "--pair" => a.pair = true,
             "--dev-http" => a.dev_http = true,
+            "--trust-key" => a.trust_keys.push(it.next().ok_or("--trust-key needs a value")?),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -375,6 +378,24 @@ fn run() -> Result<(), String> {
         pending_host_binding: pending.clone(),
     };
 
+    // The server's signing keys, pinned. Without one the companion cannot verify an
+    // activation ticket or a lease, so it shares but offers no control.
+    let trust = {
+        let mut root = shiksha_companion_transport::jwt::TrustRoot::new();
+        for k in &args.trust_keys {
+            let pk = shiksha_companion_transport::jwt::public_key_from_b64url(k)
+                .ok_or("--trust-key must be a raw 32-byte Ed25519 public key in unpadded base64url")?;
+            let kid = root.pin_derived(pk).map_err(|e| format!("--trust-key rejected: {e:?}"))?;
+            println!("Pinned server signing key {kid}");
+        }
+        if args.trust_keys.is_empty() {
+            eprintln!("No --trust-key given: this computer can share its screen but will not accept control.");
+            None
+        } else {
+            Some(Arc::new(root))
+        }
+    };
+
     // The coordinator: turns an owner's request to share into a share. Windows only, and
     // only if there is an emergency Stop and a safe input adapter to go with it.
     #[cfg(windows)]
@@ -397,7 +418,10 @@ fn run() -> Result<(), String> {
                 pending: pending.clone(),
                 slot: outbox.clone(),
                 revoke: revoke_tx.clone(),
-                make_api: Arc::new(move || make_api(&base, &sec, https_only, DEVICE_HTTP_TIMEOUT)),
+                make_api: Arc::new(move |timeout| make_api(&base, &sec, https_only, timeout)),
+                trust: trust.clone(),
+                api_base: args.api_base.clone(),
+                allow_insecure: args.dev_http,
                 sharing_flag: sharing_flag.clone(),
                 disabled: disabled.clone(),
             })?;

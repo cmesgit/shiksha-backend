@@ -59,6 +59,18 @@ pub fn route(fx: Effects, slot: &OutboxSlot, revoke: &RevokeTx) {
     }
 }
 
+/// Lets the transport's lease worker emit into the same routing as everything else.
+pub struct SlotSink {
+    pub slot: OutboxSlot,
+    pub revoke: RevokeTx,
+}
+
+impl shiksha_companion_transport::runtime::EffectSink for SlotSink {
+    fn emit(&self, fx: Effects) {
+        route(fx, &self.slot, &self.revoke);
+    }
+}
+
 /// The callback `livekit::run` calls for each revoke notice.
 pub fn on_revoke(revoke: RevokeTx) -> OnRevoke {
     Box::new(move |grant_id, reason| {
