@@ -115,6 +115,14 @@ def _public_key():
     return key.public_key()
 
 
+def public_key_raw():
+    """The 32 raw bytes of the verification key: what a companion pins."""
+    return _public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+
+
 def key_id():
     """A stable ``kid`` so an unknown key can be *rejected*, not guessed at.
 

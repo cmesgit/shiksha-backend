@@ -86,8 +86,40 @@ class GrantMachineBase(TestCase):
         conf.collaboration_control_enabled = True
         conf.save(update_fields=["collaboration_bindings_enabled",
                                  "collaboration_control_enabled"])
+        # Activation binds the ticket to the *live* capture, so a grant needs a host binding
+        # that really exists and is ready, not a placeholder id.
+        self.host_binding = self._ready_host_binding()
 
-    # -- helpers ----------------------------------------------------------
+    # -- helpers
+
+    def _restart_capture(self, generation):
+        """The owner's capture restarted: the live share now reports a new generation."""
+        from .collaboration import host_bindings
+
+        host_bindings.mark_ready(self.host_binding, device=self.device,
+                                 participant_sid="PA_companion",
+                                 track_sid="TR_screen",
+                                 capture_generation=generation,
+                                 verify_sid=lambda *a: True)
+
+    def _ready_host_binding(self, *, generation=3):
+        from .collaboration import host_bindings
+
+        hb_id, _ = host_bindings.create(
+            principal=_principal(self.bob), session=self.session,
+            device=self.device, browser_binding_id=uuid.uuid4(),
+            owner_display_name="Bob")
+        host_bindings.mark_joining(hb_id, device=self.device, display={
+            "display_id": "DISPLAY1", "pixel_width": 1920, "pixel_height": 1080,
+            "rotation": 0, "dpi_scale": 1.0,
+            "desktop_bounds": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+            "source": "display"})
+        host_bindings.mark_ready(hb_id, device=self.device,
+                                 participant_sid="PA_companion",
+                                 track_sid="TR_screen",
+                                 capture_generation=generation,
+                                 verify_sid=lambda *a: True)
+        return hb_id
 
     def _request(self, *, controller=None, target=None, session=None,
                  device=None, capabilities=_UNSET):
@@ -99,7 +131,7 @@ class GrantMachineBase(TestCase):
             device=device or self.device,
             target_user=target or self.bob,
             controller_binding_id=uuid.uuid4(),
-            host_binding_id=uuid.uuid4(),
+            host_binding_id=self.host_binding,
             capabilities=(list(CAPS) if capabilities is _UNSET
                           else capabilities),
         )
@@ -488,6 +520,7 @@ class PauseResumeTests(GrantMachineBase):
                                       expected_version=paused.version)
         nonce = grants.issue_consent_nonce(intent.public_id, device=self.device)
         intent.refresh_from_db()
+        self._restart_capture(4)  # a resume may follow a restarted capture
         resumed = grants.activate(intent.public_id, device=self.device,
                                   consent_nonce=nonce,
                                   expected_version=intent.version,
@@ -676,6 +709,7 @@ class AuditTests(GrantMachineBase):
     def test_audit_records_no_secrets(self):
         grant = self._request()
         self._approve(grant)
+        self._restart_capture(2)
         nonce = grants.issue_consent_nonce(grant.public_id, device=self.device)
         grant.refresh_from_db()
         grants.activate(grant.public_id, device=self.device,

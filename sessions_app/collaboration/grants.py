@@ -805,6 +805,8 @@ def activate(public_id, *, device, consent_nonce, expected_version,
         raise GrantError("invalid_capture_generation",
                          "capture_generation must not be negative.", status=400)
 
+    capture_fields = _capture_binding(grant, generation)
+
     resuming = grant.status == PAUSED
     # "retain original hard expiry" on resume; a fresh activation gets
     # min(now + 10 min, room hard end).
@@ -824,6 +826,8 @@ def activate(public_id, *, device, consent_nonce, expected_version,
             "epoch": uuid.uuid4(),
             "expires_at": expires_at,
             "capture_generation": generation,
+            # The live capture, so the signed ticket binds to it.
+            **capture_fields,
             "granted_at": grant.granted_at or now,
             "consent_nonce_hash": None,
             "approval_expires_at": None,
@@ -831,6 +835,43 @@ def activate(public_id, *, device, consent_nonce, expected_version,
             "resume_intent_expires_at": None,
         },
     )
+
+
+def _capture_binding(grant, generation):
+    """The live capture this activation is for, read from the host binding itself.
+
+    🔴 The activation ticket must describe the capture the owner is actually sharing, or the
+    companion cannot tell whether a ticket is for *its* capture: it compares the track, the
+    display and its own identity and refuses on any difference. Before this, nothing ever
+    wrote those onto the grant, so every real ticket carried `null`/empty values and every
+    real activation was refused by the companion (found by testing the companion against
+    real server output).
+
+    Read at **activation**, not at request: the capture can restart between the two, and the
+    ticket must match the one that is live now. Refuses if the share is not live, or if the
+    generation the companion reports is not the one the share reported.
+    """
+    from . import host_bindings as host_store
+
+    if not grant.host_binding_id:
+        raise GrantError("capture_lost", "There is no live shared display.", status=409)
+    try:
+        record = host_store.get(str(grant.host_binding_id))
+    except host_store.StoreUnavailable:
+        raise GrantError("dependency_unavailable",
+                         "Collaboration is temporarily unavailable.", status=503)
+    if record is None or record.get("state") != host_store.STATE_READY:
+        raise GrantError("capture_lost", "The shared display is no longer live.", status=409)
+    if record.get("capture_generation") != generation:
+        raise GrantError("capture_mismatch",
+                         "That is not the capture the owner is sharing.", status=409)
+    capture = dict(record.get("capture") or {})
+    return {
+        "companion_identity": record.get("identity") or "",
+        "companion_sid": record.get("participant_sid") or "",
+        "track_sid": capture.get("track_sid") or "",
+        "display_descriptor": capture,
+    }
 
 
 def _hard_expiry(grant, now):
