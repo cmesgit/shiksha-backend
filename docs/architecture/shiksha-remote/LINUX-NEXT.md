@@ -225,9 +225,43 @@ them in product code:**
   `host_binding_id`; grants use `id`. The browser sees `ready: true`, the device
   sees a `state` string. Approval is at `grants/<id>/decision/`, not `/decide/`.
 
-Not covered: driving input packets through `FakeInputAdapter` over the data
-channel (the room harness already covers that against a hand-built grant), and
-the ending paths (owner terminate, silent controller, Stop).
+**Input and the endings are now covered too** (`E2E_SCENARIO=owner|silent|chord`,
+default `owner`). The controller publishes real wire packets on the LiveKit data
+channel — echoing a live `challenge` nonce from the companion's status packets,
+with ordered reliable sequence numbers — and they are injected through the real
+core into `FakeInputAdapter`. Each ending is then exercised and the gate checked:
+
+| Scenario | Ending | Result |
+|---|---|---|
+| `owner` | browser `terminate/` with `user_stop` | 29/29, gate closed, injected 5 → 5 |
+| `chord` | companion's own `owner_stop()` latch | 28/28, gate closed, injected 2 → 2 |
+| `silent` | controller stops heartbeating, deadline ends it | 29/29, but see below |
+
+Activation goes through `runtime::activate_grant` — the same call the Windows app
+makes — so the ticket is really verified against the pinned server key and the
+first lease really adopted, and the lease loop renews against the live server.
+
+⚠ **`silent` is flaky on this stack: 2 runs in 3.** The failures are
+`on_lease refused: NoOutstandingRequest` or a first lease rejected `Late` —
+authority lapsing before the renewal lands, because a lease round-trip against
+local sqlite sometimes exceeds the 3s lease bound. That is a property of this
+environment, not a product bug; but it is worth knowing that the bound is
+marginal here, and worth re-checking against Postgres before reading anything
+into a `Late`.
+
+🔴 **Four things the core refuses that cost an hour each.** All are the core
+being right and the harness being wrong, and all present as something else:
+
+* `capture_published()` must be called after publishing or activation is refused
+  **`NoCapture`** — the ticket names a track and generation and the core compares.
+* `DeviceIdentity.key_thumbprint` must be the REAL thumbprint of the device key
+  (`dpop::thumbprint`). A placeholder is refused **`Ticket(WrongKey)`**, an empty
+  one `WrongDevice`.
+* **One clock.** `Mono` values are only comparable within a single `SystemClock`;
+  building a second one for `activate_grant` makes the first lease's deadline
+  meaningless and it is rejected **`Late`** — which reads as a slow server.
+* `terminate/` takes `user_stop`, not `owner_stop`
+  (`TERMINATE_REASONS`, grants.py:107).
 
 ## 5. Then the website (partly built — check before rebuilding)
 

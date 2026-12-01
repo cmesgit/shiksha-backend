@@ -31,6 +31,9 @@ BIN = os.environ.get(
 )
 LK_URL = os.environ.get("E2E_LK_URL", "ws://127.0.0.1:7880")
 LK_KEY, LK_SECRET = "devkey", "secret"
+T_STATUS, T_INPUT, T_MOTION = ("shiksha.rc.status.v1",
+                               "shiksha.rc.input.v1", "shiksha.rc.motion.v1")
+SCENARIO = os.environ.get("E2E_SCENARIO", "owner")
 
 seed = json.load(open(os.path.join(WORK, "seed.json")))
 t0 = time.time()
@@ -205,6 +208,26 @@ async def main():
     check(pref.status_code in (200, 204), "owner enabled assistance", show(pref))
 
     c_room = rtc.Room()
+    status = {"ready": False, "nonces": [], "stopped": None, "errors": []}
+
+    @c_room.on("data_received")
+    def _on_data(pkt):
+        if pkt.topic != T_STATUS:
+            return
+        try:
+            v = json.loads(bytes(pkt.data))
+        except Exception:
+            return
+        k = v.get("kind")
+        if k == "ready":
+            status["ready"] = True
+        elif k == "challenge":
+            status["nonces"] = (status["nonces"] + [v["body"]["nonce"]])[-4:]
+        elif k == "stopped":
+            status["stopped"] = v["body"].get("reason")
+        elif k == "error":
+            status["errors"].append(v["body"].get("code"))
+
     await c_room.connect(LK_URL, token(f"{seed['controller']['id']}_{sess['id']}", room_name))
     c_sid = c_room.local_participant.sid
     rcb = await th(ctrl.post, "/bindings/", {"session": ref, "participant_sid": c_sid})
@@ -248,9 +271,90 @@ async def main():
     check(any(g.get("id") == gid for g in grants),
           "the owner's snapshot shows the live grant", show(snap2))
 
-    renewed = await comp.expect("LEASE_RENEWED")
-    check(renewed == gid,
-          "the lease renewed on the activation's epoch", renewed)
+    await comp.expect("PUMP_RUNNING")
+
+    # ── Input: real wire packets over the LiveKit data channel ───────────
+    # The companion announces itself with a `ready` status packet and keeps
+    # issuing `challenge` nonces; a packet must echo a live one or it is
+    # refused. That is the freshness gate, and it is why we wait here.
+    end = time.time() + 20
+    while not status["ready"] and time.time() < end:
+        await asyncio.sleep(0.2)
+    check(status["ready"], "controller received `ready` from the companion")
+    end = time.time() + 20
+    while not status["nonces"] and time.time() < end:
+        await asyncio.sleep(0.2)
+    check(bool(status["nonces"]), "controller received a freshness challenge")
+
+    gv = await th(ctrl.get, f"/grants/{gid}/")
+    epoch = gv.json().get("epoch", "") if gv.status_code == 200 else ""
+    check(bool(epoch), "controller can read the grant's epoch", show(gv))
+
+    comp_ident = f"rcdev_{pending}"
+    seq = {"r": 0, "m": 0}
+    order = asyncio.Lock()
+
+    async def send(kind, body, reliable):
+        # One lock covers "take the next sequence number" and "publish", so
+        # reliable packets leave in order — an out-of-order pair looks to the
+        # core like a sequence gap and is refused.
+        async with order:
+            key = "r" if reliable else "m"
+            seq[key] += 1
+            env = json.dumps({
+                "v": 1, "grant_id": gid, "epoch": epoch, "seq": seq[key],
+                "challenge": status["nonces"][-1] if status["nonces"] else "",
+                "capture_generation": 1, "kind": kind, "body": body,
+            }).encode()
+            await c_room.local_participant.publish_data(
+                env, reliable=reliable, destination_identities=[comp_ident],
+                topic=T_INPUT if reliable else T_MOTION)
+
+    beating = {"on": True}
+
+    async def beat():
+        while beating["on"] and status["stopped"] is None:
+            await send("heartbeat", {"keys": [], "buttons": [], "last_ack": 0}, True)
+            await asyncio.sleep(0.4)
+
+    beat_task = asyncio.create_task(beat())
+    await asyncio.sleep(0.8)
+    for _ in range(5):
+        await send("move", {"u": 0.25, "v": 0.25}, False)
+        await asyncio.sleep(0.1)
+
+    injected = await comp.expect("INJECTED", 30)
+    check(int(injected) > 0, "the controller's packets reached the adapter", injected)
+
+    renewed = await comp.expect("LEASE_RENEWED", 30)
+    check(renewed == gid, "the lease renewed against the real server", renewed)
+
+    # ── The ending ───────────────────────────────────────────────────────
+    if SCENARIO == "owner":
+        gv2 = await th(owner.get, f"/grants/{gid}/")
+        ver = gv2.json()["version"]
+        t = await th(owner.post, f"/grants/{gid}/terminate/",
+                     {"reason": "user_stop", "expected_version": ver})
+        check(t.status_code in (200, 204), "owner terminated the grant", show(t))
+    elif SCENARIO == "silent":
+        beating["on"] = False          # stop heartbeating; the deadline ends it
+        check(True, "controller went silent")
+    # "chord": the companion presses its own Stop; nothing to do here.
+
+    ended = await comp.expect("ENDED", 60)
+    _scn, before, after = ended.split()
+    check(before == after,
+          f"no input was injected after the '{SCENARIO}' ending",
+          f"{before} -> {after}")
+
+    beating["on"] = False
+    beat_task.cancel()
+
+    end = time.time() + 10
+    while status["stopped"] is None and time.time() < end:
+        await asyncio.sleep(0.2)
+    check(status["stopped"] is not None,
+          "controller was told the grant stopped, and why", status["stopped"])
 
     await comp.expect("DONE")
     await c_room.disconnect()

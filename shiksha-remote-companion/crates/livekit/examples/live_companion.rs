@@ -11,8 +11,8 @@
 //!
 //! Run it through the driver, not directly.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
@@ -22,11 +22,15 @@ use livekit::webrtc::native::yuv_helper;
 use serde_json::json;
 use shiksha_companion_core::adapter::FakeInputAdapter;
 use shiksha_companion_core::clock::SystemClock;
-use shiksha_companion_core::companion::{Companion, DeviceIdentity, InputOrigin, StopLatch};
+use shiksha_companion_core::companion::{Capture, Companion, DeviceIdentity, InputOrigin, StopLatch, StopReason};
+use shiksha_companion_core::ticket::KeySet;
 use shiksha_companion_core::dpop::ClockOffset;
 use shiksha_companion_livekit::share::publish_screen;
-use shiksha_companion_livekit::join;
+use shiksha_companion_livekit::{join, run as lk_run, watchdog_step};
+use shiksha_companion_transport::jwt::{self, TrustRoot};
 use shiksha_companion_transport::request;
+use shiksha_companion_transport::runtime::{self, SharedDriver};
+use shiksha_companion_transport::session::{lower, Driver, Effects};
 use shiksha_companion_transport::share as share_api;
 use shiksha_companion_transport::device_api::{ApiConfig, DeviceApi, Proofs};
 use shiksha_companion_transport::entropy::OsEntropy;
@@ -66,6 +70,16 @@ fn main() {
     // The product holds this in DPAPI. Here it lives for the length of the run:
     // a fresh device every time, which is what we want for a repeatable harness.
     let key = P256Key::generate().expect("generate device key");
+    // The lease loop runs on its own thread and needs its own client on the SAME
+    // device key — a second key would be a second device to the server.
+    let secret = key.secret_bytes();
+    // 🔴 The core compares this against the ticket's. A placeholder here is
+    // refused `Ticket(WrongKey)` at activation, and an empty one `WrongDevice`.
+    let own_thumbprint = {
+        use shiksha_companion_core::dpop::ProofSigner;
+        let (x, y) = key.public_xy();
+        shiksha_companion_core::dpop::thumbprint(&Sha256Hasher, &x, &y)
+    };
     let mut api = DeviceApi::new(
         ApiConfig { canonical_base: base.clone() },
         ReqwestHttp::new(false, HTTP_TIMEOUT).expect("http client"),
@@ -194,7 +208,7 @@ fn main() {
         StopLatch::new(),
         DeviceIdentity {
             device_id: device.device_id.clone(),
-            key_thumbprint: "linux-harness".into(),
+            key_thumbprint: own_thumbprint.clone(),
         },
     );
     co.set_emergency_stop_ready(true);
@@ -245,7 +259,7 @@ fn main() {
         let joined = join(permit, &begun.livekit_url, &begun.token)
             .await
             .map_err(|e| format!("join refused: {e:?}"))?;
-        let room = joined.room;
+        let (room, room_events) = (joined.room, joined.events);
         let sid = room.local_participant().sid().to_string();
 
         let source = NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, true);
@@ -253,9 +267,9 @@ fn main() {
         let p = publish_screen(&room, source)
             .await
             .map_err(|e| format!("publish_screen: {e:?}"))?;
-        Ok::<_, String>((sid, p.track_sid, room))
+        Ok::<_, String>((sid, p.track_sid, room, room_events))
     });
-    let (companion_sid, track_sid, _room) = match published {
+    let (companion_sid, track_sid, room, room_events) = match published {
         Ok(v) => v,
         Err(e) => {
             emit("FATAL", &e);
@@ -264,6 +278,21 @@ fn main() {
     };
     step(&format!("published screen track {track_sid} as {companion_sid}"));
     emit("PUBLISHED", &track_sid);
+
+    // 🔴 The core has to be told what we published, or activation is refused
+    // `NoCapture`. The ticket names a track and a generation, and the core
+    // compares them against this — that is what stops a ticket being used
+    // against a capture it was not issued for.
+    if let Err(e) = co.capture_published(Capture {
+        track_sid: track_sid.clone(),
+        display_id: "harness-1".into(),
+        capture_generation: 1,
+        companion_identity: begun.identity.clone(),
+        companion_sid: companion_sid.clone(),
+    }) {
+        emit("FATAL", &format!("capture_published refused: {e:?}"));
+        std::process::exit(1);
+    }
 
     // ── 4. Ready: the server asks LiveKit whether we really published ────
     match api.host_ready(&access, &pending.id, &companion_sid, &track_sid, 1) {
@@ -277,10 +306,38 @@ fn main() {
         }
     }
 
-    // ── 5. The grant: approved -> consent -> activate -> lease ───────────
+    // ── 5. The grant, driven by the product's own machinery ─────────────
+    // From here the harness stops hand-rolling and uses `runtime::activate_grant`,
+    // which is what the Windows app calls: it mints the lease nonce from the core,
+    // POSTs activate, VERIFIES the returned ticket against the pinned server key,
+    // parses its claims, activates the core and adopts the first lease. Doing it
+    // by hand would prove the server works and the core works, but not that they
+    // agree — which is the only thing this run is for.
+    let trust_key = env("E2E_TRUST_KEY", "");
+    if trust_key.is_empty() {
+        emit("FATAL", "E2E_TRUST_KEY is not set (manage.py print_control_public_key)");
+        std::process::exit(1);
+    }
+    let mut trust = TrustRoot::new();
+    let pk = match jwt::public_key_from_b64url(&trust_key) {
+        Some(k) => k,
+        None => {
+            emit("FATAL", "E2E_TRUST_KEY is not a base64url Ed25519 public key");
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = trust.pin_derived(pk) {
+        emit("FATAL", &format!("could not pin the server key: {e:?}"));
+        std::process::exit(1);
+    }
+    let trust = Arc::new(trust);
+
+    // The core now lives behind the shared driver the pump and watchdog use.
+    let driver: SharedDriver<FakeInputAdapter, SystemClock, OsEntropy> =
+        Arc::new(Mutex::new(Driver::new(co)));
+
     // Approval reaches the device on the host-binding heartbeat reply, not a
-    // socket. The driver enables assistance, requests and approves while we
-    // beat here.
+    // socket. The driver enables assistance, requests and approves while we beat.
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut grant_id = None;
     while Instant::now() < deadline {
@@ -302,8 +359,6 @@ fn main() {
     };
     emit("APPROVED_GRANT", &grant_id);
 
-    // The device reads the grant itself — including the one-use consent_nonce,
-    // which only the device is given.
     let view = match api.get_grant(&access, &grant_id) {
         Ok(v) => v,
         Err(e) => {
@@ -316,9 +371,8 @@ fn main() {
         view.id, view.state, view.capabilities, view.policy
     ));
 
-    // `ready_from` is the real gate: it refuses anything not `approved`, a
-    // missing nonce, a capture that moved under us, and — the OD-03 half — a
-    // room that is recording or broadcast.
+    // The real gate: refuses anything not `approved`, a missing nonce, a capture
+    // that moved, and — the OD-03 half — a recording or broadcast room.
     let ready = match request::ready_from(
         &view,
         request::Context {
@@ -336,65 +390,180 @@ fn main() {
     };
     emit("CONSENT_READY", &ready.grant_id);
 
-    let lease_nonce = uuid_like();
-    let activation = match api.activate(
-        &access,
-        &ready.grant_id,
-        &ready.consent_nonce,
-        ready.version,
-        ready.capture_generation,
-        &lease_nonce,
+    // 🔴 The SAME clock the Companion was built with. `Mono` values are only
+    // comparable within one clock, so a second `SystemClock::new()` here makes
+    // the first lease's deadline meaningless and it is rejected `Late` — which
+    // reads as a slow server rather than a mismatched clock.
+    let effects = match runtime::activate_grant(
+        &mut api,
+        &driver,
+        &clock,
+        &trust,
+        InputOrigin::Physical,
+        runtime::ActivateParams {
+            access_token: &access,
+            grant_id: &ready.grant_id,
+            consent_nonce: &ready.consent_nonce,
+            expected_version: ready.version,
+            capture_generation: ready.capture_generation,
+            approved_capabilities: view.capabilities.clone(),
+            wall_now_unix: unix_now(),
+        },
     ) {
-        Ok(v) => v,
+        Ok(fx) => fx,
         Err(e) => {
-            emit("FATAL", &format!("activate failed: {e:?}"));
+            emit("FATAL", &format!("activate_grant failed: {e:?}"));
             std::process::exit(1);
         }
     };
-    step("activated: holding an activation ticket and the first lease");
+    step("activated: ticket verified against the pinned key, first lease adopted");
     emit("ACTIVATED", &ready.grant_id);
 
-    // 🔴 The ticket is what the core verifies; the lease is what keeps the gate
-    // open. Both are real signed tokens from the real server here.
-    let _ = &activation.activation_jwt;
-    let _ = &activation.lease_jwt;
+    // ── 6. The pump: packets in, injection out ──────────────────────────
+    let (out_tx, out_rx) = tokio::sync::mpsc::channel::<Effects>(64);
+    let revokes = Arc::new(Mutex::new(Vec::<(String, StopReason)>::new()));
+    let room = Arc::new(room);
+    {
+        let (room, driver, revokes) = (room.clone(), driver.clone(), revokes.clone());
+        rt.spawn(async move {
+            lk_run(&room, room_events, driver, out_rx,
+                   Box::new(move |g, r| revokes.lock().unwrap().push((g, r)))).await;
+        });
+    }
+    // The activation's status packets (ready + first challenge) go out the same
+    // way everything else does, through the pump.
+    let _ = out_tx.blocking_send(effects);
 
-    // One renewal, to prove the lease loop works against real state rather
-    // than only the first lease minted inside activate.
-    let view2 = match api.get_grant(&access, &ready.grant_id) {
-        Ok(v) => v,
-        Err(e) => {
-            emit("FATAL", &format!("re-read grant failed: {e:?}"));
-            std::process::exit(1);
+    // The watchdog: tick the core and renew the lease from the REAL server.
+    // Off the async runtime, like the app's own watchdog thread.
+    let stop_all = Arc::new(AtomicBool::new(false));
+    let lease_api_key = P256Key::from_secret_bytes(&secret).expect("device key");
+    let mut lease_api = DeviceApi::new(
+        ApiConfig { canonical_base: base.clone() },
+        ReqwestHttp::new(false, HTTP_TIMEOUT).expect("http client"),
+        Proofs {
+            signer: Box::new(lease_api_key),
+            hasher: Box::new(Sha256Hasher),
+            entropy: Box::new(OsEntropy),
+            offset: ClockOffset::default(),
+        },
+        Box::new(unix_now),
+    );
+    let renewals = Arc::new(AtomicUsize::new(0));
+    {
+        let (driver, tx, stop, access2, gid) =
+            (driver.clone(), out_tx.clone(), stop_all.clone(), access.clone(), ready.grant_id.clone());
+        let renewals = renewals.clone();
+        let trust = trust.clone();
+        std::thread::spawn(move || {
+            let mut last = Instant::now();
+            while !stop.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(50));
+                watchdog_step(&driver, &tx);
+                if last.elapsed() < Duration::from_millis(800) {
+                    continue;
+                }
+                last = Instant::now();
+                // begin_lease returns None once the core has ended authority —
+                // that is the signal to stop renewing, not an error.
+                let Some(req) = runtime::lock_driver(&driver).companion_mut().begin_lease() else {
+                    continue;
+                };
+                match lease_api.lease(&access2, &gid, &req.epoch, req.expected_version, &req.nonce) {
+                    Ok(jwt_text) => match jwt::verify(&jwt_text, &trust) {
+                        Ok(v) => match jwt::lease_claims(&v.payload) {
+                            Ok(claims) => {
+                                let keys = KeySet::new(trust.kids());
+                                let outs = runtime::lock_driver(&driver)
+                                    .companion_mut()
+                                    .on_lease(&v.header, &keys, &claims);
+                                match outs {
+                                    Ok(o) => {
+                                        renewals.fetch_add(1, Ordering::SeqCst);
+                                        let _ = tx.try_send(lower(o));
+                                    }
+                                    Err(e) => eprintln!("on_lease refused: {e:?}"),
+                                }
+                            }
+                            Err(e) => eprintln!("lease claims: {e:?}"),
+                        },
+                        Err(e) => eprintln!("lease verify: {e:?}"),
+                    },
+                    Err(e) => eprintln!("lease: {e:?}"),
+                }
+            }
+        });
+    }
+    emit("PUMP_RUNNING", &ready.grant_id);
+
+    // ── 7. Input, then the ending the driver asks for ───────────────────
+    // The driver now sends real wire packets. We report what the adapter saw.
+    let scenario = env("E2E_SCENARIO", "owner");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut reported = false;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(500));
+        let actions = runtime::lock_driver(&driver).companion().adapter().injected().len();
+        if actions > 0 && !reported {
+            step(&format!("adapter has executed {actions} action(s)"));
+            emit("INJECTED", &actions.to_string());
+            reported = true;
         }
-    };
-    // The epoch lives in the activation ticket's claims, and every renewal must
-    // echo it — a stale one is refused `stale_epoch`, which is what stops a
-    // lease being carried across a re-activation.
-    //
-    // ⚠ Read here, not verified. The product checks this ticket through
-    // `core::ticket::validate_activation` against the server's pinned key; this
-    // harness only needs the claim, so it decodes the payload. If you extend
-    // this to assert anything ABOUT the ticket, verify it properly first.
-    let epoch = jwt_claim(&activation.activation_jwt, "epoch").unwrap_or_default();
-    if epoch.is_empty() {
-        emit("FATAL", "no epoch in the activation ticket");
+        if reported && renewals.load(Ordering::SeqCst) > 0 {
+            emit("LEASE_RENEWED", &ready.grant_id);
+            break;
+        }
+    }
+    if !reported {
+        emit("FATAL", "no input ever reached the adapter");
         std::process::exit(1);
     }
-    match api.lease(&access, &ready.grant_id, &epoch, view2.version, &uuid_like()) {
-        Ok(_) => {
-            step(&format!("lease renewed on epoch {epoch}"));
-            emit("LEASE_RENEWED", &ready.grant_id);
+
+    // The ending. Each is a different way authority can stop.
+    match scenario.as_str() {
+        // The owner presses the Stop chord / status button. Ends the share too.
+        "chord" => {
+            runtime::lock_driver(&driver).companion().stop_handle().owner_stop();
+            let outs = runtime::lock_driver(&driver).companion_mut().sync_after_latch_stop();
+            let _ = out_tx.blocking_send(lower(outs));
+            step("owner Stop: latch bumped, gate closed");
         }
-        Err(e) => {
-            emit("FATAL", &format!("lease renew refused: {e:?}"));
-            std::process::exit(1);
-        }
+        // The controller goes quiet: the lease deadline ends it with no help
+        // from anyone. Nothing to do but wait.
+        "silent" => step("silent controller: waiting for the deadline to end it"),
+        // The owner terminates from the browser; the driver does that half.
+        _ => step("owner terminate: the browser is ending it"),
     }
 
+    // Whatever the path, the gate must close and injection must stop.
+    // 🔴 Snapshot AT the close, not before it: packets already in flight when
+    // the ending begins are legitimately still injected, and counting those as
+    // "after" makes a working gate look broken.
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let mut closed = false;
+    let mut before = 0usize;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+        let d = runtime::lock_driver(&driver);
+        if !d.companion().is_controlled() {
+            before = d.companion().adapter().injected().len();
+            closed = true;
+            break;
+        }
+    }
+    if !closed {
+        emit("FATAL", &format!("the gate never closed after '{scenario}'"));
+        std::process::exit(1);
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let after = runtime::lock_driver(&driver).companion().adapter().injected().len();
+    step(&format!("gate closed; actions {before} -> {after}"));
+    emit("ENDED", &format!("{scenario} {before} {after}"));
+
+    stop_all.store(true, Ordering::SeqCst);
     stop_screen.store(true, Ordering::SeqCst);
     step("reached the end of the implemented flow");
-    emit("DONE", "pairing+share+ready+grant+activate");
+    emit("DONE", "pairing+share+ready+grant+input+ending");
 }
 
 /// A random, uuid-shaped nonce. The server only requires uniqueness.
