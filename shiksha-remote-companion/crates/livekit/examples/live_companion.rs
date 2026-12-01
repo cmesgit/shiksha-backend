@@ -26,6 +26,7 @@ use shiksha_companion_core::companion::{Companion, DeviceIdentity, InputOrigin, 
 use shiksha_companion_core::dpop::ClockOffset;
 use shiksha_companion_livekit::share::publish_screen;
 use shiksha_companion_livekit::join;
+use shiksha_companion_transport::request;
 use shiksha_companion_transport::share as share_api;
 use shiksha_companion_transport::device_api::{ApiConfig, DeviceApi, Proofs};
 use shiksha_companion_transport::entropy::OsEntropy;
@@ -276,9 +277,130 @@ fn main() {
         }
     }
 
+    // ── 5. The grant: approved -> consent -> activate -> lease ───────────
+    // Approval reaches the device on the host-binding heartbeat reply, not a
+    // socket. The driver enables assistance, requests and approves while we
+    // beat here.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut grant_id = None;
+    while Instant::now() < deadline {
+        match share_api::heartbeat(&mut api, &access, &pending.id, &companion_sid, &track_sid, 1) {
+            Ok(ids) => {
+                if let Some(id) = ids.into_iter().next() {
+                    step(&format!("heartbeat carried approved grant {id}"));
+                    grant_id = Some(id);
+                    break;
+                }
+            }
+            Err(e) => step(&format!("host heartbeat: {e:?}")),
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    let Some(grant_id) = grant_id else {
+        emit("FATAL", "no approved grant arrived on the host heartbeat");
+        std::process::exit(1);
+    };
+    emit("APPROVED_GRANT", &grant_id);
+
+    // The device reads the grant itself — including the one-use consent_nonce,
+    // which only the device is given.
+    let view = match api.get_grant(&access, &grant_id) {
+        Ok(v) => v,
+        Err(e) => {
+            emit("FATAL", &format!("get_grant failed: {e:?}"));
+            std::process::exit(1);
+        }
+    };
+    step(&format!(
+        "grant {} state={} caps={:?} policy={:?}",
+        view.id, view.state, view.capabilities, view.policy
+    ));
+
+    // `ready_from` is the real gate: it refuses anything not `approved`, a
+    // missing nonce, a capture that moved under us, and — the OD-03 half — a
+    // room that is recording or broadcast.
+    let ready = match request::ready_from(
+        &view,
+        request::Context {
+            meeting_title: pending.room_label.clone(),
+            display_label: "harness-1".into(),
+            stop_shortcut: "Ctrl+Alt+Shift+F12".into(),
+            local_capture_generation: 1,
+        },
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            emit("FATAL", &format!("ready_from refused: {e:?}"));
+            std::process::exit(1);
+        }
+    };
+    emit("CONSENT_READY", &ready.grant_id);
+
+    let lease_nonce = uuid_like();
+    let activation = match api.activate(
+        &access,
+        &ready.grant_id,
+        &ready.consent_nonce,
+        ready.version,
+        ready.capture_generation,
+        &lease_nonce,
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            emit("FATAL", &format!("activate failed: {e:?}"));
+            std::process::exit(1);
+        }
+    };
+    step("activated: holding an activation ticket and the first lease");
+    emit("ACTIVATED", &ready.grant_id);
+
+    // 🔴 The ticket is what the core verifies; the lease is what keeps the gate
+    // open. Both are real signed tokens from the real server here.
+    let _ = &activation.activation_jwt;
+    let _ = &activation.lease_jwt;
+
+    // One renewal, to prove the lease loop works against real state rather
+    // than only the first lease minted inside activate.
+    let view2 = match api.get_grant(&access, &ready.grant_id) {
+        Ok(v) => v,
+        Err(e) => {
+            emit("FATAL", &format!("re-read grant failed: {e:?}"));
+            std::process::exit(1);
+        }
+    };
+    // The epoch lives in the activation ticket's claims, and every renewal must
+    // echo it — a stale one is refused `stale_epoch`, which is what stops a
+    // lease being carried across a re-activation.
+    //
+    // ⚠ Read here, not verified. The product checks this ticket through
+    // `core::ticket::validate_activation` against the server's pinned key; this
+    // harness only needs the claim, so it decodes the payload. If you extend
+    // this to assert anything ABOUT the ticket, verify it properly first.
+    let epoch = jwt_claim(&activation.activation_jwt, "epoch").unwrap_or_default();
+    if epoch.is_empty() {
+        emit("FATAL", "no epoch in the activation ticket");
+        std::process::exit(1);
+    }
+    match api.lease(&access, &ready.grant_id, &epoch, view2.version, &uuid_like()) {
+        Ok(_) => {
+            step(&format!("lease renewed on epoch {epoch}"));
+            emit("LEASE_RENEWED", &ready.grant_id);
+        }
+        Err(e) => {
+            emit("FATAL", &format!("lease renew refused: {e:?}"));
+            std::process::exit(1);
+        }
+    }
+
     stop_screen.store(true, Ordering::SeqCst);
     step("reached the end of the implemented flow");
-    emit("DONE", "pairing+heartbeat+pending_share+share+ready");
+    emit("DONE", "pairing+share+ready+grant+activate");
+}
+
+/// A random, uuid-shaped nonce. The server only requires uniqueness.
+fn uuid_like() -> String {
+    use shiksha_companion_core::clock::Entropy;
+    OsEntropy.bytes16().iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// A moving picture, so the track carries real frames rather than a still.
@@ -310,4 +432,13 @@ fn spawn_synthetic_screen(source: NativeVideoSource, stop: Arc<AtomicBool>) {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     });
+}
+
+/// One claim out of a JWT payload. Decode only — see the call site.
+fn jwt_claim(jwt: &str, name: &str) -> Option<String> {
+    use base64::Engine;
+    let payload = jwt.split('.').nth(1)?;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    v.get(name)?.as_str().map(str::to_owned)
 }

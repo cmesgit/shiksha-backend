@@ -199,7 +199,61 @@ async def main():
     check(len(mine) == 1 and mine[0].get("allow_requests") is False,
           "assistance is still off until the owner enables it")
 
+    # ── The grant: enable assistance, request, approve ───────────────────
+    pref = await th(owner.post, f"/host-bindings/{pending}/preferences/",
+                    {"allow_requests": True}, "PATCH")
+    check(pref.status_code in (200, 204), "owner enabled assistance", show(pref))
+
+    c_room = rtc.Room()
+    await c_room.connect(LK_URL, token(f"{seed['controller']['id']}_{sess['id']}", room_name))
+    c_sid = c_room.local_participant.sid
+    rcb = await th(ctrl.post, "/bindings/", {"session": ref, "participant_sid": c_sid})
+    check(rcb.status_code == 201, "controller participant binding created", show(rcb))
+    c_bid = rcb.json()["binding_id"]
+
+    req = await th(ctrl.post, "/grants/", {
+        "controller_binding_id": c_bid, "host_binding_id": pending,
+        "capabilities": ["pointer.move", "keyboard.text"],
+    })
+    check(req.status_code in (200, 201), "controller requested control", show(req))
+    if req.status_code >= 300:
+        return
+    # The grant serializer uses `id`, not `grant_id` — unlike bindings, which
+    # use `binding_id`/`host_binding_id`. The plane is not uniform here.
+    gid = req.json()["id"]
+    gver = req.json()["version"]
+
+    # 🔴 Approving is the owner's, and only the owner's. The controller asking
+    # does not reserve the device; approval is what does.
+    dec = await th(owner.post, f"/grants/{gid}/decision/", {
+        "allow": True, "capabilities": ["pointer.move"], "expected_version": gver,
+    })
+    check(dec.status_code in (200, 204), "owner approved the grant", show(dec))
+
+    approved = await comp.expect("APPROVED_GRANT")
+    check(approved == gid,
+          "approval reached the device on its host-binding heartbeat", approved)
+
+    consent = await comp.expect("CONSENT_READY")
+    check(consent == gid, "ready_from accepted the grant (state, nonce, policy)", consent)
+
+    activated = await comp.expect("ACTIVATED")
+    check(activated == gid,
+          "device activated with a real signed ticket and first lease", activated)
+
+    # The owner's view should now show a live grant. This is what the real UI
+    # renders as "someone is controlling this computer".
+    snap2 = await th(owner.get, f"/snapshot/?binding_id={o_bid}")
+    grants = snap2.json().get("grants", []) if snap2.status_code == 200 else []
+    check(any(g.get("id") == gid for g in grants),
+          "the owner's snapshot shows the live grant", show(snap2))
+
+    renewed = await comp.expect("LEASE_RENEWED")
+    check(renewed == gid,
+          "the lease renewed on the activation's epoch", renewed)
+
     await comp.expect("DONE")
+    await c_room.disconnect()
     await o_room.disconnect()
     comp.stop()
 

@@ -178,7 +178,7 @@ the browser-simulation side.
 
 ### Status: built and passing (2026-12-01)
 
-`e2e/run_linux.py` + the `live_companion` example. **13/13, and repeatable** —
+`e2e/run_linux.py` + the `live_companion` example. **22/22, and repeatable** —
 it unlinks previously paired devices first, because an account may hold only
 five and every run pairs a new one.
 
@@ -200,14 +200,34 @@ participant binding whose SID the server verifies against LiveKit,
 `host-bindings/` create, **the pending share arriving on the heartbeat reply**
 (the only way a device learns of one — there is no device socket), `share`,
 joining the real room through `core`'s `JoinPermit`, publishing a real screen
-track, and `ready` being accepted after the server checks the SID with LiveKit.
+track, `ready` being accepted after the server checks the SID with LiveKit, the
+owner enabling assistance, the controller requesting, the owner approving,
+**the approval arriving on the host-binding heartbeat** (again, no socket),
+`get_grant` with its one-use `consent_nonce` and the OD-03 policy
+(`recording: off, broadcast: false`), `request::ready_from` accepting it,
+`activate` returning a real signed ticket and first lease, and **a lease
+renewal on the activation's epoch**.
 
 `e2e/probe_browsers.py` is the browser half alone (10/10) — run it first to
 tell "the stack is down" apart from "the companion is wrong".
 
-Not yet covered, in order: enable assistance → request → approve →
-`approved_grants` on the heartbeat → `get_grant` → `activate` → the lease loop,
-driving `FakeInputAdapter`.
+🔴 **Three traps this run paid for, all in `settings_e2e`/the driver, none of
+them in product code:**
+
+* **`transaction_mode: IMMEDIATE` is required**, not just WAL and a busy
+  timeout. SQLite returns `SQLITE_BUSY` *immediately*, ignoring the timeout,
+  when a deferred transaction holding a read lock tries to upgrade to a write.
+  With three writers (two 2s heartbeats and the browsers) it surfaced as a 500
+  on whichever request lost — which reads as a bug in that endpoint.
+* **Unlink devices first.** Five per account, one new one per run: the fourth
+  run fails `device_limit_reached` and looks like a pairing bug.
+* **The plane is not uniformly named.** Bindings use `binding_id` /
+  `host_binding_id`; grants use `id`. The browser sees `ready: true`, the device
+  sees a `state` string. Approval is at `grants/<id>/decision/`, not `/decide/`.
+
+Not covered: driving input packets through `FakeInputAdapter` over the data
+channel (the room harness already covers that against a hand-built grant), and
+the ending paths (owner terminate, silent controller, Stop).
 
 ## 5. Then the website (partly built — check before rebuilding)
 
