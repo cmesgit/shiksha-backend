@@ -15,15 +15,16 @@ hardware or people. Trust `git log` over this page.
 | Screen capture of the real display via the SDK's capturer: ~14 fps, picture present, a region off by one pixel publishes zero frames | hardware, `capture_probe` |
 | The whole Rust workspace builds and passes on Windows (core 193, transport 98, platform-windows 98 = 91 unit + 7 through-the-gate, livekit 5 (11 with `--features testkit`), app 14) | `cargo test --workspace` |
 
+## Done and proven end to end (2026-12-01)
+
+The first full run of the real app against the real backend and LiveKit passed: pairing (native
+dialog clicked), share, request, approval, consent, activation, three pointer moves landing on
+the real cursor, owner terminate. It found seven bugs (HANDOFF has the list). Re-run with
+`shiksha-remote-companion/e2e/README.md`.
+
 ## Done and compiled, never run on real hardware
 
-* The share sequence (`app/src/share.rs`), the coordinator thread, the control/lease threads,
-  the room event pump wiring. Their *pieces* are tested (fake server, loopback socket, real
-  LiveKit server via the room harness, real server-signed tokens); the **composition has never
-  run**.
-* **Native pairing confirmation** (`app --pair` on Windows): replaces a console stand-in that
-  counted a typed answer as physical. Compiled; the dialog itself is the same as the verified
-  consent dialog, but *this instance* has not been clicked. Check: `manual -- pairing`.
+* **Native pairing** is now proven by the end-to-end run (a person clicked it).
 * **Lost-Stop-chord detection** (`EmergencyStop::is_alive`, watchdog raises
   `EmergencyStopLost` once): one test proves a live registration reports alive; the dead-thread
   path is not provoked on hardware.
@@ -33,26 +34,12 @@ hardware or people. Trust `git log` over this page.
 
 ## Still needs a Windows machine (in priority order)
 
-### 1. First full end-to-end run of the real app (the most important)
+### 1. Remaining end-to-end gaps
 
-Everything above composes only here. Needs a person at the machine for two clicks.
-
-1. Backend on Python 3.12 (see `LINUX-NEXT.md`), `COLLABORATION_CANONICAL_URL` set to the exact
-   base the companion will use, LiveKit URL/key/secret set to a local dev server
-   (`room-test/`), `collaboration_bindings_enabled` and `collaboration_control_enabled` on.
-2. `python manage.py print_control_public_key`, then run the companion with
-   `--api-base <that exact base> --dev-http --trust-key <key>`.
-3. Pair (`--pair`): the native dialog appears; click Allow after the dwell.
-4. Owner's browser registers a binding, creates a host binding for the device; the companion's
-   next heartbeat shows the share dialog (room label in it); click Allow; the screen publishes.
-5. Owner enables assistance, controller requests, owner allows in the browser; the companion's
-   control dialog appears; click Allow; `ready` reaches the controller.
-6. Controller sends a pointer move; **verify the real cursor moved** (GetCursorPos) to within
-   the 2 px budget. Use only `pointer.move` so a mistake cannot type into a window.
-7. End by the owner's Stop chord, then by the controller going silent.
-
-Expect to find bugs: every previous seam test found one (real tokens found two). Treat the first
-run as exploratory.
+The run above did not cover: the **Stop chord during real control** and the status Stop button
+(proven separately on hardware, not during a live grant); a **controller going silent** on real
+hardware (proven only in the harness); **keyboard** input (the run used `pointer.move` only);
+the app **reconnecting** mid-grant; and **two displays**. Extend `e2e/run.py` for each.
 
 ### 2. Hardware and accessibility passes not yet done
 

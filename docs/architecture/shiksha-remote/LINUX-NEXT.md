@@ -57,13 +57,13 @@ The real-token fixtures found two seam bugs the unit tests could not. The same c
 probably still hiding between the live Django server and the companion's protocol code. Extend
 the room harness so it drives the **real backend over HTTP** instead of building claims by hand:
 
-1. Start Django (ASGI, so the notification socket works: `daphne config.asgi:application`) with
+1. Start Django (`daphne config.asgi:application`; note there is no device socket, the host-binding heartbeat reply carries `approved_grants`) with
    `settings_test`, a **persistent** sqlite file, `LIVEKIT_URL/KEY/SECRET` pointing at the dev
    server, and `COLLABORATION_CANONICAL_URL` equal to the exact base URL the harness signs
    against (it is the DPoP `htu`).
 2. Play the **companion** with the real `transport` code: pair (`create_pairing`, browser
    confirm, `finalize`), heartbeat, see `pending_host_binding`, `begin`/`share`, join LiveKit,
-   `report_ready`, open the notification socket, `get_grant`, `activate_grant` (real signed
+   `report_ready`, read `approved_grants` from the heartbeat reply, `get_grant`, `activate_grant` (real signed
    ticket and lease), lease loop. Use `FakeInputAdapter`.
 3. Play the **owner's and controller's browsers** with `requests`/`reqwest` (see below) plus two
    LiveKit participants.
