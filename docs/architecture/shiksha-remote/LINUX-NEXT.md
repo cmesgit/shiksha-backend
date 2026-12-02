@@ -287,6 +287,42 @@ protocol.** There are no mouse/keyboard handlers and no serialisation anywhere i
 `collaborationService.js` deliberately stops at consent ("only the companion can open an
 injection gate").
 
+### RC-015 status (2026-12-01): protocol done, UI written, NOT mounted
+
+Two commits on `shiksha-frontend` branch **`Dev`**: `992e1f2d` (protocol) and
+`95a66b6d` (capture surface).
+
+| File | State |
+|---|---|
+| `src/collaboration/inputTransport.js` | done — envelope, two lanes, coalescing, heartbeat, releaseAll |
+| `src/collaboration/coordinates.js` | done — letterbox inversion; dead area REJECTED, not clamped |
+| `src/collaboration/inputTransport.test.js` | 18 golden tests, `npm test` (Node's own runner) |
+| `src/components/live/assistance/RemoteInputSurface.jsx` | written, **mounted nowhere** |
+| `assistance.css` | `sa-input-surface` styles added |
+
+**Start here:** mount `RemoteInputSurface` around the remote-screen tile in
+`GroupSessionClassroomUI.jsx`, taking the grant from `useAssistance()`'s
+`active` and the room from the existing LiveKit context. Then **drive it** —
+do not ship it on reasoning. `e2e/run_linux.py` gives you a live companion on
+this box with no Windows needed: engage the surface and watch the companion's
+`INJECTED` count rise and the adapter's action list grow.
+
+🔴 Three things that will bite:
+
+* **Placement is unresolved.** RC-015's spec puts these in `shared/src/`, but
+  that layout does not exist — RC-010/011 hand-copied `collaborationService.js`
+  and `useCollaboration.js` into `shiksha-frontend` AND
+  `shiksha-student-dashboard`, identical, outside the sync manifest. I followed
+  the dependency. Moving to `shared/` is a contract-owner call, and `shared/`
+  currently has unrelated uncommitted work on a feature branch, so syncing
+  today mixes it in.
+* **`shiksha-teacher-dashboard` has no assistance code at all** — yet the
+  teacher is the controller. Fine if every classroom is entered through
+  `shiksha-frontend`'s `/live/room/:id`; a gap if not. Confirm before RC-016.
+* **The data channel already carries an unrelated protocol** — `raise-hand` /
+  `force-mute` JSON on `publishData`, received by `GroupSessionClassroomUI`'s
+  `dataReceived` handler. Extend that dispatcher; do not replace it.
+
 So, in order: the **browser input engine (RC-015)** — heartbeats every 250 ms from the start, echo
 of live challenges, ordered reliable sequence numbers; the room harness's `Wire` type is a working
 reference. Then RC-016.
