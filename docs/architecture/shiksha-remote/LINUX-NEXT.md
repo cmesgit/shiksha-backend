@@ -300,10 +300,32 @@ Two commits on `shiksha-frontend` branch **`Dev`**: `992e1f2d` (protocol) and
 | `src/components/live/assistance/RemoteInputSurface.jsx` | written, **mounted nowhere** |
 | `assistance.css` | `sa-input-surface` styles added |
 
-**Start here:** mount `RemoteInputSurface` around the remote-screen tile in
-`GroupSessionClassroomUI.jsx`, taking the grant from `useAssistance()`'s
-`active` and the room from the existing LiveKit context. Then **drive it** —
-do not ship it on reasoning. `e2e/run_linux.py` gives you a live companion on
+**Start here: mount `RemoteInputSurface`. It is in TWO apps now** —
+`shiksha-frontend` and `shiksha-teacher-dashboard` each have their own
+`components/live/GroupSessionClassroomUI.jsx`, and both are generated from
+`shared/src/`, so **edit the canonical copy and sync**, never the app copies.
+
+The tile is `GroupSessionClassroomUI.jsx` ~line 659: `{screenShareTrack ? (…)
+<VideoTrack trackRef={screenShareTrack} />`. Three things make this a design
+step rather than a wrap, all worth settling before writing code:
+
+1. **`screenShareTrack` is the wrong track.** It is
+   `trackRefs.find(t => t.source === ScreenShare)` — the FIRST screenshare in
+   the room, which is usually a teacher presenting. The input surface must bind
+   to the **companion's** track specifically: match the grant's `track_sid`, or
+   the publisher identity `rcdev_<host_binding_id>`. Binding to the wrong one
+   means capturing input over somebody else's video.
+2. **`VideoTrack` is a LiveKit component, not a `<video>`.** `RemoteInputSurface`
+   needs a real element to measure (`videoWidth`/`videoHeight` drive the
+   letterbox inversion). Either get a ref through/around `VideoTrack`, or
+   measure the rendered `<video>` child. Guessing here silently produces a
+   wrong `contentBox` and a cursor that lands in the wrong place — the exact
+   failure `coordinates.js` is written to make impossible.
+3. **Mount only for the controller of an ACTIVE grant** — `useAssistance()`'s
+   `active`, with `controller.user_id === currentUserId`. The owner must never
+   get an input surface over their own screen.
+
+Then **drive it** — do not ship it on reasoning. `e2e/run_linux.py` gives you a live companion on
 this box with no Windows needed: engage the surface and watch the companion's
 `INJECTED` count rise and the adapter's action list grow.
 
