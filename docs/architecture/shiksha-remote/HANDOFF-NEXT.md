@@ -5,6 +5,12 @@ and the traps. When this page and `git log` disagree, trust `git log`. Older det
 [HANDOFF.md](HANDOFF.md) (history), [WINDOWS-REMAINING.md](WINDOWS-REMAINING.md) and
 [LINUX-NEXT.md](LINUX-NEXT.md).
 
+## 0. Want to run it on your own Windows PC?
+
+[TESTING-ON-WINDOWS.md](TESTING-ON-WINDOWS.md) — branches, both feature gates,
+the companion, and what a working run looks like. Start there; it is shorter
+than this page.
+
 ## 1. State in one paragraph
 
 The Windows companion (`shiksha-remote-companion/`, Rust workspace) works **end to end on real
