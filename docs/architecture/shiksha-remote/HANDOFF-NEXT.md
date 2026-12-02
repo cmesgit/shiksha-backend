@@ -114,7 +114,8 @@ Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: 
 | Cursor in the captured video; CPU/encoder cost over a class length | Nobody has looked. |
 | T22 walkthrough with the safeguarding owner; dwell length (3 s is a placeholder) | Needs a person and a decision. |
 | Shipping | Signed installer, code signing, auto-update trust, TPM-held key, cleanup helper shipped and signed with the app. |
-| Browser input engine (controller side) | Not started; the e2e driver stands in for it. |
+| Browser input engine (controller side) | **Built and mounted in `shiksha-frontend`** (RC-015): wire protocol, coordinate transform, 18 golden tests, focus-only capture surface, bound to the companion's `rcdev_*` track. NOT yet driven in a browser. |
+| RC-011 in the teacher dashboard | 🔴 Never integrated — no `AssistanceProvider` is mounted there, so the **controller's own app cannot request control**. Blocks RC-016. See LINUX-NEXT §5. |
 | Dead-code warnings | `Coordinator.api_base`, `allow_insecure`, `Sharing::host_binding_id` are now unused. |
 
 ## 4b. The two plan branches (measured 2026-12-01)
