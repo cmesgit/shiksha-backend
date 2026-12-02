@@ -300,7 +300,33 @@ Two commits on `shiksha-frontend` branch **`Dev`**: `992e1f2d` (protocol) and
 | `src/components/live/assistance/RemoteInputSurface.jsx` | written, **mounted nowhere** |
 | `assistance.css` | `sa-input-surface` styles added |
 
-**Start here: mount `RemoteInputSurface`. It is in TWO apps now** —
+### ✅ Mounted in shiksha-frontend (`9dcb7382`). 🔴 The teacher app needs RC-011 first.
+
+`ControlledScreen` wraps the spotlight and renders children unchanged unless
+this user is the controller of an **active** grant AND the spotlight is the
+companion's own `rcdev_<host_binding_id>` track. Frontend is done.
+
+🔴 **The teacher dashboard is NOT a two-line mount — RC-011 was never
+integrated there.** It now has the assistance *files* (synced 2026-12-01) but
+nothing mounts them: `grep -rl AssistanceProvider` outside
+`components/live/assistance/` returns nothing, and its
+`GroupSessionClassroomUI.jsx` has zero `assistance` imports. `ControlledScreen`
+calls `useAssistance()`, so it throws without a provider above it.
+
+What the teacher app still needs, which is RC-011 work rather than RC-015:
+`AssistanceProvider` around the room (session / participantSid / currentUserId
+/ the `enabled` gate), `AssistanceMenu` in the control bar,
+`ControlRequestDialog`, `ControlStatusBar`, and **the OD-01 disclosure at
+admit — a hard requirement, not a nicety** (see the comment at
+shiksha-frontend's `GroupSessionClassroomUI.jsx:155`). Then the spotlight wrap
+is one line, as in the frontend.
+
+Mount anchor there: `GroupSessionClassroomUI.jsx:603`,
+`<div className="tgs-spotlight-main"><VideoTrack trackRef={screenShareTrack} />`.
+
+Original note, still true of the file layout:
+
+**It is in TWO apps now** —
 `shiksha-frontend` and `shiksha-teacher-dashboard` each have their own
 `components/live/GroupSessionClassroomUI.jsx`, and both are generated from
 `shared/src/`, so **edit the canonical copy and sync**, never the app copies.
