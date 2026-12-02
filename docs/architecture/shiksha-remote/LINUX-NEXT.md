@@ -343,11 +343,27 @@ Move these to `shared/src/` and add entries to `SHARED_FILES`:
 `api/collaborationService.js`, `hooks/useCollaboration.js`,
 `components/live/assistance/*`, `collaboration/*`.
 
-🔴 **Do the `shared/` move only with a clean `shared/` tree.** It is currently
-on branch `feat/account-model-simplification` with an uncommitted
-`src/shared/ProfileSwitcher.jsx`; `sync.mjs` overwrites every app's copy, so
-propagating today mixes that unrelated change into three repos at once. Commit
-or stash it first, then sync, then `--check`.
+🔴 **BLOCKED on pre-existing drift — do not sync yet.** Measured 2026-12-01,
+`node shared/sync.mjs --check` reports **3 drifted files**, all in
+`shiksha-student-dashboard`, and a sync overwrites app copies from canonical:
+
+| File | What a sync would change in the student app |
+|---|---|
+| `src/shared/ProfileSwitcher.jsx` | **restores `type="password"`** on the teacher-PIN input |
+| `src/shared/SettingsModal.jsx` | teacher signup `/signup?role=teacher` → `/become-a-teacher` |
+| `src/contexts/AuthContext.jsx` | 174 differing lines, incl. register/OAuth refresh-URL handling |
+
+Nothing in the tree says whether those copies are *older* than canonical or
+*edited in place* (the anti-pattern `sync.mjs`'s own header forbids). Either
+way the overwrite is silent and user-visible — PIN masking and a signup route
+are not cosmetic — so a person has to adjudicate each before the migration's
+first step can run. `shared/` additionally has an uncommitted
+`ProfileSwitcher.jsx` (`onBeforeLogout`) that is someone's in-progress work.
+
+**Order of operations:** resolve the three drifts → commit/stash the
+in-progress change → move the collaboration files to `shared/src/` → add
+`SHARED_FILES` entries (`APPS_ALL` already covers all three apps) → sync →
+`--check` → build all three apps.
 
 ### Other things that will bite
 
