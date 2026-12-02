@@ -5,7 +5,14 @@ and the traps. When this page and `git log` disagree, trust `git log`. Older det
 [HANDOFF.md](HANDOFF.md) (history), [WINDOWS-REMAINING.md](WINDOWS-REMAINING.md) and
 [LINUX-NEXT.md](LINUX-NEXT.md).
 
-## 0. Want to run it on your own Windows PC?
+## 0. 🔴 START HERE
+
+**[REMOTE_FINAL.md](REMOTE_FINAL.md)** — everything in one page: where the code
+is, what is done, what is left in order with file/line anchors, the decisions
+already taken, the traps, and an honest verification table. Written to be
+sufficient on its own.
+
+## 0b. Want to run it on your own Windows PC?
 
 [TESTING-ON-WINDOWS.md](TESTING-ON-WINDOWS.md) — branches, both feature gates,
 the companion, and what a working run looks like. Start there; it is shorter
