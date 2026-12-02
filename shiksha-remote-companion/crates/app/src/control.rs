@@ -8,12 +8,18 @@
 //! Every rule lives elsewhere (core's gate and dialog, transport's activation); this
 //! only joins them in a fixed order so no step can be skipped.
 //!
-//! 🔴 Nothing calls [`handle_grant`] yet. The trigger is a `grant.changed` WSS event
-//! from the device channel (`ws-ticket` with `host_binding_id`), and the companion has
-//! no WebSocket client. Also: `Context::recording` can only be `Unknown` today because
-//! the grant carries no recording indicator, so the consent dialog refuses to open and
-//! no request can succeed until the contract supplies one. Never run end to end; the
-//! consent window and the activation call are each tested separately, not together.
+//! ⚠ **This paragraph used to say "nothing calls `handle_grant` yet". That is no longer
+//! true, and believing it cost a reviewer an afternoon.** `coordinator.rs` calls it for
+//! every id in the host-binding heartbeat's `approved_grants`, and on `Outcome::Active`
+//! hands off to `run_grant`, which runs a real `LeaseWorker`. There is no WSS trigger and
+//! there does not need to be: the 2 s heartbeat reply is how a device learns of an
+//! approval (there is no device notification socket). `Context::recording` is supplied
+//! too — the grant carries the OD-03 policy, and a live run observes
+//! `recording: "off", broadcast: false`.
+//!
+//! Proven end to end on real Windows hardware, and on Linux with no Windows code at all by
+//! `e2e/run_linux.py` + the `live_companion` example (pairing through activation, input
+//! injected through the core, and every ending).
 
 use shiksha_companion_core::adapter::InputAdapter;
 use shiksha_companion_core::clock::{Entropy, MonotonicClock};
