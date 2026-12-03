@@ -97,14 +97,35 @@ confirm its `INJECTED` count rises and the cursor lands where you clicked.
 Works on Windows too. `e2e/probe_browsers.py` checks only the browser half —
 run it first to tell "my stack is down" from "my code is wrong".
 
-## 3.3 RC-016 — validate end-to-end group assistance
+## 3.3 🔴 OD-01 admit disclosure in the teacher dashboard
 
-## 3.4 Deploy
+**Found 2026-12-01 by re-reading the actual OD-01 wording.** Not a Windows job
+— do it wherever you like, but do it before RC-016 signs anything off.
+
+OD-01 requires the disclosure on the **ADMIT UI**, not as a room banner:
+*"Admitting a guest to a collab makes them eligible to ask for the host's
+desktop. The admit UI must say so in plain words."* `shiksha-frontend`
+implements it (`AdmitControlDisclosure`, local to its classroom, gated on
+`available` AND `session_type === "instant"`). The teacher dashboard has an
+admit flow (`joinRequests`, `peopleTab === "requests"`) and **no disclosure**.
+
+To close: move `AdmitControlDisclosure` into
+`shared/src/components/live/assistance/`, sync, render it in the requests tab.
+
+🔴 **First establish whether the teacher app ever hosts `session_type="instant"`
+rooms.** In a scheduled classroom OD-01 keeps control teacher-initiated, so
+admitting confers no standing and showing the disclosure would be false in the
+*other* direction. If this app only hosts scheduled sessions, nothing is needed
+— but write that down rather than assuming it.
+
+## 3.4 RC-016 — validate end-to-end group assistance
+
+## 3.5 Deploy
 
 🔴 Not a merge button. `sessions_app/collaboration/` is on neither `main` nor
 `dev`, and **no repo auto-deploys** — not even dev. Plan it as its own task.
 
-## 3.5 Shipping (not code, start in parallel)
+## 3.6 Shipping (not code, start in parallel)
 
 * **RC-028** — signed installer, code signing cert, auto-update trust. Every
   student installs a native app. Procurement as much as engineering.
