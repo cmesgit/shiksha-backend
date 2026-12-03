@@ -112,11 +112,16 @@ admit flow (`joinRequests`, `peopleTab === "requests"`) and **no disclosure**.
 To close: move `AdmitControlDisclosure` into
 `shared/src/components/live/assistance/`, sync, render it in the requests tab.
 
-🔴 **First establish whether the teacher app ever hosts `session_type="instant"`
-rooms.** In a scheduled classroom OD-01 keeps control teacher-initiated, so
-admitting confers no standing and showing the disclosure would be false in the
-*other* direction. If this app only hosts scheduled sessions, nothing is needed
-— but write that down rather than assuming it.
+✅ **Checked 2026-12-01 — it does, so the work IS required.** The teacher app
+has a "Start instant session" button (`pages/GroupSessions.jsx:1199`) calling
+`POST /sessions/group-sessions/instant/`
+(`api/groupSessionService.js:105`), which navigates straight into the room.
+And `pages/GroupSessionLive.jsx:365` gives **everyone** the `PRESENTER` role in
+an instant session (`sessionType === "instant" || isHost`) — exactly the
+symmetric-standing collab OD-01 is about. A host admitting someone there is
+granting them standing to request desktop control, with no disclosure today.
+
+This question is closed. Do not re-open it; build the disclosure.
 
 ## 3.4 RC-016 — validate end-to-end group assistance
 
