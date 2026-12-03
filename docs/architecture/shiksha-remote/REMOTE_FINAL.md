@@ -119,15 +119,28 @@ run it first to tell "my stack is down" from "my code is wrong".
 
 | Decision | Outcome |
 |---|---|
-| macOS support | **OUT for now** (RC-023 deferred) |
+| macOS support | **OUT** — RC-023 struck |
+| Linux students | **OUT** — RC-024 / RC-025 / RC-026 struck |
 | Chromebook support | **OUT** |
+| Supported owner platform | **Windows only. Final.** |
 | Capture-swap security gap | **Fixed** — invalidate-and-pause scoped to ACTIVE grants, plus a lease-time capture check |
 | Collaboration file placement | **`shared/`, canonical + synced** |
 | Authoritative `shared/` tree | **The local one** (§6) |
 
-**Platform consequence:** the companion is Windows-only. A student on anything
-else cannot participate until RC-024/025 (Linux X11/Wayland). That is a
-coverage decision, not a bug.
+**Platform consequence, now settled:** the companion is Windows-only and will
+stay that way. A student on macOS, Linux or a Chromebook cannot participate —
+by decision, not by omission. Say so in any onboarding copy rather than letting
+a family discover it at the point of use.
+
+🔴 **Four tasks are struck from the plan:** RC-023 (macOS), RC-024 (Linux X11),
+RC-025 (Wayland portal), RC-026 (COSMIC portal). Phase 6 drops from eight tasks
+to four — RC-020, RC-021, RC-022 and RC-027 (Flutter/mobile receive, which is
+not a desktop adapter and is unaffected).
+
+**Eleven tasks remain in total:** RC-016 · RC-017 · RC-018 · RC-019 · RC-020 ·
+RC-021 · RC-022 · RC-027 · RC-028 · RC-029 · RC-030. The *controller* still
+only needs a browser on any OS; this is solely about whose machine can be
+controlled.
 
 ---
 

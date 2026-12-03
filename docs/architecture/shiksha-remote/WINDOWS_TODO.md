@@ -117,9 +117,14 @@ engineering; start it early because it gates everything else.
 | Platform | Status |
 |---|---|
 | Windows (student's machine) | **the only supported owner platform** |
-| macOS | **OUT for now** — RC-023 deferred |
+| macOS | **OUT** — RC-023 struck |
+| Linux students | **OUT** — RC-024 / RC-025 / RC-026 struck |
 | Chromebook | **OUT** |
-| Linux students | 🔴 **undecided** — RC-024/025/026 unstarted. Decide: if Linux students are also out, strike those three and the road to shipping gets meaningfully shorter. |
+
+**Settled 2026-12-01: Windows is the only supported owner platform, and no
+further desktop adapters will be built.** Four tasks struck; eleven remain
+(RC-016…RC-022, RC-027…RC-030). Nothing in this file is now waiting on a
+platform decision.
 
 The *controller* only needs a browser, on any OS. These decisions are about
 whose machine can be controlled.
