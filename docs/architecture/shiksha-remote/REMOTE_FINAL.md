@@ -97,31 +97,17 @@ confirm its `INJECTED` count rises and the cursor lands where you clicked.
 Works on Windows too. `e2e/probe_browsers.py` checks only the browser half —
 run it first to tell "my stack is down" from "my code is wrong".
 
-## 3.3 🔴 OD-01 admit disclosure in the teacher dashboard
+## 3.3 ~~OD-01 admit disclosure~~ ✅ DONE 2026-12-01
 
-**Found 2026-12-01 by re-reading the actual OD-01 wording.** Not a Windows job
-— do it wherever you like, but do it before RC-016 signs anything off.
+`AdmitControlDisclosure` is now canonical in
+`shared/src/components/live/assistance/` and rendered in **both** classrooms —
+the frontend imports the shared copy, the teacher dashboard shows it at the top
+of the join-requests list, before any request row.
 
-OD-01 requires the disclosure on the **ADMIT UI**, not as a room banner:
-*"Admitting a guest to a collab makes them eligible to ask for the host's
-desktop. The admit UI must say so in plain words."* `shiksha-frontend`
-implements it (`AdmitControlDisclosure`, local to its classroom, gated on
-`available` AND `session_type === "instant"`). The teacher dashboard has an
-admit flow (`joinRequests`, `peopleTab === "requests"`) and **no disclosure**.
-
-To close: move `AdmitControlDisclosure` into
-`shared/src/components/live/assistance/`, sync, render it in the requests tab.
-
-✅ **Checked 2026-12-01 — it does, so the work IS required.** The teacher app
-has a "Start instant session" button (`pages/GroupSessions.jsx:1199`) calling
-`POST /sessions/group-sessions/instant/`
-(`api/groupSessionService.js:105`), which navigates straight into the room.
-And `pages/GroupSessionLive.jsx:365` gives **everyone** the `PRESENTER` role in
-an instant session (`sessionType === "instant" || isHost`) — exactly the
-symmetric-standing collab OD-01 is about. A host admitting someone there is
-granting them standing to request desktop control, with no disclosure today.
-
-This question is closed. Do not re-open it; build the disclosure.
+Gated on `available` **and** `instant`; both conditions fail in opposite
+directions (absent in a collab = the silent widening OD-01 forbids; present in
+a scheduled classroom = the opposite lie), so both are covered by tests.
+25/25 in the teacher app.
 
 ## 3.4 RC-016 — validate end-to-end group assistance
 
