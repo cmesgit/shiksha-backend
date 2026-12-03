@@ -15,7 +15,7 @@ these docs were found stale in a single day, two of them written hours earlier.
 | `shiksha-backend` | `docs/shiksha-remote-plan-on-dev` | 🔴 **ALL** backend + companion. `sessions_app/collaboration/` does **not** exist on `main` or `dev`. No PR. |
 | `shiksha-frontend` | `Dev` | RC-010/011/015. The classroom that works. |
 | `shiksha-student-dashboard` | `Dev` | RC-010/011 present. |
-| `shiksha-teacher-dashboard` | `feat/counsellor-console-v2` | Assistance files synced but **not mounted**. Branch also carries unrelated WIP — stage narrowly. |
+| `shiksha-teacher-dashboard` | `feat/counsellor-console-v2` | RC-011 + RC-015 mounted (`363f392`). Branch also carries unrelated WIP — stage narrowly. |
 | `shared` | `feat/account-model-simplification` | 🔴 Canonical for the collaboration files. **No usable remote** (see §6). |
 
 `docs/shiksha-remote-plan-on-main` exists but is a **different base** —
@@ -37,8 +37,10 @@ Nothing reads it. Leave it unless someone schedules that work.
   **22/22** (pairing → share → grant → input → all three endings), no Windows
   code involved.
 * **RC-015 browser input engine** — wire protocol, coordinate transform, 18
-  golden tests, focus-only capture surface, mounted in `shiksha-frontend`,
+  golden tests, focus-only capture surface, mounted in **both** classrooms,
   bound to the companion's `rcdev_*` track. ⚠ **Never driven in a browser.**
+* **RC-011 in all three apps** — the teacher dashboard was wired on
+  2026-12-01; before that the controller's own app could not request control.
 * **Collaboration files are canonical in `shared/`** and synced to all three
   apps, including the teacher dashboard which previously had none.
 
@@ -143,8 +145,9 @@ things that each cost an hour if missed:
    whenever recording cannot be ruled out, keyed on that one global switch.
    Leave it on and every request is refused with "recording cannot be ruled
    out", which reads exactly like a broken feature.
-4. **Test from `shiksha-frontend`'s `/live/room/:id`** — the teacher dashboard
-   cannot request control until §3.1 is done.
+4. **Either classroom now works** — `shiksha-frontend`'s `/live/room/:id` or
+   the teacher dashboard's `/teacher/group-session/live/:id`. For a realistic
+   test use both: teacher in the dashboard, student on the public site.
 
 Linux build needs clang 21 **pinned to gcc-13**, plus GLib link flags (already
 in `.cargo/config.toml`). See LINUX-NEXT §0.
