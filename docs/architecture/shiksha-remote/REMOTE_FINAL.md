@@ -46,7 +46,15 @@ Nothing reads it. Leave it unless someone schedules that work.
 
 # 3. What is left, in order
 
-## 3.1 RC-011 in `shiksha-teacher-dashboard` ← **START HERE**
+## 3.1 ~~RC-011 in `shiksha-teacher-dashboard`~~ ✅ DONE 2026-12-01
+
+Wired (`363f392`): `AssistanceProvider` around the room with the two-gate
+`enabled`, plus `ControlStatusBar` / `ControlRequestDialog` / `AssistanceMenu`,
+and `ControlledScreen` on the spotlight. Build green, provider tests 21/21.
+**Not driven in a browser** — see §3.2, now the only open item before RC-016.
+
+<details><summary>Original instructions, kept for reference</summary>
+
 
 **Why this first:** RC-011 is the *consent* layer — menu, request dialog,
 status bar, and the provider holding grant state. RC-015 is only the *input*
@@ -74,7 +82,9 @@ saying "Generated from shared/", `GroupSessionClassroomUI.jsx` has no
 `sync.mjs` entry. Edit the teacher file directly. Everything it *imports* is
 synced, so edit those in `shared/src/**` only.
 
-## 3.2 Drive RC-015 in a browser — once
+</details>
+
+## 3.2 Drive RC-015 in a browser — once ← **START HERE**
 
 Everything is build- and test-verified, never browser-verified. This is the one
 open claim in the whole feature.

@@ -12,7 +12,10 @@ is, what is done, what is left in order with file/line anchors, the decisions
 already taken, the traps, and an honest verification table. Written to be
 sufficient on its own.
 
-## 0b. Want to run it on your own Windows PC?
+## 0b. On a Windows machine?
+
+**[WINDOWS_TODO.md](WINDOWS_TODO.md)** — the ranked list of what only Windows
+can finish, and [TESTING-ON-WINDOWS.md](TESTING-ON-WINDOWS.md) to run it.
 
 [TESTING-ON-WINDOWS.md](TESTING-ON-WINDOWS.md) — branches, both feature gates,
 the companion, and what a working run looks like. Start there; it is shorter
