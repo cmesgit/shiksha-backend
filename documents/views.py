@@ -125,7 +125,14 @@ def _base_documents(user, include_removed=False):
 
 
 def _field_tree(user):
-    """`field › subject › branch` with a document count on every node.
+    """The whole visible library's tree. Used by FacetsView and the upload
+    tag picker, neither of which has a search or a filter set to scope to."""
+    return _field_tree_for(_base_documents(user))
+
+
+def _field_tree_for(visible_qs):
+    """`field › subject › branch` with a document count on every node,
+    counted over `visible_qs`.
 
     ⚠ Counts are of DISTINCT documents, not of tag rows. A set tagged under
     two branches of the same subject would otherwise be counted twice in that
@@ -135,13 +142,25 @@ def _field_tree(user):
     The static tree from `fields.field_groups()` is unioned in, so a subject
     with nothing in it still renders with a zero rather than vanishing. The
     design shows counts "for every chip including zero".
+
+    ⚠ The CALLER decides the scope, and on Browse that is not the whole
+    library. Counting the library while the results were filtered is what
+    made every chip a trap: searching "physics" (1 hit) still advertised
+    "Engineering 1", and clicking it landed on "0 documents found". A chip
+    must answer "how many will I get if I pick this", so DocumentsView passes
+    the query + every other filter but NOT the field/tsubject/branch
+    selection — that is the thing being chosen, and excluding it is what lets
+    the sibling chips keep meaningful counts instead of collapsing to zero.
     """
     from collections import defaultdict
 
     from .fields import field_groups
     from .models import DocumentTopic
 
-    visible = _base_documents(user).values("pk")
+    # .order_by() clears any sort before DISTINCT: an ORDER BY column has to
+    # join the SELECT list under DISTINCT, which would make rows unique by
+    # (pk, sort key) rather than by pk.
+    visible = visible_qs.order_by().values("pk")
     rows = DocumentTopic.objects.filter(
         document__in=visible,
     ).values_list("field", "subject", "branch", "document_id")
@@ -179,6 +198,69 @@ def _field_tree(user):
             "subjects": subjects,
         })
     return out
+
+
+def _apply_browse_filters(qs, p, user):
+    """Every Browse filter EXCEPT the field/tsubject/branch selection.
+
+    Split out from DocumentsView so the result list and the facet counts are
+    filtered by one definition rather than two that drift. See
+    `_field_tree_for` for why the topic selection is deliberately left out.
+    """
+    category = p.get("category")
+    if category and category != "All":
+        qs = qs.filter(category__slug=category)
+    for field in ("subject", "topic", "level", "language", "filetype"):
+        val = p.get(field)
+        if val and val != "All":
+            qs = qs.filter(**{f"{field}__iexact": val.strip()})
+
+    # The design's file-type row is families (Documents, Slides, Data,
+    # Images, Audio and video, Other), not extensions. It reads the set's
+    # FILES, so a set with a PDF and an XLSX answers to both.
+    kind = (p.get("filekind") or "").strip().lower()
+    if kind and kind not in ("all", "all files"):
+        exts = constants.FILE_KIND_EXTS.get(kind)
+        if exts:
+            if kind == "other":
+                known = {e for group in constants.FILE_KIND_EXTS.values()
+                         for e in group if group is not exts}
+                qs = qs.exclude(files__filetype__in=[e.upper() for e in known]).distinct()
+            else:
+                qs = qs.filter(
+                    files__filetype__in=[e.upper() for e in exts]).distinct()
+    # The design's status filter row: Any status / Verified / Unverified /
+    # Needs my review. Silently ignored while the feature is off, so an
+    # old bookmarked URL does not 400.
+    qs = _filter_by_verification(qs, p.get("status"), user)
+
+    cutoff = _within_range_cutoff(p.get("date"))
+    if cutoff is not None:
+        qs = qs.filter(created_at__gte=cutoff)
+    q = (p.get("q") or "").strip()
+    if q:
+        qs = qs.filter(
+            Q(title__icontains=q) | Q(description__icontains=q)
+            | Q(subject__icontains=q) | Q(topic__icontains=q) | Q(tags__name__icontains=q)
+            | Q(owner__username__icontains=q)
+        ).distinct()
+    return qs
+
+
+def _apply_topic_filters(qs, p):
+    """The three-level browse panel's selection. These read DocumentTopic
+    rather than the flat columns, because a set carries SEVERAL paths and
+    matching any one of them should find it."""
+    tfield = (p.get("field") or "").strip()
+    if tfield and tfield != "All":
+        qs = qs.filter(topics__field__iexact=tfield).distinct()
+    tsubject = (p.get("tsubject") or "").strip()
+    if tsubject and tsubject != "All":
+        qs = qs.filter(topics__subject__iexact=tsubject).distinct()
+    tbranch = (p.get("branch") or "").strip()
+    if tbranch and tbranch != "All":
+        qs = qs.filter(topics__branch__iexact=tbranch).distinct()
+    return qs
 
 
 def _attach_set_children(doc, data, first_upload):
@@ -456,56 +538,13 @@ class DocumentsView(APIView):
                 "count": rows.count(),
             })
 
-        category = p.get("category")
-        if category and category != "All":
-            qs = qs.filter(category__slug=category)
-        for field in ("subject", "topic", "level", "language", "filetype"):
-            val = p.get(field)
-            if val and val != "All":
-                qs = qs.filter(**{f"{field}__iexact": val.strip()})
+        # Everything EXCEPT the field/tsubject/branch selection. The facet
+        # counts are built from this, so each chip reports what picking it
+        # would actually return under the current search and filters.
+        base = _apply_browse_filters(qs, p, request.user)
+        qs = _apply_topic_filters(base, p)
 
-        # The three-level browse panel. These read DocumentTopic rather than
-        # the flat columns above, because a set carries SEVERAL paths and
-        # matching any one of them should find it.
-        tfield = (p.get("field") or "").strip()
-        if tfield and tfield != "All":
-            qs = qs.filter(topics__field__iexact=tfield).distinct()
-        tsubject = (p.get("tsubject") or "").strip()
-        if tsubject and tsubject != "All":
-            qs = qs.filter(topics__subject__iexact=tsubject).distinct()
-        tbranch = (p.get("branch") or "").strip()
-        if tbranch and tbranch != "All":
-            qs = qs.filter(topics__branch__iexact=tbranch).distinct()
-
-        # The design's file-type row is families (Documents, Slides, Data,
-        # Images, Audio and video, Other), not extensions. It reads the set's
-        # FILES, so a set with a PDF and an XLSX answers to both.
-        kind = (p.get("filekind") or "").strip().lower()
-        if kind and kind not in ("all", "all files"):
-            exts = constants.FILE_KIND_EXTS.get(kind)
-            if exts:
-                if kind == "other":
-                    known = {e for group in constants.FILE_KIND_EXTS.values()
-                             for e in group if group is not exts}
-                    qs = qs.exclude(files__filetype__in=[e.upper() for e in known]).distinct()
-                else:
-                    qs = qs.filter(
-                        files__filetype__in=[e.upper() for e in exts]).distinct()
-        # The design's status filter row: Any status / Verified / Unverified /
-        # Needs my review. Silently ignored while the feature is off, so an
-        # old bookmarked URL does not 400.
-        qs = _filter_by_verification(qs, p.get("status"), request.user)
-
-        cutoff = _within_range_cutoff(p.get("date"))
-        if cutoff is not None:
-            qs = qs.filter(created_at__gte=cutoff)
-        q = (p.get("q") or "").strip()
-        if q:
-            qs = qs.filter(
-                Q(title__icontains=q) | Q(description__icontains=q)
-                | Q(subject__icontains=q) | Q(topic__icontains=q) | Q(tags__name__icontains=q)
-                | Q(owner__username__icontains=q)
-            ).distinct()
+        field_groups = _field_tree_for(base)
 
         qs = _sort_documents(qs, p.get("sort") or "Trending")
 
@@ -517,6 +556,10 @@ class DocumentsView(APIView):
         return Response({
             "results": DocumentCardSerializer(rows, many=True, context={"request": request}).data,
             "count": total,
+            # Scoped to the current search/filters — NOT the whole library.
+            # See _field_tree_for. The browse panel prefers these over the
+            # unscoped tree from /explore/facets/.
+            "fieldGroups": field_groups,
         })
 
     def post(self, request):
