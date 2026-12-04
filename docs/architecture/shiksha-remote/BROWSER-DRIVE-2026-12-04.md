@@ -1,9 +1,10 @@
 # RC-015 driven in a real browser — findings (2026-12-04)
 
-Closes the one open claim in `REMOTE_FINAL.md` §3.2: **pointer movement, keyboard
-and left click now work from the real page.** Getting there needed four frontend
-fixes (below), all pushed to `shiksha-frontend` `Dev` and **still to be ported to
-`shared/`**. Scroll and right/middle click are fixed on the wire but not driven.
+Closes the one open claim in `REMOTE_FINAL.md` §3.2: **pointer movement, keyboard,
+left click, right click and scroll now work from the real page.** Getting there
+needed five frontend fixes (below), all pushed to `shiksha-frontend` `Dev` and
+**still to be ported to `shared/`**. Middle click shares the button path and was
+not driven on its own.
 
 🔴 When this page and `git log` disagree, trust `git log`.
 
@@ -45,7 +46,9 @@ reach the tester's own windows), which logged clicks and keystrokes.
 | **keyboard** | ✅ `a` pressed in the page arrived in the remote window (`keydown KeyA` → `{code, down}` → injected) |
 | **click** | ❌ before the fix: never arrived. The browser fired `pointerdown/up` and the transport published them, but the target logged nothing, even with the remote cursor confirmed inside its window |
 | **click** | ✅ after the fix (`84dad76d`): one click through the engaged page landed at (629, 368), exactly the remote cursor, and a following `b` key arrived too |
-| scroll | ⚪ same wire fix applied (`wheel`, with `u`,`v`,`motion_seq`); **not driven** |
+| **right click** | ✅ landed at the remote cursor (629, 368); no stray left click logged |
+| scroll | ❌ after the wire fix: still dropped (bug 5 below) |
+| **scroll** | ✅ after `c9e763ba`: 3 notches down arrived as `-360` (3 × `WHEEL_DELTA`; negative is Windows' "down") |
 
 ### 4. Button and wheel wire shape — `inputTransport.js` vs the companion 🔴 (fixed, `84dad76d`)
 The spec (`realtime-event-contracts.md` lines 30 and 41–42) and the companion's
@@ -70,6 +73,21 @@ companion's own `decode_input`, via a throwaway test that was not kept.
 
 Also learned: a remote click applies at the packet's own `u,v`, so a click needs
 no preceding move.
+
+### 5. Wheel units — `RemoteInputSurface.jsx` vs the companion 🔴 (fixed, `c9e763ba`)
+With bug 4 fixed, right click arrived but scroll still did not. The page forwarded
+the raw DOM delta: one browser notch is ~100 px, and three notches arrived as
+`dy: 300`. `wire.rs` accepts only `-10..=10` ("normalized logical wheel steps"),
+so the companion rejected the packet as out of range and dropped it without a
+visible error. The Windows adapter treats a step as one notch (`WHEEL_DELTA` 120)
+and flips the sign itself, so the browser must send **notches, positive = down**.
+
+**Fix:** `wheelSteps(delta, deltaMode)` in `inputTransport.js` — pixels/100,
+lines/3, pages×10, clamped to ±10 — called by the surface; `scroll()` clamps too,
+so a wheel packet is always decodable. Two new tests; 25 pass.
+
+Not covered: horizontal scroll (same path, `dx`), and browsers whose pixel notch
+is not ~100 (Firefox reports differently; the divisor is an approximation).
 
 ## Bugs 1–3, found first (the simulated harnesses cannot see them)
 
@@ -166,11 +184,17 @@ wheel there; the run used relaxed pins.
 
 ## Local state left behind
 
-Nothing uncommitted in the frontend. All four fixes are on `origin/Dev`: bugs 1–2
-`73442c91`, bug 4 `84dad76d`, bug 3 `63df6b04`. 🔴 All four still have to be ported
+Nothing uncommitted in the frontend. All five fixes are on `origin/Dev`: bugs 1–2
+`73442c91`, bug 4 `84dad76d`, bug 3 `63df6b04`, bug 5 `c9e763ba`. 🔴 All of them still have to be ported
 to `shared/` (canonical copies of `useCollaboration.js`, `collaborationService.js`
-and `inputTransport.js` + its test), or the next sync reverts them. The student and
+`inputTransport.js` + its test, and `RemoteInputSurface.jsx`), or the next sync
+reverts them. The student and
 teacher dashboards need the same fixes and have not been touched.
 
-Still untested: scroll, right and middle click, the Stop chord, the teacher
-dashboard classroom, and a second machine.
+Still untested: middle click on its own, horizontal scroll, the Stop chord, the
+teacher dashboard classroom, and a second machine.
+
+The test window that received the injected input is not kept (it lived in the
+session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
+events and key symbols with screen coordinates. `e2e/keytarget.py` is the existing
+key-only equivalent.
