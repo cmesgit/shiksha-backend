@@ -30,7 +30,7 @@ as a **real browser tab** on `shiksha-frontend`'s `/live/room/:id`:
 Screen 1536×864 as seen by a DPI-unaware Python (`GetCursorPos`); the video was
 1920×1080, `object-fit: contain`, filling its box exactly (no letterbox).
 
-**Not covered:** the Stop chord, the teacher dashboard classroom
+**Not covered:** the teacher dashboard classroom
 (`/teacher/group-session/live/:id`), and any second machine. The first run injected
 no clicks (the video shows the tester's own desktop); the follow-up used a safe
 target window — see below.
@@ -88,6 +88,29 @@ so a wheel packet is always decodable. Two new tests; 25 pass.
 
 Not covered: horizontal scroll (same path, `dx`), and browsers whose pixel notch
 is not ~100 (Firefox reports differently; the divisor is an approximation).
+
+### The Stop chord (Ctrl+Alt+Shift+F12) ✅
+Driven with a **physical** key press by the tester, with a live grant and the remote
+cursor confirmed inside the test window (629, 368) immediately beforehand:
+
+* the grant went `revoked`, `reason: local_stop` (the device ended it);
+* the page dropped out of "You are controlling…";
+* a hover afterwards did **not** move the cursor, which was nowhere near where a
+  still-driven hover would put it (~(1172, 591)).
+
+The target window logged `Control_L`, `Alt_L`, `Shift_L` and no F12, consistent with
+the chord handler taking the F12 itself (not separately confirmed).
+
+🟡 **One unexplained event:** the same window logged a single wheel event of `+120`
+(one notch up) at (629, 368) — the remote cursor's exact position — during that run,
+when no scroll was sent from the page. Possibly the page, possibly the tester's own
+wheel or touchpad; not traced, and it did not affect the chord result. If a stray
+wheel notch shows up in a later run, start from `RemoteInputSurface.onWheel`.
+
+First attempt: the tester was asked to press it and nothing happened for 40 s; the
+second attempt, with an explicit "press now", ended the grant at once. Treat the
+first as a missed press, not a failure — it was not distinguishable from an ignored
+chord, so the second attempt is the evidence.
 
 ## Bugs 1–3, found first (the simulated harnesses cannot see them)
 
@@ -191,8 +214,8 @@ to `shared/` (canonical copies of `useCollaboration.js`, `collaborationService.j
 reverts them. The student and
 teacher dashboards need the same fixes and have not been touched.
 
-Still untested: middle click on its own, horizontal scroll, the Stop chord, the
-teacher dashboard classroom, and a second machine.
+Still untested: middle click on its own, horizontal scroll, the teacher dashboard
+classroom, and a second machine.
 
 The test window that received the injected input is not kept (it lived in the
 session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
