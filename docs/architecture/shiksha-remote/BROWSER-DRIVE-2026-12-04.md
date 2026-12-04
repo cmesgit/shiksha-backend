@@ -1,7 +1,9 @@
 # RC-015 driven in a real browser — findings (2026-12-04)
 
-Closes the one open claim in `REMOTE_FINAL.md` §3.2 **for pointer movement and
-keyboard**. 🔴 **Clicks and scroll do not work** from the real page (bug 4 below).
+Closes the one open claim in `REMOTE_FINAL.md` §3.2: **pointer movement, keyboard
+and left click now work from the real page.** Getting there needed four frontend
+fixes (below), all pushed to `shiksha-frontend` `Dev` and **still to be ported to
+`shared/`**. Scroll and right/middle click are fixed on the wire but not driven.
 
 🔴 When this page and `git log` disagree, trust `git log`.
 
@@ -41,10 +43,11 @@ reach the tester's own windows), which logged clicks and keystrokes.
 |---|---|
 | pointer move | ✅ (above) |
 | **keyboard** | ✅ `a` pressed in the page arrived in the remote window (`keydown KeyA` → `{code, down}` → injected) |
-| **click** | ❌ **never arrives.** The browser fires `pointerdown/up` on the engaged surface and the transport publishes them, but the target logs nothing, even with the remote cursor confirmed inside its window |
-| scroll | ❌ same cause as click (not driven, same wire shape) |
+| **click** | ❌ before the fix: never arrived. The browser fired `pointerdown/up` and the transport published them, but the target logged nothing, even with the remote cursor confirmed inside its window |
+| **click** | ✅ after the fix (`84dad76d`): one click through the engaged page landed at (629, 368), exactly the remote cursor, and a following `b` key arrived too |
+| scroll | ⚪ same wire fix applied (`wheel`, with `u`,`v`,`motion_seq`); **not driven** |
 
-### 4. Button and wheel wire shape — `inputTransport.js` vs the companion 🔴
+### 4. Button and wheel wire shape — `inputTransport.js` vs the companion 🔴 (fixed, `84dad76d`)
 The spec (`realtime-event-contracts.md` lines 30 and 41–42) and the companion's
 `Body::Button` / `Body::Wheel` (`core/src/wire.rs:59-60`) require
 `{button:"left"|"middle"|"right", down, u, v, motion_seq}`. The browser sends
@@ -53,14 +56,20 @@ cannot parse it and drops it without a visible error. The heartbeat's `buttons`
 array carries numbers too (`[0]`) where the companion expects names.
 
 The 18 golden tests in `inputTransport.test.js` encode the numeric shape
-(`t.button(0, …)`, `buttons: [0]`), so they pass against the bug. Wheel has the
-same missing `motion_seq`. Not patched: it needs a decision on whether the
-transport tracks the last move's sequence (spec: the highest move seq referenced)
-and maps `0/1/2` to `left/middle/right`, and the tests change with it.
+(`t.button(0, …)`, `buttons: [0]`), so they passed against the bug. Wheel had the
+same missing `motion_seq`, and was also sent as kind `scroll` where the codec
+only accepts `wheel`.
 
-Also learned: a remote click applies at the packet's own `u,v`, so a synthetic
-click with no preceding move is fine once bug 4 is fixed; before that, only the
-cursor's current position was ever in play.
+**Fix (`shiksha-frontend` `84dad76d`):** map `0/1/2` to `left/middle/right` (3 and
+4 are never sent); send `wheel`; send `u`, `v`, `motion_seq` on both, flushing a
+pending move first so `motion_seq` references the move just sent; send nothing
+when no pointer position is known, and release held buttons at the last known
+position. Tests updated to the real shape and extended: 23 pass. Ten generated
+packets (key, buttons, wheel, heartbeat, moves, releases) also decode with the
+companion's own `decode_input`, via a throwaway test that was not kept.
+
+Also learned: a remote click applies at the packet's own `u,v`, so a click needs
+no preceding move.
 
 ## Three bugs the browser found first (the simulated harnesses cannot)
 
@@ -148,5 +157,6 @@ wheel there; the run used relaxed pins.
 
 ## Local state left behind
 
-`shiksha-frontend` has an **uncommitted** edit to `src/hooks/useCollaboration.js`
-(bugs 1 and 2). Nothing is committed or pushed anywhere.
+Nothing uncommitted in the frontend: bugs 1–2 are `73442c91`, bug 4 is `84dad76d`,
+both on `origin/Dev`. Bug 3 (doubled `/api`) is **still unfixed** in the repo, and
+all of it must be ported to `shared/` or the next sync reverts it.
