@@ -1,10 +1,9 @@
 # RC-015 driven in a real browser — findings (2026-12-04)
 
 Closes the one open claim in `REMOTE_FINAL.md` §3.2: **pointer movement, keyboard,
-left click, right click and scroll now work from the real page.** Getting there
-needed five frontend fixes (below), all pushed to `shiksha-frontend` `Dev` and
-**still to be ported to `shared/`**. Middle click shares the button path and was
-not driven on its own.
+left, right and middle click, scroll and the Stop chord now work from the real
+page.** Getting there needed five frontend fixes (below), all pushed to
+`shiksha-frontend` `Dev` and **still to be ported to `shared/`**.
 
 🔴 When this page and `git log` disagree, trust `git log`.
 
@@ -47,6 +46,7 @@ reach the tester's own windows), which logged clicks and keystrokes.
 | **click** | ❌ before the fix: never arrived. The browser fired `pointerdown/up` and the transport published them, but the target logged nothing, even with the remote cursor confirmed inside its window |
 | **click** | ✅ after the fix (`84dad76d`): one click through the engaged page landed at (629, 368), exactly the remote cursor, and a following `b` key arrived too |
 | **right click** | ✅ landed at the remote cursor (629, 368); no stray left click logged |
+| **middle click** | ✅ landed at (628, 381), the point the packet carried; no stray left or right click. 🟡 The event was **synthetic**: the browser pane's mouse tool has no middle-click action, so a `button: 1` `PointerEvent` pair was dispatched on the engaged surface from the page. Same handler, transport, wire and companion injection as a real one; it does not cover a physical middle button or the browser's own middle-click behaviour (autoscroll) |
 | scroll | ❌ after the wire fix: still dropped (bug 5 below) |
 | **scroll** | ✅ after `c9e763ba`: 3 notches down arrived as `-360` (3 × `WHEEL_DELTA`; negative is Windows' "down") |
 
@@ -214,8 +214,9 @@ to `shared/` (canonical copies of `useCollaboration.js`, `collaborationService.j
 reverts them. The student and
 teacher dashboards need the same fixes and have not been touched.
 
-Still untested: middle click on its own, horizontal scroll, the teacher dashboard
-classroom, and a second machine.
+Still untested: horizontal scroll, a physical middle button (autoscroll on
+`pointerdown` button 1 was not checked), the teacher dashboard classroom, and a
+second machine.
 
 The test window that received the injected input is not kept (it lived in the
 session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
