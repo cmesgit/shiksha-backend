@@ -71,7 +71,7 @@ companion's own `decode_input`, via a throwaway test that was not kept.
 Also learned: a remote click applies at the packet's own `u,v`, so a click needs
 no preceding move.
 
-## Three bugs the browser found first (the simulated harnesses cannot)
+## Bugs 1–3, found first (the simulated harnesses cannot see them)
 
 `run.py` / `run_linux.py` simulate both browsers, so none of these could appear
 there. All three are in files that are **generated copies of `shared/`**; fix them
@@ -107,14 +107,20 @@ cached per `id@version`. The full grant carries `controller`/`target`.
 `sessions_app/collaboration/views.py` include `controller`/`target`, which removes
 the extra request per state change. The client patch is correct either way.
 
-### 3. Doubled `/api` — `src/api/collaborationService.js` 🟡
+### 3. Doubled `/api` — `src/api/collaborationService.js` 🟡 (fixed, `63df6b04`)
 `BASE = "/api/sessions/collaboration/v1"` is appended to an axios `baseURL` that
 already ends in `/api` (`urls.js` says so explicitly), so every call goes to
-`/api/api/sessions/...` and 404s. Not patched in the repo. For the test a
-throwaway Vite config proxied `/api/api` → `/api`.
+`/api/api/sessions/...` and 404s. During the first runs a throwaway Vite config
+proxied `/api/api` → `/api` to get past it.
 
-Not checked: whether a production proxy rewrites it. If one does, this is masked
-there and still wrong here.
+**Fix (`shiksha-frontend` `63df6b04`):** `BASE = "/sessions/collaboration/v1"`,
+the relative form `groupSessionService` already uses. Verified in the browser:
+csrf, bindings, snapshot, ws-ticket and heartbeat all hit
+`/api/sessions/collaboration/v1/...` and return 200/201 (ws-ticket was a 404).
+
+Not checked: whether a production proxy rewrote it, masking the bug there. The
+student and teacher dashboards share `urls.js` (`API_URL` ends in `/api`), so they
+very probably carry the same bug; they are not cloned on this machine.
 
 ## What the failed runs actually were
 
@@ -147,7 +153,10 @@ Also seen and explained:
 1. `livekit-server --dev --node-ip 127.0.0.1` (v1.13.11).
 2. Backend with `settings_e2e`, `E2E_BASE=http://127.0.0.1:8100`, daphne on 8100.
 3. `shiksha-frontend` `Dev`, `VITE_ASSISTANCE_ENABLED=true`, dev server on
-   `localhost:5173` (matches `settings_e2e` origins), `/api/api` → `/api` proxy.
+   `localhost:5173` (matches `settings_e2e` origins). `VITE_API_URL` must be the
+   backend's `/api`; the run used a same-origin Vite proxy (`/api` → `:8100`,
+   `VITE_API_URL=http://localhost:5173/api`) so the login cookies are first-party.
+   The old `/api/api` rewrite is no longer needed.
 4. Companion paired; share dialog → Allow (keyboard, quickly).
 5. Log the controller in, open the room, click **Request control**, answer the
    control dialog **after ~4 s**, then click the video once and move the pointer.
@@ -157,6 +166,11 @@ wheel there; the run used relaxed pins.
 
 ## Local state left behind
 
-Nothing uncommitted in the frontend: bugs 1–2 are `73442c91`, bug 4 is `84dad76d`,
-both on `origin/Dev`. Bug 3 (doubled `/api`) is **still unfixed** in the repo, and
-all of it must be ported to `shared/` or the next sync reverts it.
+Nothing uncommitted in the frontend. All four fixes are on `origin/Dev`: bugs 1–2
+`73442c91`, bug 4 `84dad76d`, bug 3 `63df6b04`. 🔴 All four still have to be ported
+to `shared/` (canonical copies of `useCollaboration.js`, `collaborationService.js`
+and `inputTransport.js` + its test), or the next sync reverts them. The student and
+teacher dashboards need the same fixes and have not been touched.
+
+Still untested: scroll, right and middle click, the Stop chord, the teacher
+dashboard classroom, and a second machine.
