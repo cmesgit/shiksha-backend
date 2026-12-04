@@ -1,0 +1,121 @@
+# RC-015 driven in a real browser — findings (2026-12-04)
+
+Closes the one open claim in `REMOTE_FINAL.md` §3.2 **for pointer movement only**.
+Clicks, scroll and keyboard through the real page were **not** exercised.
+
+🔴 When this page and `git log` disagree, trust `git log`.
+
+## Result
+
+With the real companion on this Windows PC, a simulated owner, and the controller
+as a **real browser tab** on `shiksha-frontend`'s `/live/room/:id`:
+
+* The controller page offered **Request control**, the owner approved, and after
+  the native consent dialog the grant went `active`.
+* The status bar read "You are controlling e2e_owner's computer".
+* One click engaged the surface (focus-only, nothing forwarded). Hovering the
+  video then moved the **real** cursor to the mapped point, within ~1 px:
+
+  | hover (u, v) | expected | actual |
+  |---|---|---|
+  | 0.526, 0.498 | (808, 429) | (809, 428) |
+  | 0.250, 0.250 | (383, 215) | (384, 214) |
+
+* Stop from the page's button ended the grant (`revoked`); a later hover left
+  the cursor where it was.
+
+Screen 1536×864 as seen by a DPI-unaware Python (`GetCursorPos`); the video was
+1920×1080, `object-fit: contain`, filling its box exactly (no letterbox).
+
+**Not covered:** clicks, scroll, keyboard, the chord, the teacher dashboard
+classroom (`/teacher/group-session/live/:id`), and any second machine. Real clicks
+were deliberately not injected: the video shows the tester's own desktop.
+
+## Three bugs the browser found (the simulated harnesses cannot)
+
+`run.py` / `run_linux.py` simulate both browsers, so none of these could appear
+there. All three are in files that are **generated copies of `shared/`**; fix them
+in `shared/src/**` on the original laptop and re-sync, or they will be reverted.
+
+### 1. Endless rebinding — `src/hooks/useCollaboration.js` 🔴
+The binding effect lists `refresh` in its dependencies. `refresh` depends on
+`bindingId`, and the effect calls `setBindingId`. Every successful bind therefore
+tore the binding down and recreated it: ~90 requests/s, the provider never
+settled, "Request control" never stayed on screen.
+
+Local patch: read `refresh` through a ref (`refreshRef`) and drop it from the
+dependency list.
+
+### 2. Snapshot shape mismatch — same file + `AssistanceProvider.jsx` 🔴
+The server's snapshot is the contract's compact shape; the UI reads another one.
+
+| | server sends | UI reads |
+|---|---|---|
+| host id | `host_binding_id` | `id` |
+| host owner | `owner.user_id`, `owner.display_name` | `owner.id`, `owner.name` |
+| host ready | `ready: true` | `state === "ready"` |
+| grant parties | **absent** from snapshot grants | `grant.controller.user_id`, `grant.target.user_id` |
+
+Without the first three no host is offerable; without the last, `incoming`,
+`outgoing`, `active` and `ControlledScreen` can never match the user.
+
+Local patch (client side, in `refresh`): map hosts to the UI shape, and fetch each
+**live** grant (`requested|approved|active|paused`) in full from `GET /grants/{id}/`,
+cached per `id@version`. The full grant carries `controller`/`target`.
+
+🟡 Design call still open: the alternative is to have `_own_grants` in
+`sessions_app/collaboration/views.py` include `controller`/`target`, which removes
+the extra request per state change. The client patch is correct either way.
+
+### 3. Doubled `/api` — `src/api/collaborationService.js` 🟡
+`BASE = "/api/sessions/collaboration/v1"` is appended to an axios `baseURL` that
+already ends in `/api` (`urls.js` says so explicitly), so every call goes to
+`/api/api/sessions/...` and 404s. Not patched in the repo. For the test a
+throwaway Vite config proxied `/api/api` → `/api`.
+
+Not checked: whether a production proxy rewrites it. If one does, this is masked
+there and still wrong here.
+
+## What the failed runs actually were
+
+Four runs ended with the grant `revoked`, `reason: local_stop`, `ended_by: device`,
+about 6 s after the request, with nothing printed in the companion log. The run that
+worked differed in one way: the tester waited ~4 s after the dialog appeared before
+answering. `CONSENT_DWELL_MS` is 3 s, and Enter/Space cannot approve before it.
+
+🔴 **That is the likely cause, not a proven one.** Two things to note either way:
+
+* An early answer ends the grant with no log line. `control.rs` terminates with
+  `local_stop` on a failed `kit.ask`, and `coordinator.rs` prints
+  `grant …: not approved (…)` — but that line never appeared. Either stderr is lost
+  on that path or the cause is elsewhere. Worth a look before T22.
+* A dwell that silently kills the request, with no hint in the browser, will read
+  as "broken" to a real user. The consent UX needs to say "wait 3 s".
+
+Also seen and explained:
+
+* `device_proof_invalid` at pairing — daphne started without `E2E_BASE`, so the
+  server's canonical URL (`htu`) said port 8000 while the app signed for 8100.
+  Start daphne with the **same** `E2E_BASE` as the harness.
+* A stale daphne on the port keeps the old setting; `taskkill` by PID, not image.
+* Share request TTL is ~30 s: the owner must answer the share dialog promptly.
+* `local_activity` ends control on any physical mouse movement, including the
+  Allow click — answer dialogs by keyboard.
+
+## Reproducing
+
+1. `livekit-server --dev --node-ip 127.0.0.1` (v1.13.11).
+2. Backend with `settings_e2e`, `E2E_BASE=http://127.0.0.1:8100`, daphne on 8100.
+3. `shiksha-frontend` `Dev`, `VITE_ASSISTANCE_ENABLED=true`, dev server on
+   `localhost:5173` (matches `settings_e2e` origins), `/api/api` → `/api` proxy.
+4. Companion paired; share dialog → Allow (keyboard, quickly).
+5. Log the controller in, open the room, click **Request control**, answer the
+   control dialog **after ~4 s**, then click the video once and move the pointer.
+
+Python 3.15 note: `requirements.txt` pins `psycopg-binary==3.3.3`, which has no
+wheel there; the run used relaxed pins.
+
+## Local state left behind
+
+`shiksha-frontend` has an **uncommitted** edit to `src/hooks/useCollaboration.js`
+(bugs 1 and 2). Nothing is committed or pushed anywhere.
