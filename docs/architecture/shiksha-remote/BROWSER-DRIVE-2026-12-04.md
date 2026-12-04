@@ -1,7 +1,7 @@
 # RC-015 driven in a real browser — findings (2026-12-04)
 
-Closes the one open claim in `REMOTE_FINAL.md` §3.2 **for pointer movement only**.
-Clicks, scroll and keyboard through the real page were **not** exercised.
+Closes the one open claim in `REMOTE_FINAL.md` §3.2 **for pointer movement and
+keyboard**. 🔴 **Clicks and scroll do not work** from the real page (bug 4 below).
 
 🔴 When this page and `git log` disagree, trust `git log`.
 
@@ -27,11 +27,42 @@ as a **real browser tab** on `shiksha-frontend`'s `/live/room/:id`:
 Screen 1536×864 as seen by a DPI-unaware Python (`GetCursorPos`); the video was
 1920×1080, `object-fit: contain`, filling its box exactly (no letterbox).
 
-**Not covered:** clicks, scroll, keyboard, the chord, the teacher dashboard
-classroom (`/teacher/group-session/live/:id`), and any second machine. Real clicks
-were deliberately not injected: the video shows the tester's own desktop.
+**Not covered:** the Stop chord, the teacher dashboard classroom
+(`/teacher/group-session/live/:id`), and any second machine. The first run injected
+no clicks (the video shows the tester's own desktop); the follow-up used a safe
+target window — see below.
 
-## Three bugs the browser found (the simulated harnesses cannot)
+## Follow-up run: clicks and keys (same day)
+
+Same stack, but input went into a small always-on-top Tk window (so nothing could
+reach the tester's own windows), which logged clicks and keystrokes.
+
+| | result |
+|---|---|
+| pointer move | ✅ (above) |
+| **keyboard** | ✅ `a` pressed in the page arrived in the remote window (`keydown KeyA` → `{code, down}` → injected) |
+| **click** | ❌ **never arrives.** The browser fires `pointerdown/up` on the engaged surface and the transport publishes them, but the target logs nothing, even with the remote cursor confirmed inside its window |
+| scroll | ❌ same cause as click (not driven, same wire shape) |
+
+### 4. Button and wheel wire shape — `inputTransport.js` vs the companion 🔴
+The spec (`realtime-event-contracts.md` lines 30 and 41–42) and the companion's
+`Body::Button` / `Body::Wheel` (`core/src/wire.rs:59-60`) require
+`{button:"left"|"middle"|"right", down, u, v, motion_seq}`. The browser sends
+`{button: 0, down, u, v}`: a **number**, and **no `motion_seq`**. The companion
+cannot parse it and drops it without a visible error. The heartbeat's `buttons`
+array carries numbers too (`[0]`) where the companion expects names.
+
+The 18 golden tests in `inputTransport.test.js` encode the numeric shape
+(`t.button(0, …)`, `buttons: [0]`), so they pass against the bug. Wheel has the
+same missing `motion_seq`. Not patched: it needs a decision on whether the
+transport tracks the last move's sequence (spec: the highest move seq referenced)
+and maps `0/1/2` to `left/middle/right`, and the tests change with it.
+
+Also learned: a remote click applies at the packet's own `u,v`, so a synthetic
+click with no preceding move is fine once bug 4 is fixed; before that, only the
+cursor's current position was ever in play.
+
+## Three bugs the browser found first (the simulated harnesses cannot)
 
 `run.py` / `run_linux.py` simulate both browsers, so none of these could appear
 there. All three are in files that are **generated copies of `shared/`**; fix them
