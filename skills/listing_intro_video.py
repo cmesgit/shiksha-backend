@@ -23,6 +23,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .listing_views import expert_or_403
+from .models import PendingIntroVideoUpload
 from .intro_video import (
     BunnyUnavailable,
     attach,
@@ -64,6 +65,19 @@ class ListingIntroVideoView(APIView):
             video_id = create_bunny_video(title)
         except BunnyUnavailable as e:
             return Response({"error": str(e)}, status=502)
+        # Unlike the other two flows this view mints the guid and signs the
+        # ticket in ONE call, so there was no record anywhere of who asked for
+        # it — which left ListingIntroVideoSaveView with nothing to check a
+        # client-supplied video_id against. Persist the claim here so the save
+        # step can refuse a guid this caller never created.
+        #
+        # Reuses PendingIntroVideoUpload rather than adding a third near
+        # identical bookkeeping table: same app, same lifecycle, and video_id
+        # is unique across it, so an expert-profile slot and a listing slot
+        # can never collide.
+        PendingIntroVideoUpload.objects.create(
+            video_id=video_id, created_by=request.user,
+        )
         return Response(bunny_tus_ticket(video_id))
 
 
@@ -81,6 +95,23 @@ class ListingIntroVideoSaveView(APIView):
         if not video_id:
             return Response({"error": "video_id is required."}, status=400)
 
+        # _listing_or_404 proves the LISTING is the caller's; it says nothing
+        # about the guid. Without this, attach() bound any client-supplied
+        # Bunny guid to your own listing — republishing another expert's clip
+        # under your name, and (because sync_intro_video fetches metadata for
+        # whatever guid it is given) leaking the exact duration of an
+        # arbitrary video through the too-long rejection message.
+        owns_pending = PendingIntroVideoUpload.objects.filter(
+            video_id=video_id, created_by=request.user
+        ).exists()
+        owns_current = listing.intro_video_bunny_id == video_id
+        if not (owns_pending or owns_current):
+            return Response(
+                {"error": "Unknown video_id. Start the upload with "
+                          "intro-video/ first."},
+                status=403,
+            )
+
         previous = snapshot(listing)
         attach(listing, video_id)
 
@@ -94,6 +125,12 @@ class ListingIntroVideoSaveView(APIView):
             listing.intro_video_status = 1  # Uploaded; still transcoding.
             listing.save(update_fields=["intro_video_status", "updated_at"])
 
+        # Consume the claim, matching the other two save views. Left in place
+        # on the error path above so a rejected clip can be re-saved without
+        # minting a fresh slot.
+        PendingIntroVideoUpload.objects.filter(
+            video_id=video_id, created_by=request.user
+        ).delete()
         return Response(_video_state(listing))
 
 
