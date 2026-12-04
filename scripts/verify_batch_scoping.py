@@ -38,8 +38,8 @@ import uuid
 
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from verify_flows import (  # noqa: E402
-    BASE, PW, Client, RESULTS, as_learner, as_teacher, check, record,
-    teacher_scope,
+    BASE, PW, Client, RESULTS, _reserve_pending_slot, as_learner, as_teacher,
+    check, record, teacher_scope,
 )
 
 STUDENT_A = "demo.student@shiksha.test"     # Demo Batch A1
@@ -179,9 +179,16 @@ def verify_quiz_batch_scoping(t, sid, bA, bB, sa, sb):
 # ===========================================================================
 def verify_recording_batch_scoping(t, sid, bA, bB, sa, sb):
     A = "RECORDINGS/BATCH"
+    # save/ now requires a PendingVideoUpload this teacher reserved, so the
+    # invented guid this used to post is refused. See _reserve_pending_slot.
+    reserved = _reserve_pending_slot(t)
+    if reserved is None:
+        record(A, "recording batch scoping [SKIPPED - no DB access to "
+                  "reserve an upload slot]", True, "")
+        return
     made = t.post(f"/courses/subjects/{sid}/recordings/save/", json={
         "title": "Batch A ONLY recording",
-        "video_id": f"verify-{uuid.uuid4().hex[:8]}",
+        "video_id": reserved,
         "session_date": "2026-08-02", "batch_id": bA,
     })
     if not check(A, "save a recording scoped to Batch A", made.ok,
@@ -237,9 +244,14 @@ def verify_recording_live_session_override(t, sid, bA, bB):
         return
     session = batched[0]
 
+    reserved = _reserve_pending_slot(t)
+    if reserved is None:
+        record(A, "live-session batch override [SKIPPED - no DB access to "
+                  "reserve an upload slot]", True, "")
+        return
     made = t.post(f"/courses/subjects/{sid}/recordings/save/", json={
         "title": "From a live session, explicitly ALL batches",
-        "video_id": f"verify-{uuid.uuid4().hex[:8]}",
+        "video_id": reserved,
         "live_session_id": session["id"],
         "batch_id": None,          # explicit "all batches"
     })
