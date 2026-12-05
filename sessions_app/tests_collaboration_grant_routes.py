@@ -280,6 +280,34 @@ class SerialisationTests(GrantRouteBase):
             self.assertIn(field, body)
 
 
+    def test_the_snapshot_carries_the_full_grant_not_a_subset(self):
+        """openapi: snapshot.grants items are the ``Grant`` schema. A stripped
+        subset made the client fetch every grant again and lost ``reason``."""
+        client = self.as_controller()
+        snap = client.get(
+            f"{BASE}/snapshot/?binding_id={self.controller_binding}",
+            HTTP_ORIGIN=ORIGIN).json()
+        row = next(g for g in snap["grants"] if g["id"] == str(self.grant.public_id))
+        full = client.get(
+            f"{BASE}/grants/{self.grant.public_id}/", HTTP_ORIGIN=ORIGIN).json()
+        # ``policy.as_of`` is a clock reading, so it differs between two calls.
+        row_cmp = {k: v for k, v in row.items() if k != "policy"}
+        full_cmp = {k: v for k, v in full.items() if k != "policy"}
+        self.assertEqual(row_cmp, full_cmp)
+        self.assertEqual(row["controller"]["user_id"], str(self.student.id))
+        self.assertEqual(row["target"]["user_id"], str(self.student2.id))
+
+    def test_an_ended_grant_in_the_snapshot_says_why(self):
+        grant_svc.terminate(self.grant.public_id, reason="local_stop",
+                           actor_user=self.student2)
+        snap = self.as_controller().get(
+            f"{BASE}/snapshot/?binding_id={self.controller_binding}",
+            HTTP_ORIGIN=ORIGIN).json()
+        row = next(g for g in snap["grants"] if g["id"] == str(self.grant.public_id))
+        self.assertEqual(row["state"], "revoked")
+        self.assertEqual(row["reason"], "local_stop")
+
+
 class DevicePlaneTests(GrantRouteBase):
 
     def _approve(self):

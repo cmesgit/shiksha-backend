@@ -464,16 +464,12 @@ def _own_grants(principal, record):
                                           # the v1 contract
         .order_by("-requested_at")[:50]
     )
-    return [
-        {
-            "id": str(g.public_id),
-            "version": g.version,
-            "state": g.status,
-            "capabilities": list(g.capabilities or []),
-            "expires_at": g.expires_at.isoformat() if g.expires_at else None,
-        }
-        for g in rows
-    ]
+    # The contract's full ``Grant`` (openapi: snapshot.grants items are
+    # ``$ref Grant``), so the browser gets controller/target and ``reason`` here
+    # instead of needing one GET per grant, and an ended grant can say why.
+    from .grant_views import serialize_grant
+
+    return [serialize_grant(g) for g in rows.select_related("controller", "target", "device")]
 
 
 def _own_transfers(principal, record):
