@@ -7,8 +7,8 @@ page.** Getting there needed five frontend fixes (below), all pushed to
 `cmesgit/shared`, now on **`astra-shared-canonical`** (`c5e6297`, fast-forwarded in as
 `1212576`). The
 **teacher dashboard** has them too (`c71f33d`, pushed) and was driven in its own
-classroom. The **student dashboard** has them too (`ae834f4`, pushed) but its
-classroom is **not yet driven**.
+classroom. The **student dashboard** has them too (`ae834f4`, pushed) and its
+**owner-side** classroom flow was driven end to end.
 
 🔴 When this page and `git log` disagree, trust `git log`.
 
@@ -211,6 +211,65 @@ dialog itself was not observed.
   `409 presence_stale`; cleared in the test database. Re-run `seed.py` (it needs
   `REPO` and `SEED_OUT`) to bring the session back to `live`.
 
+## The student dashboard classroom, owner side (2026-12-05)
+
+There the student is the share **owner**, so this is a different test from the other two
+apps: the real student UI (`shiksha-student-dashboard` `Dev`, `ae834f4`,
+`/group-session/live/:id`) as `e2e-owner` in learner context, with the controller
+simulated by a script (`e2e-controller` joins the room, waits for the owner's share to be
+ready and open, requests control, and reports grant states). The seeded student already
+had a learner profile; one `POST /api/accounts/login/` put the browser in learner context.
+
+| step | result |
+|---|---|
+| classroom loads, "Set up remote assistance" | ✅ |
+| setup dialog lists the device | ✅ **Online** (it first showed Offline for a few seconds after the companion started; reopening fixed it) |
+| "Allow remote assistance" → native share dialog → Allow | ✅ page shows "Display shared; control not allowed yet" |
+| untick "Stop people asking to control my computer" | needed (see finding 1) |
+| controller requests → in-page consent dialog | ✅ "Allow e2e_controller to control your computer?", lists what they can do ("Move the mouse pointer") |
+| Allow in the page → "Confirm on your computer" | ✅ |
+| native control dialog answered (Tab once after the dwell, Enter) | ✅ grant `active` |
+| status bar | ✅ "e2e_controller is controlling your computer" with **Stop control** and **Pause** |
+| Stop control in the owner's page | ✅ grant `revoked`, `reason: user_stop`; page back to baseline, the box stayed unticked |
+| Pause / resume | not tested |
+| OD-01 admit disclosure | not exercised (it renders on the host's join-request list, i.e. the teacher side) |
+
+No input was injected in this run: the controller script sent heartbeats only.
+
+**Findings**
+
+1. 🟡 **The UI and the server disagree about the default.** The owner's UI computes
+   `allowRequests = myHostBinding?.allow_requests !== false`, i.e. "allowed unless told
+   otherwise", but the server's snapshot reports `allow_requests: false` until the owner
+   enables it. So after sharing, the box "Stop people asking to control my computer in
+   this meeting" is **ticked** (requests blocked), and a new owner has to **untick** it
+   before anyone can ask. A tick that means "block" and is on by default reads backwards.
+2. 🟡 **An incoming request took a long time to appear** in the owner's page. The
+   in-page dialog was first seen **13.0 s** after the controller script started (about
+   11.5 s after its request). In the next two runs Allow became clickable and was clicked
+   **11.2 s** and **16.3 s** after the request, which includes the dialog's own dwell, so
+   those two are upper bounds on the delay. That is the same order as
+   `SNAPSHOT_MS = 15000`, the polling **backstop**, rather than the live events the code
+   comment says drive the common case. It is not proof: the notification WebSocket did
+   connect (`WSCONNECT /ws/collaboration/v1/`), and it is unknown whether its events do
+   not arrive or the local Vite `/ws` proxy drops them. Worth checking on a real
+   deployment before relying on the feature: an owner could miss a 30 s consent window.
+3. 🟡 **Silent endings.** When the native dialog expired (`Denied(Expired)`, grant
+   `expired`/`deadline`) and when a grant ended `failed`/`disconnected`, the owner's page
+   just returned to its baseline with no message. Only the controller side knew why.
+4. The first request ended `expired` because the native dialog went unanswered; the
+   expiry **was** logged by the companion this time (`not approved (Declined { outcome:
+   Denied(Expired) ... })`), unlike a denial by Enter on Deny.
+5. 🟢 *My script's fault, not the product's:* the next attempt went `active` and ended
+   1.1 s later as `failed`/`disconnected`, because the controller sent no input
+   heartbeats and the companion ends a grant after `HEARTBEAT_TIMEOUT_MS = 1000`. With
+   heartbeats (still no moves, clicks or keys) the grant held until Stop.
+
+**Setup used (none of it a repo change):** `run_controller.py` (scratchpad, not kept); the
+student dev server on `localhost:5173` through a throwaway Vite config with the same
+`/api` and `/ws` proxy; and the companion started by hand with `--api-base ... --dev-http
+--trust-key ...` (no `--pair`, the device was already paired).
+
 ## Bugs 1–3, found first (the simulated harnesses cannot see them)
 
 `run.py` / `run_linux.py` simulate both browsers, so none of these could appear
@@ -341,16 +400,10 @@ each. Still open about `shared/`: the original laptop's local tree has not adopt
 
 Still untested: a physical middle button (autoscroll on
 `pointerdown` button 1 was not checked), a **physical** chord press from the teacher
-page (synthetic was verified there), the **student classroom**, and a second machine.
-The one `binding_stale` end above did not reproduce and is unexplained.
-
-**Why the student classroom is a different test:** there the student is the share
-**owner**, not the controller, so the controller-side checks in the other two apps do
-not apply. It needs the owner's browser flow ("Set up remote assistance", pairing,
-the incoming-request consent dialog, the OD-01 admit disclosure), the seeded student
-given a learner profile and learner context in the test database, and the real
-student UI as owner with the controller simulated by a script (the inverse of the
-harness used here).
+page (synthetic was verified there), Pause and resume, a second machine, and the
+student classroom's controller-side input (the student app is the owner there; input
+is covered by the other two apps). The one `binding_stale` end above did not reproduce
+and is unexplained.
 
 The test window that received the injected input is not kept (it lived in the
 session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
