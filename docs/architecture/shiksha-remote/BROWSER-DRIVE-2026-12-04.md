@@ -231,7 +231,8 @@ had a learner profile; one `POST /api/accounts/login/` put the browser in learne
 | native control dialog answered (Tab once after the dwell, Enter) | ✅ grant `active` |
 | status bar | ✅ "e2e_controller is controlling your computer" with **Stop control** and **Pause** |
 | Stop control in the owner's page | ✅ grant `revoked`, `reason: user_stop`; page back to baseline, the box stayed unticked |
-| Pause / resume | not tested |
+| **Pause** in the owner's page | ⚠️ the bar changed to "Control paused — input stopped" with "Resume — needs confirming on your computer", the server recorded `paused`, and **~1 s later the grant ended `failed` / `disconnected`** (finding 6) |
+| **Resume** | not testable: the grant was already terminal |
 | OD-01 admit disclosure | not exercised (it renders on the host's join-request list, i.e. the teacher side) |
 
 No input was injected in this run: the controller script sent heartbeats only.
@@ -254,9 +255,18 @@ No input was injected in this run: the controller script sent heartbeats only.
    connect (`WSCONNECT /ws/collaboration/v1/`), and it is unknown whether its events do
    not arrive or the local Vite `/ws` proxy drops them. Worth checking on a real
    deployment before relying on the feature: an owner could miss a 30 s consent window.
-3. 🟡 **Silent endings.** When the native dialog expired (`Denied(Expired)`, grant
-   `expired`/`deadline`) and when a grant ended `failed`/`disconnected`, the owner's page
-   just returned to its baseline with no message. Only the controller side knew why.
+3. 🟡 **The owner's "Control stopped" notice cannot fire.** `AssistanceProvider` shows
+   `EndedNotice` ("Control stopped. …") only for a terminal grant it first saw live, and
+   it decides whether the grant involves this user from `g.controller` / `g.target`. The
+   snapshot's grant rows carry **no** `controller` or `target` at all (see bug 2), and the
+   `useCollaboration` patch fetches full grants only for the *live* states
+   (`requested|approved|active|paused`). A terminal row therefore never matches the
+   user, and the notice never shows. Observed: after a `failed`/`disconnected` end, and
+   again two minutes after the paused-then-failed grant, the owner's page showed no
+   notice, only its baseline. (An `expired` grant that was never live is *meant* to be
+   silent.) This is inferred from the code plus the absence of the notice, not from a
+   debugger. A client fix is small: fetch and cache full detail for any grant row that
+   lacks parties, not only live ones.
 4. The first request ended `expired` because the native dialog went unanswered; the
    expiry **was** logged by the companion this time (`not approved (Declined { outcome:
    Denied(Expired) ... })`), unlike a denial by Enter on Deny.
@@ -264,6 +274,33 @@ No input was injected in this run: the controller script sent heartbeats only.
    1.1 s later as `failed`/`disconnected`, because the controller sent no input
    heartbeats and the companion ends a grant after `HEARTBEAT_TIMEOUT_MS = 1000`. With
    heartbeats (still no moves, clicks or keys) the grant held until Stop.
+
+6. 🔴 **Pause ends the grant instead of suspending it.** Clicking Pause in the owner's
+   page moves the server record to `paused` (`reason: user_pause`); about **1 s later** the
+   companion ends it: final state `failed`, `reason: disconnected`, `ended_by: device`
+   (version 1→5: requested, approved, active, paused, failed; `ended_at` one second after
+   the pause). The companion log reads `lease renewal failed ...: server 409 not_active`,
+   and the controller was sent `STATUS stopped server_inactive` at the moment of the
+   pause. **Cause (from the code):** the companion keeps renewing its lease; a paused
+   grant answers `409 not_active`; `classify_lease_error` maps `not_active` (with
+   `stale_epoch`, `capture_lost`, `expired`, ...) to `AuthorityGone`, which becomes
+   `TransportEvent::ServerInactive` and then `StopReason::ServerInactive`, and
+   `server_reason()` reports that to the server as `disconnected`, a **terminal** reason.
+   `remote-control-protocol.md` says the opposite: *active → paused* "hold reservation
+   ≤60s", then *paused → active* on resume intent plus a native confirmation; `failed` /
+   `disconnected` is for a disconnect, SID change, capture loss or crash and "never
+   reactivates". So the owner's **Resume button cannot work**: by the time it could be
+   pressed the grant is terminal. The companion's own test
+   (`lease_errors_classify_the_way_the_server_means_them`) pins `not_active` as
+   "authority gone", so this looks like an unhandled case rather than a regression.
+   Not checked: a pause started on the companion's own side (the spec's "owner local
+   pause", which closes the gate first), and whether the controller's heartbeats change
+   anything (the companion hears about the pause from the server either way).
+7. 🟡 **The device flapped Online/Offline** while the companion was running and healthy:
+   polling `GET /devices/` every ~2.5 s gave Online 6 times and Offline twice in eight
+   samples. The setup dialog reads the list once when it opens, so it twice showed
+   "Offline - Open the companion app" for a running companion and needed a close/reopen.
+   Likely the online window is close to the heartbeat period; not investigated.
 
 **Setup used (none of it a repo change):** `run_controller.py` (scratchpad, not kept); the
 student dev server on `localhost:5173` through a throwaway Vite config with the same
@@ -400,7 +437,8 @@ each. Still open about `shared/`: the original laptop's local tree has not adopt
 
 Still untested: a physical middle button (autoscroll on
 `pointerdown` button 1 was not checked), a **physical** chord press from the teacher
-page (synthetic was verified there), Pause and resume, a second machine, and the
+page (synthetic was verified there), **Resume** (blocked by finding 6; Pause itself was
+driven), a pause started on the companion's own side, a second machine, and the
 student classroom's controller-side input (the student app is the owner there; input
 is covered by the other two apps). The one `binding_stale` end above did not reproduce
 and is unexplained.
