@@ -50,6 +50,17 @@ pub struct Ready {
     pub prompt: ControlPrompt,
 }
 
+/// A resume is only ever offered for a pause this companion itself saw and is still holding.
+/// Anything else (a restart, a lapsed hold, another grant) is refused before any dialog: the
+/// server saying "paused, with an intent" is not, on its own, a reason to ask the owner.
+/// `held` is the core's `held_grant()`.
+pub fn require_held_for_resume(ready: &Ready, held: Option<&str>) -> Result<(), NotReady> {
+    if ready.resume && held != Some(ready.grant_id.as_str()) {
+        return Err(NotReady::NotHeld);
+    }
+    Ok(())
+}
+
 pub fn ready_from(g: &GrantView, ctx: Context) -> Result<Ready, NotReady> {
     let resume = match g.state.as_str() {
         "approved" => false,
@@ -240,6 +251,19 @@ mod tests {
         let mut g = grant();
         g.policy = Some(policy("off", true));
         assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::Broadcast));
+    }
+
+    #[test]
+    fn a_resume_needs_a_pause_this_companion_is_holding() {
+        let mut g = grant();
+        g.state = "paused".into();
+        let resume = ready_from(&g, ctx()).ok().unwrap();
+        assert_eq!(require_held_for_resume(&resume, None), Err(NotReady::NotHeld));
+        assert_eq!(require_held_for_resume(&resume, Some("another")), Err(NotReady::NotHeld));
+        assert_eq!(require_held_for_resume(&resume, Some("g1")), Ok(()));
+        // A first approval is not a resume, so it never needs a hold.
+        let first = ready_from(&grant(), ctx()).ok().unwrap();
+        assert_eq!(require_held_for_resume(&first, None), Ok(()));
     }
 
     #[test]

@@ -1304,9 +1304,24 @@ fn every_other_ending_still_tells_the_server_and_forgets_the_pause() {
 fn a_held_pause_lapses_before_the_server_would_let_it_go() {
     let mut r = Rig::open_all();
     r.co.on_transport(TransportEvent::ServerPaused);
-    r.run(PAUSE_HOLD_MS - 500);
-    assert_eq!(r.co.held_grant(), Some(GRANT));
-    r.run(1_000);
+    // Literal times, not the constant: a test that scales with `PAUSE_HOLD_MS` cannot notice
+    // the constant being wrong (a mutation sweep caught exactly that).
+    r.run(10_000);
+    assert_eq!(r.co.held_grant(), Some(GRANT), "still held at 10 s");
+    r.run(44_000);
+    assert_eq!(r.co.held_grant(), Some(GRANT), "still held at 54 s");
+    r.run(2_000);
+    assert_eq!(r.co.held_grant(), None, "gone by 56 s, before the server's 60 s");
+    assert!(PAUSE_HOLD_MS < 60_000, "must be shorter than the server's PAUSE_HOLD");
+}
+
+#[test]
+fn a_lapsed_hold_is_not_offered_even_if_nothing_ticks() {
+    // `held_grant` is what the control thread asks, so expiry must be judged when it is read,
+    // not only when the watchdog next ticks.
+    let mut r = Rig::open_all();
+    r.co.on_transport(TransportEvent::ServerPaused);
+    r.clock.0.advance(56_000); // no tick
     assert_eq!(r.co.held_grant(), None);
 }
 

@@ -27,7 +27,7 @@ use shiksha_companion_platform_windows::grant::{AskError, GrantGuard, GrantKit};
 use shiksha_companion_transport::device_api::{ApiError, DeviceApi};
 use shiksha_companion_transport::http::Http;
 use shiksha_companion_transport::jwt::TrustRoot;
-use shiksha_companion_transport::request::{ready_from, Context, NotReady};
+use shiksha_companion_transport::request::{ready_from, require_held_for_resume, Context, NotReady};
 use shiksha_companion_transport::runtime::{activate_grant, lock_driver, ActivateError, ActivateParams, SharedDriver};
 use shiksha_companion_transport::session::Effects;
 
@@ -75,8 +75,8 @@ where
     // A resume is only for a pause this companion itself saw and is still holding. Anything
     // else (a restart, a lapsed hold, another grant) is not asked about: the server's say-so
     // that a grant is paused with an intent is not, on its own, a reason to open a dialog.
-    if ready.resume && lock_driver(driver).companion().held_grant() != Some(ready.grant_id.as_str()) {
-        return Outcome::NotReady(NotReady::NotHeld);
+    if let Err(n) = require_held_for_resume(&ready, lock_driver(driver).companion().held_grant()) {
+        return Outcome::NotReady(n);
     }
 
     // A dialog opened under a live grant could be answered by the input it asks about.
