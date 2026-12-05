@@ -231,8 +231,11 @@ had a learner profile; one `POST /api/accounts/login/` put the browser in learne
 | native control dialog answered (Tab once after the dwell, Enter) | ✅ grant `active` |
 | status bar | ✅ "e2e_controller is controlling your computer" with **Stop control** and **Pause** |
 | Stop control in the owner's page | ✅ grant `revoked`, `reason: user_stop`; page back to baseline, the box stayed unticked |
-| **Pause** in the owner's page | ⚠️ the bar changed to "Control paused — input stopped" with "Resume — needs confirming on your computer", the server recorded `paused`, and **~1 s later the grant ended `failed` / `disconnected`** (finding 6) |
-| **Resume** | not testable: the grant was already terminal |
+| **Pause** in the owner's page (before the fix) | ⚠️ the bar changed to "Control paused — input stopped" with "Resume — needs confirming on your computer", the server recorded `paused`, and **~1 s later the grant ended `failed` / `disconnected`** (finding 6) |
+| **Resume** | not testable: the grant was already terminal; **not implemented** in the companion (see "Fixes verified" below) |
+| after the fixes: owner's bar while active | ✅ only **Stop control** is offered (no Pause) |
+| after the fixes: a pause (sent through the API) | ✅ controller sees `stopped owner_paused`; the grant ends `revoked` / `user_stop`, not `failed` / `disconnected` |
+| after the fixes: the owner's page once the grant ended | ✅ "Control stopped. Control was stopped." with Dismiss |
 | OD-01 admit disclosure | not exercised (it renders on the host's join-request list, i.e. the teacher side) |
 
 No input was injected in this run: the controller script sent heartbeats only.
@@ -267,6 +270,9 @@ No input was injected in this run: the controller script sent heartbeats only.
    silent.) This is inferred from the code plus the absence of the notice, not from a
    debugger. A client fix is small: fetch and cache full detail for any grant row that
    lacks parties, not only live ones.
+   **Fixed** (`useCollaboration.js`, see "Fixes verified"): a finished grant the page saw
+   live is now fetched in full (cached per id@version), so the notice matches the user.
+   Old finished rows the page never saw live are still not fetched.
 4. The first request ended `expired` because the native dialog went unanswered; the
    expiry **was** logged by the companion this time (`not approved (Declined { outcome:
    Denied(Expired) ... })`), unlike a denial by Enter on Deny.
@@ -296,16 +302,70 @@ No input was injected in this run: the controller script sent heartbeats only.
    Not checked: a pause started on the companion's own side (the spec's "owner local
    pause", which closes the gate first), and whether the controller's heartbeats change
    anything (the companion hears about the pause from the server either way).
+   **Resolved the honest way** (see "Fixes verified"): the companion has no resume, so a
+   pause still ends control, but as an owner stop (`user_stop`, `revoked`) and the owner's
+   UI no longer offers a Pause or a Resume that cannot work. **Real resume is not built.**
 7. 🟡 **The device flapped Online/Offline** while the companion was running and healthy:
    polling `GET /devices/` every ~2.5 s gave Online 6 times and Offline twice in eight
    samples. The setup dialog reads the list once when it opens, so it twice showed
    "Offline - Open the companion app" for a running companion and needed a close/reopen.
    Likely the online window is close to the heartbeat period; not investigated.
 
+8. 🔴 **A key release ended the grant (`local_activity`).** The companion's input monitor
+   (`platform-windows/src/provenance.rs`, `PhysicalState::on_key`) treated every real key
+   event as owner activity, **key-ups included**. The owner approves the control dialog with
+   a key press, the grant activates within milliseconds, and the **release of that same
+   Enter** then arrived as "the owner used the keyboard" and ended the grant a second after
+   it began (`revoked` / `local_stop`, controller told `stopped local_activity`). Whether
+   the release landed before or after activation is a race, which is why some runs
+   survived. It ended four runs in a row, and an A/B (the original companion, without the
+   pause change) failed identically, which ruled the pause change out. **Fixed:** a key
+   release is no longer activity; every real keystroke still has a key-down that counts,
+   modifier held-state still sees releases, and a release alone never vouches for an
+   approval. Three new tests; the monitor's 17 tests pass. 🔴 This edit is in the
+   local-input safety monitor and wants a human reviewer: it can only make the monitor
+   stop ending grants on a release, never approve anything.
+
 **Setup used (none of it a repo change):** `run_controller.py` (scratchpad, not kept); the
 student dev server on `localhost:5173` through a throwaway Vite config with the same
 `/api` and `/ws` proxy; and the companion started by hand with `--api-base ... --dev-http
 --trust-key ...` (no `--pair`, the device was already paired).
+
+## Fixes verified (2026-12-05)
+
+Verified live in the student classroom, owner side, with a scripted controller:
+
+* The owner's bar offers only **Stop control** while a grant is active.
+* A pause sent through the API ended the grant **`revoked` / `user_stop`** (ended by the
+  device, version 5), and the controller received `stopped owner_paused`. Before: `failed` /
+  `disconnected`.
+* Once the grant ended, the owner's page showed **"Control stopped. Control was stopped."**
+  with Dismiss.
+* The grant survived the owner's approving Enter (no `local_activity`).
+
+| change | where | commit |
+|---|---|---|
+| a pause ends control as `OwnerPaused` → `user_stop` (new `ServerPaused` event, grant lookup on `not_active`); key release is not activity | `shiksha-backend` `docs/shiksha-remote-plan-on-dev`, `shiksha-remote-companion/crates/{core,transport,platform-windows}` | `95ff580e` |
+| ended-notice fetch + `PAUSE_SUPPORTED = false` | `cmesgit/shared` `astra-shared-canonical` (fast-forwarded) | `8abe779` |
+| the same two web files | `shiksha-frontend` `Dev` / teacher `feat/counsellor-console-v2` / student `Dev` | `b3f7b6c1` / `1b8fd68` / `82cc904` |
+
+Tests: the companion's core and transport suites (every target) and the platform-windows
+provenance tests (17) pass; `node shared/sync.mjs --check` passes across the three apps.
+
+**Still not built: real Resume.** It would need a device `resume` call, a native
+re-approval dialog, a fresh epoch and lease, resume intents surfaced to the companion (the
+host heartbeat reply would have to list them, as it lists approved grants), and core
+changes with tests, and it is security-sensitive. `PAUSE_SUPPORTED` in
+`ControlStatusBar.jsx` is the switch to flip when it exists.
+
+**Pitfalls in the test scripts** (mine, not the product's; worth knowing if you reuse them):
+* The companion ends a grant if no valid controller heartbeat arrives within **1 s** of
+  activation, so the script must notice `active` quickly (poll every 0.1 s while approved).
+* Heartbeats must echo the grant's real **`capture_generation`**. `e2e/run.py` hardcodes
+  `1` (line 221), which is only right for the first share after the companion starts; any
+  re-created share needs the value from `GET /grants/{id}/`, or every heartbeat answers
+  `error: stale_capture` and the grant times out.
+* The owner's approving key must not be followed by other input (see finding 8).
 
 ## Bugs 1–3, found first (the simulated harnesses cannot see them)
 
@@ -437,8 +497,8 @@ each. Still open about `shared/`: the original laptop's local tree has not adopt
 
 Still untested: a physical middle button (autoscroll on
 `pointerdown` button 1 was not checked), a **physical** chord press from the teacher
-page (synthetic was verified there), **Resume** (blocked by finding 6; Pause itself was
-driven), a pause started on the companion's own side, a second machine, and the
+page (synthetic was verified there), **Resume** (not implemented, see "Fixes verified"), a
+pause started on the companion's own side, a second machine, and the
 student classroom's controller-side input (the student app is the owner there; input
 is covered by the other two apps). The one `binding_stale` end above did not reproduce
 and is unexplained.
