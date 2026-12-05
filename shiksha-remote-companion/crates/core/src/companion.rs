@@ -199,6 +199,11 @@ pub enum TransportEvent {
     /// A server notice that the grant is no longer active. Not authority to
     /// open anything, only to close.
     ServerInactive,
+    /// The server says the owner *paused* the grant from their browser. The companion
+    /// has no resume (a pause ends the epoch, see the module note), so this closes the
+    /// grant exactly like a stop, but it is reported as what it was, an owner action,
+    /// not as a lost connection. Not authority to open anything, only to close.
+    ServerPaused,
     /// The owner physically used the keyboard or mouse. "Local input priority":
     /// remote injection pauses and remote-owned states are released. The adapter
     /// reports only input the OS marks as *not* injected, so remote input cannot
@@ -224,6 +229,8 @@ pub enum StopReason {
     CaptureChanged,
     SessionLocked,
     ServerInactive,
+    /// The owner paused from the browser; there is no resume, so control ends.
+    OwnerPaused,
     ControllerReset,
     UnsupportedKey,
     StaleInput,
@@ -249,6 +256,7 @@ impl StopReason {
             StopReason::CaptureChanged => "capture_changed",
             StopReason::SessionLocked => "session_locked",
             StopReason::ServerInactive => "server_inactive",
+            StopReason::OwnerPaused => "owner_paused",
             StopReason::ControllerReset => "reset",
             StopReason::UnsupportedKey => "unsupported_key",
             StopReason::StaleInput => "stale_input",
@@ -721,6 +729,7 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             | TransportEvent::Reconnected
             | TransportEvent::Resumed => self.end(StopReason::Disconnected),
             TransportEvent::ServerInactive => self.end(StopReason::ServerInactive),
+            TransportEvent::ServerPaused => self.end(StopReason::OwnerPaused),
             TransportEvent::PhysicalActivity => self.end(StopReason::LocalActivity),
             TransportEvent::EmergencyStopLost => {
                 self.emergency_stop_ready = false;

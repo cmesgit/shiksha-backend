@@ -31,6 +31,10 @@ pub const TERMINATE_REASONS: [&str; 7] =
 /// purpose: a new `StopReason` will not compile until it is classified.
 pub fn server_reason(r: StopReason) -> &'static str {
     match r {
+        // The owner paused from the browser. There is no resume, so this is an owner stop,
+        // not a lost link: `user_stop` lands in `revoked`, where `disconnected` would say
+        // `failed` and tell the owner's page something broke.
+        StopReason::OwnerPaused => "user_stop",
         // The owner, or this machine, ended it.
         StopReason::LocalStop
         | StopReason::LocalActivity
@@ -263,7 +267,8 @@ mod tests {
         use StopReason::*;
         let all = [
             LocalStop, StaleLease, ActivationExpired, HeartbeatTimeout, SequenceGap, QueueOverflow, RateExceeded,
-            Disconnected, SidChanged, CaptureChanged, SessionLocked, ServerInactive, ControllerReset, UnsupportedKey,
+            Disconnected, SidChanged, CaptureChanged, SessionLocked, ServerInactive, OwnerPaused, ControllerReset,
+            UnsupportedKey,
             StaleInput, AdapterFailure, ProtocolViolation, AccountChanged, LocalActivity, EmergencyStopLost,
         ];
         for r in all {
@@ -285,6 +290,13 @@ mod tests {
         assert_eq!(server_reason(StopReason::CaptureChanged), "capture_lost");
         assert_eq!(server_reason(StopReason::Disconnected), "disconnected");
         assert_eq!(server_reason(StopReason::SequenceGap), "protocol_error");
+    }
+
+    #[test]
+    fn an_owner_pause_is_reported_as_an_owner_stop_not_a_lost_connection() {
+        assert_eq!(server_reason(StopReason::OwnerPaused), "user_stop");
+        assert_ne!(server_reason(StopReason::OwnerPaused), server_reason(StopReason::ServerInactive));
+        assert_eq!(StopReason::OwnerPaused.code(), "owner_paused");
     }
 
     #[test]

@@ -376,8 +376,14 @@ impl<H: Http, A: InputAdapter, C: MonotonicClock, E: Entropy> LeaseWorker<H, A, 
         match self.interpret(result) {
             LeaseCallResult::Lease(jwt_str) => self.apply(&jwt_str),
             LeaseCallResult::TokenRejected => lock_creds(&self.creds).on_access_rejected(),
-            LeaseCallResult::AuthorityGone(_) => {
-                let fx = lock_driver(&self.driver).handle(NetEvent::Transport(TransportEvent::ServerInactive));
+            LeaseCallResult::AuthorityGone(code) => {
+                // `not_active` is what a *paused* grant answers too. Ask the server which it
+                // is, so an owner's pause is not reported as a lost connection. Any doubt
+                // (no answer, another state) keeps the old, safe reading: authority is gone.
+                let paused = code == "not_active"
+                    && matches!(self.api.get_grant(&token, &grant_id), Ok(g) if g.state == "paused");
+                let event = if paused { TransportEvent::ServerPaused } else { TransportEvent::ServerInactive };
+                let fx = lock_driver(&self.driver).handle(NetEvent::Transport(event));
                 self.grant_id = None;
                 self.sink.emit(fx);
             }

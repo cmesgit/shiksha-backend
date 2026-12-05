@@ -121,7 +121,17 @@ impl PhysicalState {
                 self.mods.fetch_or(1u32 << bit, Ordering::SeqCst);
             }
         }
-        // Any physical key, modifier or not, is activity. Nothing else is kept.
+        // A release is not a new act. Every real keystroke has a key-down, which is
+        // counted below, so ignoring the release hides nothing the owner did. It matters
+        // right after consent: the owner approves with a key press, the grant activates
+        // within a few milliseconds, and the *release* of that same key then arrived as
+        // "the owner used the keyboard" and ended the grant a second after it began,
+        // depending on how the timing fell. (A release also never vouches for an approval:
+        // the press already did, and it must not be possible to approve with a key-up.)
+        if kbd_is_up(flags) {
+            return;
+        }
+        // Any physical key press, modifier or not, is activity. Nothing else is kept.
         self.activity.store(true, Ordering::SeqCst);
         self.deliberate_key.store(true, Ordering::SeqCst);
     }
@@ -477,6 +487,39 @@ mod tests {
         assert!(!s.take_activity(), "cleared by taking it");
         s.on_mouse_other(0);
         assert!(s.take_activity());
+    }
+
+    #[test]
+    fn releasing_the_approving_key_is_not_new_activity() {
+        // The owner approves with a key press; the grant activates; the release then lands.
+        let s = PhysicalState::new();
+        s.on_key(KEY_A, 0);
+        assert!(s.take_activity(), "the press itself is activity");
+        assert!(s.take_deliberate_key());
+        s.on_key(KEY_A, LLKHF_UP);
+        assert!(!s.take_activity(), "its release must not end the grant that press started");
+        assert!(!s.take_deliberate_key(), "and a release alone never vouches for an approval");
+    }
+
+    #[test]
+    fn a_modifier_release_alone_is_not_activity_but_is_still_tracked() {
+        let s = PhysicalState::new();
+        s.on_key(SHIFT_L, 0);
+        assert!(s.modifier_held("ShiftLeft"));
+        s.take_activity();
+        s.on_key(SHIFT_L, LLKHF_UP);
+        assert!(!s.modifier_held("ShiftLeft"), "held-state bookkeeping still sees the release");
+        assert!(!s.take_activity());
+    }
+
+    #[test]
+    fn a_fresh_key_press_after_a_release_is_still_activity() {
+        let s = PhysicalState::new();
+        s.on_key(KEY_A, 0);
+        s.on_key(KEY_A, LLKHF_UP);
+        s.take_activity();
+        s.on_key(KEY_A, 0);
+        assert!(s.take_activity(), "typing again must still end a grant");
     }
 
     #[test]

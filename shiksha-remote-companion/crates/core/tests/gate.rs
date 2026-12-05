@@ -1094,6 +1094,7 @@ fn every_transport_interruption_clears_authority_and_nothing_resumes() {
         TransportEvent::Reconnected,
         TransportEvent::Resumed,
         TransportEvent::ServerInactive,
+        TransportEvent::ServerPaused,
     ] {
         let mut r = Rig::open_all();
         r.send(key("KeyA", true));
