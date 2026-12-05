@@ -88,7 +88,7 @@ Things the run found:
 ## Mutation sweep (2026-12-05, Linux, done)
 
 Two sweeps, each mutation applied by hand-rolled script, tests run, file restored from git
-(tree verified clean afterwards). **Round 1: 23 mutations — 18 killed, 1 build-break, 4 survived.**
+(tree verified clean afterwards). **Round 1: 23 mutations — 17 killed, 1 build-break, 5 survived.**
 The survivors were real findings, fixed in `tests:` commit after `58858e3`:
 * *Hold lasts forever* survived because the lapse test advanced the clock by `PAUSE_HOLD_MS`
   itself, so a wrong constant moved the test with it. Now literal times (10 s / 54 s / 56 s) and an
