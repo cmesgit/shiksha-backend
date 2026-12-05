@@ -1355,6 +1355,143 @@ class IntroVideoSignedUploadUrlOwnershipTest(TestCase):
         )
 
 
+class SaveIntroVideoOwnershipTest(IntroVideoSignedUploadUrlOwnershipTest):
+    """The ticket step checked guid ownership; the SAVE step did not, so
+    attach() would bind ANY client-supplied Bunny guid to the caller's own
+    ExpertProfile — republishing another expert's clip under your name, and
+    forging the `owns_current` branch the ticket view trusts.
+
+    Inherits the fixture above: expert A owns "vid-existing", expert B owns
+    nothing.
+    """
+
+    def _save(self, user, video_id):
+        return self._client(user).post(
+            "/api/skill/teacher/intro-video/save/", {"video_id": video_id},
+            format="json",
+        )
+
+    def test_cannot_save_an_arbitrary_video_id(self):
+        r = self._save(self.expert_b_user, "vid-not-mine")
+        self.assertEqual(r.status_code, 403, r.content)
+
+    def test_cannot_save_another_experts_video(self):
+        r = self._save(self.expert_b_user, "vid-existing")
+        self.assertEqual(r.status_code, 403, r.content)
+        # Expert A still owns the clip; it was not moved.
+        self.expert_a.refresh_from_db()
+        self.assertEqual(self.expert_a.intro_video_bunny_id, "vid-existing")
+
+    def test_owner_of_a_pending_slot_can_save(self):
+        from unittest.mock import patch
+        self.PendingIntroVideoUpload.objects.create(
+            video_id="vid-mine", created_by=self.expert_b_user)
+        with patch("skills.intro_video.requests") as mock_requests:
+            mock_requests.get.return_value.status_code = 200
+            mock_requests.get.return_value.json.return_value = {"status": 1, "length": 0}
+            r = self._save(self.expert_b_user, "vid-mine")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertFalse(
+            self.PendingIntroVideoUpload.objects.filter(video_id="vid-mine").exists())
+
+    def test_owner_can_re_save_their_own_existing_video(self):
+        # Idempotent re-save must keep working — it is only safe because
+        # attach() can no longer be reached with a guid you never owned.
+        from unittest.mock import patch
+        with patch("skills.intro_video.requests") as mock_requests:
+            mock_requests.get.return_value.status_code = 200
+            mock_requests.get.return_value.json.return_value = {"status": 1, "length": 0}
+            r = self._save(self.expert_a_user, "vid-existing")
+        self.assertEqual(r.status_code, 200, r.content)
+
+
+class ListingIntroVideoOwnershipTest(TestCase):
+    """The per-listing intro-video flow had the weakest version of this bug:
+    ListingIntroVideoView minted the guid and signed the ticket in ONE call,
+    persisting nothing about who asked — so the save step had no ownership
+    record to check against at all. _listing_or_404 proves the LISTING is
+    yours; it says nothing about the guid.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        from .models import PendingIntroVideoUpload, SkillCategory
+        from .listing_models import SkillListing
+        cls.PendingIntroVideoUpload = PendingIntroVideoUpload
+
+        teacher_role = Role.objects.create(name="TEACHER")
+        cls.cat = SkillCategory.objects.create(label="Music", slug="music")
+
+        def _expert(uname):
+            u = User.objects.create_user(
+                username=uname, email=f"{uname}@test.com", password="x")
+            UserRole.objects.create(
+                user=u, role=teacher_role, is_active=True, is_primary=True)
+            tp = TeacherProfile.objects.create(
+                user=u, teacher_type=TeacherProfile.TYPE_GUEST)
+            return u, ExpertProfile.objects.create(
+                teacher_profile=tp, headline=uname, is_listed=True)
+
+        cls.user_a, cls.expert_a = _expert("lv_a")
+        cls.user_b, cls.expert_b = _expert("lv_b")
+
+        cls.listing_a = SkillListing.objects.create(
+            expert=cls.expert_a, category=cls.cat, title="A's skill",
+            price_paise=0, order=1, is_active=True, is_suspended=False,
+            intro_video_bunny_id="listing-a-guid",
+        )
+        cls.listing_b = SkillListing.objects.create(
+            expert=cls.expert_b, category=cls.cat, title="B's skill",
+            price_paise=0, order=1, is_active=True, is_suspended=False,
+        )
+
+    def _client(self, user):
+        c = APIClient()
+        c.force_authenticate(user=user, token={"context": "teacher"})
+        return c
+
+    def _save(self, user, listing, video_id):
+        return self._client(user).post(
+            f"/api/skill/teacher/listings/{listing.id}/intro-video/save/",
+            {"video_id": video_id}, format="json",
+        )
+
+    def test_cannot_save_an_arbitrary_video_id(self):
+        r = self._save(self.user_b, self.listing_b, "made-up-guid")
+        self.assertEqual(r.status_code, 403, r.content)
+
+    def test_cannot_steal_another_listings_video(self):
+        r = self._save(self.user_b, self.listing_b, "listing-a-guid")
+        self.assertEqual(r.status_code, 403, r.content)
+        self.listing_b.refresh_from_db()
+        self.assertEqual(self.listing_b.intro_video_bunny_id, "")
+        # A's clip stays with A.
+        self.listing_a.refresh_from_db()
+        self.assertEqual(self.listing_a.intro_video_bunny_id, "listing-a-guid")
+
+    def test_create_records_ownership_so_save_can_check_it(self):
+        from unittest.mock import patch, Mock
+        with patch("skills.intro_video.requests.post") as mock_post:
+            mock_post.return_value = Mock(
+                status_code=201, json=lambda: {"guid": "listing-fresh"})
+            r = self._client(self.user_b).post(
+                f"/api/skill/teacher/listings/{self.listing_b.id}/intro-video/",
+                {}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(
+            self.PendingIntroVideoUpload.objects.filter(
+                video_id="listing-fresh", created_by=self.user_b).exists())
+
+        with patch("skills.intro_video.requests") as mock_requests:
+            mock_requests.get.return_value.status_code = 200
+            mock_requests.get.return_value.json.return_value = {"status": 1, "length": 0}
+            saved = self._save(self.user_b, self.listing_b, "listing-fresh")
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertFalse(
+            self.PendingIntroVideoUpload.objects.filter(
+                video_id="listing-fresh").exists())
+
+
 class ListTeacherAsExpertTests(TestCase):
     """POST /skill/admin/experts/list-teacher/
 
