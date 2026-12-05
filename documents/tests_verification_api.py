@@ -1046,6 +1046,57 @@ class BrowsePanelTest(VerificationApiTestCase):
                   _client().get(self.LIST, {"field": "Engineering"}).json()["results"]]
         self.assertEqual(titles, ["Eng one"])
 
+    def _listed_field(self, name, **params):
+        """A field chip's count as the RESULTS endpoint reports it, i.e.
+        scoped to `params`, not to the whole library."""
+        groups = _client().get(self.LIST, params).json()["fieldGroups"]
+        return next(f for f in groups if f["field"] == name)["count"]
+
+    def test_a_chip_counts_only_what_the_search_would_return(self):
+        """⚠ THE POINT. The chip counts used to come from /facets/, which is
+        fetched once with no parameters, so they described the whole library
+        no matter what was searched. Searching "physics" with one Physics hit
+        still advertised "Engineering 1", and clicking that chip landed on
+        "0 documents found" — every search funnelled into a dead end.
+
+        A chip must answer "how many will I get if I pick this".
+        """
+        self._set("Civil Engineering", title="Bridges of the world")
+        self._set("Physics", title="Physics revision")
+
+        self.assertEqual(self._listed_field("Engineering"), 1)
+        self.assertEqual(self._listed_field("Engineering", q="physics"), 0)
+        self.assertEqual(self._listed_field("Sciences", q="physics"), 1)
+
+        # And the count is honest: picking the chip returns exactly that many.
+        rows = _client().get(
+            self.LIST, {"q": "physics", "field": "Engineering"}).json()
+        self.assertEqual(rows["count"], 0)
+
+    def test_a_chip_count_ignores_the_field_selection_itself(self):
+        """⚠ Scoping by the field filter too would collapse every OTHER chip
+        to zero the moment one was picked, so you could never see where else
+        your search lands or switch to it — a one-way door. The selection is
+        the thing being chosen, so it is excluded; the other filters are not.
+        """
+        self._set("Civil Engineering", title="Shared title one")
+        self._set("Physics", title="Shared title two")
+
+        counts = {"Engineering": 1, "Sciences": 1}
+        for field, expected in counts.items():
+            # Engineering is SELECTED, yet Sciences still reports its real 1.
+            self.assertEqual(
+                self._listed_field(field, q="Shared", field="Engineering"),
+                expected, field)
+
+    def test_facets_endpoint_stays_unscoped(self):
+        """The upload tag picker shares /facets/ and has no search to scope
+        to — it needs the whole tree. Only the results endpoint narrows."""
+        self._set("Civil Engineering", title="Bridges")
+        tree = _client().get(self.FACETS, {"q": "nothing matches"}).json()["fieldGroups"]
+        eng = next(f for f in tree if f["field"] == "Engineering")
+        self.assertEqual(eng["count"], 1)
+
     def test_either_tag_path_finds_a_multi_tagged_set(self):
         """⚠ The whole reason tags are a table. A set tagged under Civil
         Engineering AND Sociology must appear under both."""

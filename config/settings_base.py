@@ -243,6 +243,14 @@ REST_FRAMEWORK = {
         # Explore library anti-abuse.
         "documents_upload": "30/hour",
         "documents_report": "30/hour",
+        # View / download counters. These are AllowAny by necessity — a
+        # visitor reading a public document is not signed in — and the
+        # default Browse sort is Trending, which ranks on view_count. The
+        # per-viewer dedup in documents/views.py is the real defence; this
+        # is the ceiling on how fast someone can work through many documents
+        # or rotate identities. Generous enough that a pupil clicking
+        # through a reading list never meets it.
+        "explore_count": "120/hour",
         # Quiz builder's AI question drafting — costs real money per call.
         "quiz_ai_generate": "10/hour",
         # Scholarship question-bank AI drafting — same reasoning as above.
