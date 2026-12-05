@@ -85,6 +85,40 @@ Things the run found:
 * **`activate_grant` swallowed the server's refusal reason** (every 4xx read as `ServerRefused`).
   It now logs `activation refused by the server: <status> <code>: <detail>`.
 
+## Mutation sweep (2026-12-05, Linux, done)
+
+Two sweeps, each mutation applied by hand-rolled script, tests run, file restored from git
+(tree verified clean afterwards). **Round 1: 23 mutations — 18 killed, 1 build-break, 4 survived.**
+The survivors were real findings, fixed in `tests:` commit after `58858e3`:
+* *Hold lasts forever* survived because the lapse test advanced the clock by `PAUSE_HOLD_MS`
+  itself, so a wrong constant moved the test with it. Now literal times (10 s / 54 s / 56 s) and an
+  assertion that the hold is shorter than the server's 60 s.
+* *`held_grant` ignores expiry* and *`tick` never expires the hold* each hid behind the other (the
+  lapse is enforced twice). `held_grant`'s read-time expiry now has its own test (clock advanced,
+  no tick). `tick`'s clearing is hygiene and is left as defence in depth.
+* *`handle_grant` prompts for a pause it does not hold* survived because that guard lived in
+  `control.rs`, which only compiles against the Windows dialog kit. It is now the pure
+  `request::require_held_for_resume` with tests.
+* *Activation ignores the resume flag* survived and is **not a bug**: the server's `/activate/` and
+  `/resume/` are the same transition (`approved|paused → active`), so the flag only chooses the
+  contract's path name.
+
+**Round 2 (after the fixes): 8 mutations — 7 killed, 1 survived.** The survivor is *`control.rs`
+skips the guard entirely*: the call site cannot be exercised without the native `GrantKit`.
+**Only the Windows run covers it** — see the checklist item "restart the companion while a pause is
+held".
+
+## The first-packet flake — what is ruled out (still unexplained)
+
+`run_linux.py` fails ~1 run in 4 with `reliable sequence gap: got N, expected 1` before any pause.
+Read from the committed core code, **not** the cause: the `Ready` status and first challenge are
+emitted at the exact moment the core becomes ready, so packets sent after `ready` are not dropped by
+the first-lease `NotYet` branch; a refused packet *consumes* its sequence number, so a stale
+challenge or bad validation would not leave a gap; a wrong epoch or sender would also affect the
+later packets that do get through. Remaining suspects: the packet being lost or reordered before it
+reaches the core (the `livekit` pump / data-channel delivery), which no core test can see. A next
+step is logging in the pump's receive path, not more reading of the core.
+
 ## Left
 
 * **Windows verification** of the real native dialog, below.

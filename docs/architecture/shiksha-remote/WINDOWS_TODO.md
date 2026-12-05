@@ -15,7 +15,8 @@ never been driven through a pause → resume on Windows, and the change touches 
 1. **Get current.** Backend branch `docs/shiksha-remote-plan-on-dev` at (or after) `58858e3`;
    canonical `shared/` branch `astra-shared-canonical` at (or after) `eb5bab4`;
    `node shared/sync.mjs --check` must pass. `git log` beats this page.
-2. **Human review** of the core change: `shiksha-remote-companion/crates/core/src/companion.rs`
+2. **Human review** of the core change (a Linux mutation sweep is already done: 25 of 31 killed,
+   the survivors explained or fixed — see `RESUME-DESIGN.md`; do not redo it, review the *code*): `shiksha-remote-companion/crates/core/src/companion.rs`
    (`hold_pause`, `teardown`, `held_grant`, the `PhysicalActivity` arm of `on_transport`) and
    `crates/app/src/{control,coordinator}.rs`. Run a **mutation sweep with `run_in_background`**,
    never under a foreground timeout (CLAUDE.md says why). Questions the reviewer must answer:
@@ -31,6 +32,9 @@ never been driven through a pause → resume on Windows, and the change touches 
      and the controller's input lands again.
    * Let a pause sit past ~55 s: the companion must drop it and the server must end it `expired`.
    * Press the Stop chord during a pause: it must end for good.
+   * **Restart the companion while a pause is held**, then ask to resume: **no dialog may open**
+     (the companion is not holding that pause). This is the only coverage of the guard's call site
+     in `crates/app/src/control.rs` — a mutation sweep showed nothing on Linux exercises it.
 4. **Only if 2 and 3 pass:** set `PAUSE_SUPPORTED = true` in
    `shared/src/components/live/assistance/ControlStatusBar.jsx` (canonical — **never** edit an
    app's generated copy), make "Resume" say a confirmation will appear on the owner's computer,
