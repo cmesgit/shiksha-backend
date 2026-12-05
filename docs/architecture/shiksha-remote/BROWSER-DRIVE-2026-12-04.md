@@ -134,7 +134,7 @@ pre-fix canonical files**, so it carried every bug above.
 | scroll up, 1 notch | ✅ `+120` at (626, 380) |
 | right click | ✅ at (627, 380); no stray left click |
 | middle click | ✅ at (628, 381); no stray left/right click, wheel or keys. 🟡 **Synthetic** `button: 1` pointer-event pair dispatched on the engaged surface (the pane's mouse tool has no middle click), same caveat as the frontend row |
-| Stop chord | not re-driven here (same shared surface component) |
+| Stop chord (Ctrl+Alt+Shift+F12) | ✅ grant `revoked`, `reason: local_stop` within 1 s; the page left "You are controlling…"; a later hover did not drive the cursor. 🟡 **Synthetic** key events (`keybd_event`, all keys released in a `finally`), sent at the tester's request after one 40 s wait with no physical press — so it exercises the hotkey handler, not the physical keyboard path (that was verified in the frontend classroom) |
 
 Committed as `c71f33d` on `feat/counsellor-console-v2` (five files only; that branch
 carries unrelated work) and pushed.
@@ -169,7 +169,9 @@ log `Denied(Expired)`); the next request, answered in time, went through. During
 that run the foreground window was Claude, not the test window, so **no keys were
 sent** — wheel and right click go to the window under the cursor, which was the
 always-on-top test window. Middle click was driven in a third run the same day, on a
-grant whose control dialog was answered first time.
+grant whose control dialog was answered first time. The Stop chord was a fourth run.
+The test window logged **no keys** for the synthetic chord, i.e. the system hotkey took
+the F12 and the modifiers never reached a window.
 
 **Setup that was needed here (none of it a repo change):**
 * The seeded teacher had the `TEACHER` role but **no `TeacherProfile`**, so teacher
@@ -306,9 +308,8 @@ canonical collaboration tests pass (25). See `SHARED-TREE-SYNC.md` for that tree
   cloned on the machine that did this work. (The teacher dashboard is done: `c71f33d`.)
 
 Still untested: horizontal scroll, a physical middle button (autoscroll on
-`pointerdown` button 1 was not checked), the Stop chord from the teacher page (it
-shares the frontend's surface component, which passed), the student classroom, and a
-second machine. The one `binding_stale` end above did not reproduce and is
+`pointerdown` button 1 was not checked), a **physical** chord press from the teacher
+page (synthetic was verified there), the student classroom, and a second machine. The one `binding_stale` end above did not reproduce and is
 unexplained.
 
 The test window that received the injected input is not kept (it lived in the
