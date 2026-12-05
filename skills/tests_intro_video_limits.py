@@ -55,6 +55,17 @@ class IntroVideoLimitTests(TestCase):
         self.expert.refresh_from_db()
 
     def save_video(self, video_id="vid-1"):
+        # intro-video/save/ now refuses a video_id the caller never reserved
+        # — otherwise attach() would bind any guid to your own profile. See
+        # SaveIntroVideoOwnershipTest. These tests are about the LENGTH limit,
+        # so they reserve the slot the way the real client does.
+        #
+        # get_or_create because several tests call this twice; the row is
+        # consumed on a successful save and kept on a rejected one.
+        from .models import PendingIntroVideoUpload
+        PendingIntroVideoUpload.objects.get_or_create(
+            video_id=video_id, defaults={"created_by": self.user},
+        )
         return self.client_.post(
             "/api/skill/teacher/intro-video/save/", {"video_id": video_id}
         )

@@ -113,6 +113,40 @@ def as_teacher(email="demo.faculty@shiksha.test"):
     return c
 
 
+def _reserve_pending_slot(t):
+    """Reserve a PendingVideoUpload for the logged-in teacher, in the DB.
+
+    recordings/save/ now refuses any video_id the caller did not reserve
+    (the fix for the arbitrary-guid delete). The legitimate way to reserve
+    one is recordings/create-video/, which calls Bunny for real — and this
+    script deliberately never touches Bunny (dev shares prod's zone). So the
+    row is written directly instead.
+
+    Returns the video_id, or None when Django is not importable from here —
+    the caller reports the skip rather than quietly losing the DELETE checks.
+    """
+    try:
+        import django
+        os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings_test")
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        django.setup()
+        from accounts.models import User
+        from courses.models_recordings import PendingVideoUpload
+    except Exception:
+        return None
+
+    me = t.get("/accounts/me/")
+    if not me.ok:
+        return None
+    email = me.json().get("email")
+    user = User.objects.filter(email=email).first()
+    if not user:
+        return None
+    video_id = f"verify-{uuid.uuid4().hex[:8]}"
+    PendingVideoUpload.objects.create(video_id=video_id, created_by=user)
+    return video_id
+
+
 def teacher_scope(t):
     """(subject_id, batch_id) for the faculty account.
 
@@ -539,19 +573,47 @@ def verify_recordings(t, student, admin):
         check(A, "progress carries the resolved trim window",
               "effective_duration_seconds" in pr.json(), str(pr.json())[:160])
 
-    # --- DELETE (on a throwaway row so the seed survives)
+    # --- save/ refuses a video_id the caller never reserved
+    #
+    # This used to post an invented guid and expect 200. That WAS the bug:
+    # teaches_subject() authorizes the subject, never the guid, so any teacher
+    # could attach someone else's Bunny video to their own subject and then
+    # delete the row — which fires _delete_bunny_video() with the master key
+    # against a video they never owned. The harness asserting 200 is why it
+    # looked intentional.
     sid, _ = teacher_scope(t)
-    tmp = t.post(f"/courses/subjects/{sid}/recordings/save/", json={
-        "title": "Delete me", "video_id": f"verify-{uuid.uuid4().hex[:8]}",
+    forged = t.post(f"/courses/subjects/{sid}/recordings/save/", json={
+        "title": "Should be refused", "video_id": f"verify-{uuid.uuid4().hex[:8]}",
         "session_date": "2026-08-01",
     })
-    if check(A, "create a recording row via save/", tmp.status_code in (200, 201),
-             f"HTTP {tmp.status_code} {tmp.text[:160]}"):
-        tid = tmp.json()["id"]
-        d = t.delete(f"/courses/recordings/{tid}/delete/")
-        check(A, "DELETE a recording", d.status_code == 204, f"HTTP {d.status_code}")
-        check(A, "deleted recording is really gone",
-              t.get(f"/courses/recordings/{tid}/").status_code == 404)
+    check(A, "save/ refuses a video_id with no pending slot",
+          forged.status_code == 403, f"HTTP {forged.status_code} {forged.text[:160]}")
+
+    # --- DELETE (on a throwaway row so the seed survives)
+    #
+    # Creating that row now REQUIRES a PendingVideoUpload owned by this
+    # teacher, and the slot endpoint needs real Bunny credentials this script
+    # does not have (see WHAT IT CANNOT COVER). Reserve the slot straight in
+    # the DB when Django is importable; otherwise say so rather than silently
+    # dropping three checks.
+    tid = None
+    reserved = _reserve_pending_slot(t)
+    if reserved is None:
+        check(A, "DELETE a recording [SKIPPED - no DB access to reserve a slot]",
+              True, "run with DJANGO_SETTINGS_MODULE=config.settings_test "
+                    "and the same TEST_DB_PATH as the server")
+    else:
+        tmp = t.post(f"/courses/subjects/{sid}/recordings/save/", json={
+            "title": "Delete me", "video_id": reserved,
+            "session_date": "2026-08-01",
+        })
+        if check(A, "create a recording row via save/", tmp.status_code in (200, 201),
+                 f"HTTP {tmp.status_code} {tmp.text[:160]}"):
+            tid = tmp.json()["id"]
+            d = t.delete(f"/courses/recordings/{tid}/delete/")
+            check(A, "DELETE a recording", d.status_code == 204, f"HTTP {d.status_code}")
+            check(A, "deleted recording is really gone",
+                  t.get(f"/courses/recordings/{tid}/").status_code == 404)
 
     # --- the removed insecure create route
     old = t.post(f"/courses/subjects/{sid}/recordings/create/",

@@ -78,6 +78,29 @@ class SaveIntroVideoView(APIView):
             return Response({"error": "video_id is required."}, status=400)
 
         ep = _get_expert(request.user)
+
+        # Same gap as courses.views_recordings.SaveRecordingView: the ticket
+        # step (IntroVideoSignedUploadUrlView) checked ownership of the guid
+        # and this one did not, so attach() would bind ANY client-supplied
+        # Bunny guid to the caller's own profile. That republishes another
+        # expert's clip under your name, and it also forged the `owns_current`
+        # branch of the ticket view, yielding a valid TUS ticket for someone
+        # else's video.
+        #
+        # The second branch is the idempotent re-save of a clip already on
+        # this profile; it is only safe because attach() can no longer be
+        # reached with a guid the caller never owned.
+        owns_pending = PendingIntroVideoUpload.objects.filter(
+            video_id=video_id, created_by=request.user
+        ).exists()
+        owns_current = bool(ep and ep.intro_video_bunny_id == video_id)
+        if not (owns_pending or owns_current):
+            return Response(
+                {"error": "Unknown video_id. Start the upload with "
+                          "intro-video/create/ first."},
+                status=403,
+            )
+
         previous = snapshot(ep)
         attach(ep, video_id)
 
@@ -96,7 +119,11 @@ class SaveIntroVideoView(APIView):
             ep.intro_video_status = 1  # Uploaded
             ep.save(update_fields=["intro_video_status", "updated_at"])
 
-        PendingIntroVideoUpload.objects.filter(video_id=video_id).delete()
+        # Scoped to created_by so one expert cannot drop another's pending
+        # claim mid-upload. See the matching note in SaveRecordingView.
+        PendingIntroVideoUpload.objects.filter(
+            video_id=video_id, created_by=request.user
+        ).delete()
         return Response(profile_ops.serialize_expert(ep))
 
 
