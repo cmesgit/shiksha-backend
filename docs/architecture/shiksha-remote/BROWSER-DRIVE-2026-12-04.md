@@ -3,7 +3,9 @@
 Closes the one open claim in `REMOTE_FINAL.md` §3.2: **pointer movement, keyboard,
 left, right and middle click, scroll and the Stop chord now work from the real
 page.** Getting there needed five frontend fixes (below), all pushed to
-`shiksha-frontend` `Dev` and **still to be ported to `shared/`**.
+`shiksha-frontend` `Dev` and **ported to the canonical `shared/` tree** on
+`cmesgit/shared` branch `astra-browser-drive-fixes` (`c5e6297`, **not merged**; the
+student and teacher dashboards still carry the bugs until a sync).
 
 🔴 When this page and `git log` disagree, trust `git log`.
 
@@ -115,8 +117,9 @@ chord, so the second attempt is the evidence.
 ## Bugs 1–3, found first (the simulated harnesses cannot see them)
 
 `run.py` / `run_linux.py` simulate both browsers, so none of these could appear
-there. All three are in files that are **generated copies of `shared/`**; fix them
-in `shared/src/**` on the original laptop and re-sync, or they will be reverted.
+there. All of them were in files that are **generated copies of `shared/`**, so each
+fix was also made in the canonical `shared/src/**` (see "Local state" below);
+otherwise a sync would revert it.
 
 ### 1. Endless rebinding — `src/hooks/useCollaboration.js` 🔴
 The binding effect lists `refresh` in its dependencies. `refresh` depends on
@@ -208,11 +211,21 @@ wheel there; the run used relaxed pins.
 ## Local state left behind
 
 Nothing uncommitted in the frontend. All five fixes are on `origin/Dev`: bugs 1–2
-`73442c91`, bug 4 `84dad76d`, bug 3 `63df6b04`, bug 5 `c9e763ba`. 🔴 All of them still have to be ported
-to `shared/` (canonical copies of `useCollaboration.js`, `collaborationService.js`
-`inputTransport.js` + its test, and `RemoteInputSurface.jsx`), or the next sync
-reverts them. The student and
-teacher dashboards need the same fixes and have not been touched.
+`73442c91`, bug 4 `84dad76d`, bug 3 `63df6b04`, bug 5 `c9e763ba`.
+
+**Ported to the canonical `shared/` tree (2026-12-05):** `cmesgit/shared` branch
+`astra-browser-drive-fixes`, one commit `c5e6297` off `astra-shared-canonical`
+(`f7ec60d`), touching `useCollaboration.js`, `collaborationService.js`,
+`inputTransport.js` + its test, and `RemoteInputSurface.jsx`. The frontend copies
+were exactly canonical plus these changes, so it was a straight copy; the
+canonical collaboration tests pass (25). See `SHARED-TREE-SYNC.md` for that tree.
+
+🔴 Still owed:
+* **Merge** `astra-browser-drive-fixes` into `astra-shared-canonical` — until then a
+  sync from the canonical branch would revert the fixes.
+* **The student and teacher dashboards** carry the same bugs (they share
+  `urls.js`, so the doubled `/api` too) and get the fixes only via
+  `node shared/sync.mjs`. They are not cloned on the machine that did this work.
 
 Still untested: horizontal scroll, a physical middle button (autoscroll on
 `pointerdown` button 1 was not checked), the teacher dashboard classroom, and a
