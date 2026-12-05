@@ -4,8 +4,9 @@ Closes the one open claim in `REMOTE_FINAL.md` §3.2: **pointer movement, keyboa
 left, right and middle click, scroll and the Stop chord now work from the real
 page.** Getting there needed five frontend fixes (below), all pushed to
 `shiksha-frontend` `Dev` and **ported to the canonical `shared/` tree** on
-`cmesgit/shared` branch `astra-browser-drive-fixes` (`c5e6297`, **not merged**; the
-student and teacher dashboards still carry the bugs until a sync).
+`cmesgit/shared` branch `astra-browser-drive-fixes` (`c5e6297`, **not merged**). The
+**teacher dashboard** has them too (`c71f33d`, pushed) and was driven in its own
+classroom; the **student dashboard** is not cloned and still carries the bugs.
 
 🔴 When this page and `git log` disagree, trust `git log`.
 
@@ -31,8 +32,7 @@ as a **real browser tab** on `shiksha-frontend`'s `/live/room/:id`:
 Screen 1536×864 as seen by a DPI-unaware Python (`GetCursorPos`); the video was
 1920×1080, `object-fit: contain`, filling its box exactly (no letterbox).
 
-**Not covered:** the teacher dashboard classroom
-(`/teacher/group-session/live/:id`), and any second machine. The first run injected
+**Not covered:** any second machine. The first run injected
 no clicks (the video shows the tester's own desktop); the follow-up used a safe
 target window — see below.
 
@@ -113,6 +113,54 @@ First attempt: the tester was asked to press it and nothing happened for 40 s; t
 second attempt, with an explicit "press now", ended the grant at once. Treat the
 first as a missed press, not a failure — it was not distinguishable from an ignored
 chord, so the second attempt is the evidence.
+
+## The teacher dashboard classroom (2026-12-05)
+
+Driven as host and controller in `shiksha-teacher-dashboard`
+(`feat/counsellor-console-v2`, `/teacher/group-session/live/:id`) with the five fixes
+applied from the canonical files. Its shared copies were **byte-identical to the
+pre-fix canonical files**, so it carried every bug above.
+
+| step | result |
+|---|---|
+| room joins, "Set up remote assistance" present | ✅ (the `363f392` mount works) |
+| Request control → "Waiting for e2e_owner" dialog | ✅ |
+| owner approves, control dialog answered | ✅ grant `active` |
+| "You are controlling e2e_owner's computer" + Stop control | ✅ |
+| pointer move into the remote test window | ✅ (627, 380) |
+| left click | ✅ logged at (627, 380) |
+| key `t` | ✅ arrived |
+| scroll, right/middle click, Stop chord | not re-driven here (same shared surface component) |
+
+Committed as `c71f33d` on `feat/counsellor-console-v2` (five files only; that branch
+carries unrelated work) and pushed.
+
+🟡 **A grant ended by itself ~30 s after going active:** `state: failed`,
+`reason: disconnected`, ended by the device; companion log
+`lease renewal failed: server 409 binding_stale`. **Cause not determined.** The
+server accepts a lease only if the binding's last heartbeat is at most 3 s old
+(`BINDING_LEASE_FRESHNESS_SECONDS = 3`, `bindings.py`) and the browser heartbeats
+every 2 s, so one late heartbeat ends control. That thin margin is a hypothesis, not
+a finding: the access log showed no failed request near the end and is buffered, so
+I could not tell which binding went stale. The frontend app held grants for 30 s up
+to ~2 min in earlier runs. Re-run before acting on it.
+
+**Setup that was needed here (none of it a repo change):**
+* The seeded teacher had the `TEACHER` role but **no `TeacherProfile`**, so teacher
+  mode answered `no_teacher`. Created and approved one (academy track) in the local
+  test database.
+* The classroom passes `audio={isHost}` to `LiveKitRoom` and treats a denied mic as
+  fatal (`NotAllowedError` → "Unable to join group session"). 🟡 That also means a
+  real host who denies mic permission cannot enter the room; worth its own look.
+  The browser pane blocks the mic, so a silent fake stream was injected by the
+  throwaway Vite config.
+* The teacher app redirects unauthenticated or non-teacher-context users to the
+  hosted dev site (`dev.shikshacom.com`); the redirect URLs were pointed at
+  localhost so nothing was entered there. Cookies on `localhost` are shared across
+  ports, so one login serves both apps.
+* The overnight session end left the owner with `left_at` set, so binding returned
+  `409 presence_stale`; cleared in the test database. Re-run `seed.py` (it needs
+  `REPO` and `SEED_OUT`) to bring the session back to `live`.
 
 ## Bugs 1–3, found first (the simulated harnesses cannot see them)
 
@@ -223,13 +271,13 @@ canonical collaboration tests pass (25). See `SHARED-TREE-SYNC.md` for that tree
 🔴 Still owed:
 * **Merge** `astra-browser-drive-fixes` into `astra-shared-canonical` — until then a
   sync from the canonical branch would revert the fixes.
-* **The student and teacher dashboards** carry the same bugs (they share
-  `urls.js`, so the doubled `/api` too) and get the fixes only via
-  `node shared/sync.mjs`. They are not cloned on the machine that did this work.
+* **The student dashboard** carries the same bugs (it shares `urls.js`, so the
+  doubled `/api` too) and gets the fixes only via `node shared/sync.mjs`. It is not
+  cloned on the machine that did this work. (The teacher dashboard is done: `c71f33d`.)
 
 Still untested: horizontal scroll, a physical middle button (autoscroll on
-`pointerdown` button 1 was not checked), the teacher dashboard classroom, and a
-second machine.
+`pointerdown` button 1 was not checked), the student classroom, and a second
+machine. The `binding_stale` end above is unexplained.
 
 The test window that received the injected input is not kept (it lived in the
 session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
