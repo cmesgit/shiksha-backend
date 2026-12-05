@@ -1262,3 +1262,132 @@ fn every_outbound_status_is_addressed_to_the_bound_controller_only() {
         }
     }
 }
+
+// ── A held pause (the groundwork for Resume) ──────────────────────────────
+
+fn revoked(out: &[Outbound]) -> bool {
+    out.iter().any(|o| matches!(o, Outbound::RevokeToServer { .. }))
+}
+
+#[test]
+fn a_pause_ends_injection_but_does_not_tell_the_server_to_terminate() {
+    let mut r = Rig::open_all();
+    r.send(key("KeyA", true));
+    let out = r.co.on_transport(TransportEvent::ServerPaused);
+    assert_eq!(stopped(&out), Some("owner_paused"), "the controller is told why");
+    assert!(!revoked(&out), "a terminate is what made a pause unrecoverable");
+    assert!(!r.co.is_controlled());
+    assert_eq!(r.co.held_grant(), Some(GRANT));
+    let before = r.calls().len();
+    r.send(key("KeyB", true));
+    assert_eq!(r.calls().len(), before, "a held pause injects nothing");
+}
+
+#[test]
+fn every_other_ending_still_tells_the_server_and_forgets_the_pause() {
+    for ev in [
+        TransportEvent::ServerInactive,
+        TransportEvent::Disconnected,
+        TransportEvent::SessionLocked,
+        TransportEvent::PhysicalActivity,
+    ] {
+        let mut r = Rig::open_all();
+        let out = r.co.on_transport(ev.clone());
+        assert!(revoked(&out), "{ev:?} must still tell the server");
+        assert_eq!(r.co.held_grant(), None, "{ev:?}");
+    }
+    let mut r = Rig::open_all();
+    assert!(revoked(&r.co.local_stop()));
+}
+
+#[test]
+fn a_held_pause_lapses_before_the_server_would_let_it_go() {
+    let mut r = Rig::open_all();
+    r.co.on_transport(TransportEvent::ServerPaused);
+    r.run(PAUSE_HOLD_MS - 500);
+    assert_eq!(r.co.held_grant(), Some(GRANT));
+    r.run(1_000);
+    assert_eq!(r.co.held_grant(), None);
+}
+
+#[test]
+fn the_owners_own_input_during_a_hold_does_not_discard_it() {
+    // Answering the resume dialog is physical input; it must not be what kills the resume.
+    let mut r = Rig::open_all();
+    r.co.on_transport(TransportEvent::ServerPaused);
+    let out = r.co.on_transport(TransportEvent::PhysicalActivity);
+    assert!(out.is_empty());
+    assert_eq!(r.co.held_grant(), Some(GRANT));
+}
+
+#[test]
+fn anything_that_removes_the_ground_under_a_hold_discards_it() {
+    for ev in [
+        TransportEvent::SessionLocked,
+        TransportEvent::DisplayChanged,
+        TransportEvent::AccountChanged,
+        TransportEvent::Disconnected,
+        TransportEvent::ServerInactive,
+        TransportEvent::EmergencyStopLost,
+    ] {
+        let mut r = Rig::open_all();
+        r.co.on_transport(TransportEvent::ServerPaused);
+        r.co.on_transport(ev.clone());
+        assert_eq!(r.co.held_grant(), None, "{ev:?}");
+    }
+    let mut r = Rig::open_all();
+    r.co.on_transport(TransportEvent::ServerPaused);
+    r.co.local_stop();
+    assert_eq!(r.co.held_grant(), None, "the owner's Stop");
+}
+
+#[test]
+fn the_paused_parties_leaving_discards_the_hold_but_strangers_do_not() {
+    let mut r = Rig::open_all();
+    r.co.on_transport(TransportEvent::ServerPaused);
+    r.co.on_transport(TransportEvent::ParticipantLeft { identity: "someone-else".into() });
+    assert_eq!(r.co.held_grant(), Some(GRANT));
+    r.co.on_transport(TransportEvent::ParticipantLeft { identity: "ctrl".into() });
+    assert_eq!(r.co.held_grant(), None);
+
+    let mut r = Rig::open_all();
+    r.co.on_transport(TransportEvent::ServerPaused);
+    r.co.on_transport(TransportEvent::ParticipantSid { identity: "comp".into(), sid: "PA_new".into() });
+    assert_eq!(r.co.held_grant(), None);
+}
+
+#[test]
+fn a_pause_with_nothing_running_holds_nothing() {
+    let mut r = Rig::shared();
+    let out = r.co.on_transport(TransportEvent::ServerPaused);
+    assert!(out.is_empty());
+    assert_eq!(r.co.held_grant(), None);
+}
+
+#[test]
+fn resuming_is_a_fresh_physical_activation_and_nothing_less() {
+    let mut r = Rig::open_all();
+    r.co.on_transport(TransportEvent::ServerPaused);
+
+    // Holding is not consent: a non-physical origin is refused and the hold stays.
+    let now = r.clock.now();
+    let refused = r.co.activate(
+        InputOrigin::Injected,
+        &header(ACTIVATION_TYP),
+        &r.keys,
+        claims(&ALL_CAPS),
+        "hash".into(),
+        ALL_CAPS.iter().map(|s| s.to_string()).collect(),
+        1_000,
+        now,
+    );
+    assert_eq!(refused, Err(Refusal::NotPhysical));
+    assert!(!r.co.is_controlled());
+    assert_eq!(r.co.held_grant(), Some(GRANT));
+
+    // A physical confirmation with a valid ticket resumes, and clears the hold.
+    r.activate_with(&ALL_CAPS).unwrap();
+    r.renew();
+    assert!(r.co.is_controlled());
+    assert_eq!(r.co.held_grant(), None);
+}

@@ -27,35 +27,48 @@ binding and device whose intent window is still open
 still refuse without a live intent and a physical confirmation. Six tests in
 `tests_collaboration_approved_grants.py`.
 
-## Left — the companion (Rust, security-sensitive, needs Windows to prove)
+## Done 2026-12-05 (companion, Linux-tested; not yet driven on Windows)
 
-1. **`transport/src/share.rs`** — parse `resume_grants` exactly like `approved_grants`
-   (`approved_grants()` at ~line 203 sanitises and bounds it; copy that, with its test).
-2. **A held state in `core/src/companion.rs`.** Today `TransportEvent::ServerPaused` calls
-   `end(StopReason::OwnerPaused)` (~line 732). Resume needs it to **close the input gate and
-   stop injecting but keep the grant**, with a local deadline equal to the 60 s hold. While
-   held: no input, no lease renewal (a renewal on a paused grant is `409 not_active`, which
-   is what used to read as "authority gone"), capture stays published. Hold expiry, a Stop
-   chord, any physical input (`local_activity`), a capture change or a session lock must
-   still end it — the existing end-paths all have to be re-checked against the new state.
-3. **`app/src/coordinator.rs` + `control.rs`** — when an id arrives in `resume_grants`, run
-   the same path as a new approval: `get_grant` → the **native consent dialog, identical to
-   first approval** (no shorter dwell, no pre-ticked answer) → activate. The activation
-   call must hit `/resume/`, with a fresh lease nonce, and the core must adopt the **new
-   epoch** from the reply.
-4. **`ControlStatusBar.jsx`** — flip `PAUSE_SUPPORTED` only after 1–3 are verified, and make
-   "Resume" say a confirmation will appear on the owner's computer.
+1. **`transport/src/share.rs`** — `resume_grants` parsed with the same sanitising and bound as
+   `approved_grants`; `HeartbeatReply { approved, resume }` and `heartbeat_full`. `app/src/share.rs`
+   keeps them and exposes `take_resume()`. Nothing consumes `take_resume()` yet (step 3).
+2. **A held pause in `core/src/companion.rs`.** `TransportEvent::ServerPaused` used to end the
+   grant, and the `RevokeToServer` it emitted is what turned a pause into a terminal grant. Now
+   `hold_pause()` tears injection down exactly like any stop (gate closed first, queue
+   discarded, keys released, controller told `owner_paused`) but **emits no terminate**, and
+   remembers the grant for `PAUSE_HOLD_MS` = 55 s (server holds 60 s; shorter on purpose).
+   `held_grant()` exposes it. Remembering authorises nothing: `activate()` is unchanged and
+   still needs a physical origin and a fresh ticket. Eight tests in `core/tests/gate.rs`.
+   * Every *other* ending still tells the server and forgets the hold.
+   * A hold is discarded by: the owner's Stop, session lock, display change, account change,
+     disconnect, emergency-stop loss, `ServerInactive`, the controller or companion leaving /
+     changing SID, and the 55 s lapse.
+   * 🔴 **Physical input does NOT discard a hold** (an earlier version of this note said it
+     should). Clicking or pressing Allow on the resume dialog *is* physical input; discarding the
+     hold on it would make Resume impossible. It still ends a *running* grant, as before.
+
+Workspace: `cargo test --workspace` 417 passed, 0 failed (was 404).
+
+## Left — the companion
+
+3. **`app/src/coordinator.rs` + `control.rs`** — consume `take_resume()`: for an id the core is
+   actually holding (`held_grant()`), run the same path as a new approval: `get_grant` → the
+   **native consent dialog, identical to first approval** (no shorter dwell, no pre-ticked
+   answer) → activate. The activation call must hit `/resume/` (not `/activate/`), with a fresh
+   lease nonce; the core adopts the new epoch from the ticket. An id the core is *not* holding
+   (companion restarted, hold lapsed) must be ignored, not prompted.
+4. **`ControlStatusBar.jsx`** — flip `PAUSE_SUPPORTED` only after 3 is verified on Windows, and
+   make "Resume" say a confirmation will appear on the owner's computer.
 
 ## What must be verified on Windows (not provable here)
 
 * Pause → hold: the cursor stops, the owner can still Stop, and the grant is `paused`, not
-  `failed`.
+  `failed` (the server must no longer see a terminate after a pause).
 * Resume intent → native dialog appears; **answered early or dismissed** ends it cleanly and
   says why (`local_stop`, shown by the ended notice); answered after the dwell resumes with a
   new epoch and input lands again.
-* The hold lapsing at 60 s ends the grant as `expired`.
-* A physical key/mouse event during the hold ends it, and the resume dialog cannot be
-  approved by the input it caused.
+* The hold lapsing ends the grant as `expired` on the server and the companion drops it first.
+* The owner's Stop during a hold ends it for good.
 
 🔴 Items 2 and 3 touch the local-input safety path. They want a human reviewer and a mutation
 sweep (run it with `run_in_background`; see CLAUDE.md).

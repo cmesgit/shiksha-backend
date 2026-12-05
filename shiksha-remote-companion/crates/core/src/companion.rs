@@ -45,6 +45,10 @@ pub const QUEUE_LIMIT: usize = 128;
 /// How long a grant may sit without its first lease before it is abandoned.
 pub const FIRST_LEASE_GRACE_MS: u64 = 3_000;
 pub const MAX_CONSECUTIVE_MALFORMED: u32 = 16;
+/// How long the companion remembers a pause it was told about. The server holds the paused
+/// grant for 60 s (`PAUSE_HOLD`); this is shorter on purpose, so the companion never offers a
+/// resume the server has already let lapse.
+pub const PAUSE_HOLD_MS: u64 = 55_000;
 
 const INPUT_RATE_PER_SEC: u64 = 120;
 const INPUT_BURST: u64 = 240;
@@ -373,8 +377,20 @@ pub struct Companion<A: InputAdapter, C: MonotonicClock, E: Entropy> {
     device: DeviceIdentity,
     host: Option<HostState>,
     active: Option<Active>,
+    /// A pause the server told us about: injection is already over, the grant itself is still
+    /// paused on the server. This is bookkeeping only. It authorises nothing: a resume goes
+    /// through `activate` like any grant, with a physical origin and a fresh ticket.
+    held: Option<Held>,
     session_locked: bool,
     emergency_stop_ready: bool,
+}
+
+/// A paused grant the companion is remembering, so it knows which resume intent is genuine.
+struct Held {
+    grant_id: String,
+    controller_identity: String,
+    companion_identity: String,
+    until: Mono,
 }
 
 fn has(caps: &[String], c: &str) -> bool {
@@ -397,6 +413,7 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             device,
             host: None,
             active: None,
+            held: None,
             session_locked: false,
             // Closed by default: nothing activates until a real physical Stop has
             // been registered and reported.
@@ -567,6 +584,9 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             last_ack_at: now,
             last_ack: (0, 0),
         });
+        // Whatever was being remembered is now either this grant, resumed, or another one
+        // that proves the old pause is gone.
+        self.held = None;
         Ok(())
     }
 
@@ -679,6 +699,38 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
     /// *then* tell the controller. Order matters: the acknowledgement is only
     /// honest once release has run.
     fn end(&mut self, reason: StopReason) -> Vec<Outbound> {
+        // Any ending other than a pause forgets a remembered pause: nothing is left to resume.
+        self.held = None;
+        self.teardown(reason, true)
+    }
+
+    /// The owner paused the grant. Injection ends exactly as it does for any stop (gate closed
+    /// first, queued input discarded, owned keys released, controller told), but the server is
+    /// **not** told to terminate: it already holds the grant as paused, and a terminate is what
+    /// used to make a pause unrecoverable. The grant is remembered for [`PAUSE_HOLD_MS`] so a
+    /// later resume intent can be recognised. Remembering opens nothing.
+    fn hold_pause(&mut self) -> Vec<Outbound> {
+        let Some(a) = self.active.as_ref() else {
+            return Vec::new();
+        };
+        let held = Held {
+            grant_id: a.claims.grant_id.clone(),
+            controller_identity: a.claims.controller_identity.clone(),
+            companion_identity: a.claims.companion_identity.clone(),
+            until: self.clock.now().plus_ms(PAUSE_HOLD_MS),
+        };
+        let out = self.teardown(StopReason::OwnerPaused, false);
+        self.held = Some(held);
+        out
+    }
+
+    /// The paused grant this companion is still remembering, if any and not yet lapsed.
+    pub fn held_grant(&self) -> Option<&str> {
+        let h = self.held.as_ref()?;
+        (self.clock.now() < h.until).then_some(h.grant_id.as_str())
+    }
+
+    fn teardown(&mut self, reason: StopReason, tell_server: bool) -> Vec<Outbound> {
         // 1. Close the gate before anything else can observe it open.
         self.latch.stop();
         let Some(mut a) = self.active.take() else {
@@ -702,7 +754,9 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             epoch: a.claims.epoch.clone(),
             status: Status::Stopped { reason: reason.code() },
         }];
-        out.push(Outbound::RevokeToServer { grant_id: a.claims.grant_id.clone(), reason });
+        if tell_server {
+            out.push(Outbound::RevokeToServer { grant_id: a.claims.grant_id.clone(), reason });
+        }
         out
     }
 
@@ -729,7 +783,13 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             | TransportEvent::Reconnected
             | TransportEvent::Resumed => self.end(StopReason::Disconnected),
             TransportEvent::ServerInactive => self.end(StopReason::ServerInactive),
-            TransportEvent::ServerPaused => self.end(StopReason::OwnerPaused),
+            TransportEvent::ServerPaused => self.hold_pause(),
+            // The owner touching their own mouse while a pause is held is how they answer the
+            // resume dialog, so it must not discard the hold. With nothing running there is
+            // nothing for local priority to stop.
+            TransportEvent::PhysicalActivity if self.active.is_none() && self.held.is_some() => {
+                Vec::new()
+            }
             TransportEvent::PhysicalActivity => self.end(StopReason::LocalActivity),
             TransportEvent::EmergencyStopLost => {
                 self.emergency_stop_ready = false;
@@ -752,6 +812,13 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
                 out
             }
             TransportEvent::ParticipantSid { identity, sid } => {
+                if self.held.as_ref().is_some_and(|h| {
+                    identity == h.controller_identity || identity == h.companion_identity
+                }) {
+                    // A held grant belongs to those exact participants; a changed or
+                    // missing one is not the party that was paused.
+                    self.held = None;
+                }
                 let stop = match &self.active {
                     Some(a) => {
                         (identity == a.claims.controller_identity && sid != a.controller_sid)
@@ -767,6 +834,11 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
                 }
             }
             TransportEvent::ParticipantLeft { identity } => {
+                if self.held.as_ref().is_some_and(|h| {
+                    identity == h.controller_identity || identity == h.companion_identity
+                }) {
+                    self.held = None;
+                }
                 let stop = matches!(&self.active, Some(a)
                     if identity == a.claims.controller_identity
                         || identity == a.claims.companion_identity);
@@ -1100,6 +1172,9 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
     /// and network queues (the watchdog requirement).
     pub fn tick(&mut self) -> Vec<Outbound> {
         let now = self.clock.now();
+        if self.held.as_ref().is_some_and(|h| now >= h.until) {
+            self.held = None;
+        }
         let Some(a) = self.active.as_ref() else {
             return Vec::new();
         };
