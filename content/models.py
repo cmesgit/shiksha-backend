@@ -954,6 +954,12 @@ class HomeSection(models.TextChoices):
     HERO = "hero", "Hero"
     WHY_SHIKSHA = "why_shiksha", "Why Shiksha"
     TEACHERS_STUDENTS = "teachers_students", "Teachers & Students"
+    # design_handoff_homepage_v5 §3.4 / Phase 1: "Learn a skill from someone
+    # who does it" — the Skill Dev promo band on the homepage. Copy is
+    # static (homeData.js) through v5 Phase 1-5; this key only exists so the
+    # section can take part in HomeSectionOrder's reorder/show-hide list like
+    # every other section. Making it CMS-editable is optional future work.
+    SKILL_DEV = "skill_dev", "Skill Dev"
     BROWSE_CATEGORIES = "browse_categories", "Browse Categories"
     # Rendered on the homepage (ShowcaseCourse-backed, see above) but has no
     # HomeContentBlock content of its own today — included here so it can
@@ -1013,12 +1019,17 @@ class HomeSection(models.TextChoices):
 
 
 HOMEPAGE_SECTIONS = [
-    HomeSection.HERO, HomeSection.TEACHERS_STUDENTS, HomeSection.COLLABORATE,
+    HomeSection.HERO, HomeSection.TEACHERS_STUDENTS, HomeSection.SKILL_DEV,
+    HomeSection.COLLABORATE,
     HomeSection.FEATURED_COURSES, HomeSection.BROWSE_CATEGORIES,
     HomeSection.RESOURCES, HomeSection.WHY_CHOOSE, HomeSection.WHY_SHIKSHA,
     HomeSection.FAQ, HomeSection.CTA, HomeSection.TICKER_BAND,
     HomeSection.DOWNLOAD_APP,
-]  # excludes COURSES_HERO — matches ShikshaHome.jsx's DEFAULT_ORDER exactly;
+]  # excludes COURSES_HERO — matches ShikshaHome.jsx's DEFAULT_ORDER, with one
+   # deliberate exception: SKILL_DEV sits here where design_handoff_homepage_v5
+   # places it (right after TEACHERS_STUDENTS) ahead of DEFAULT_ORDER actually
+   # moving it there in v5 Phase 5 — a fresh DB seeded between Phase 1 and
+   # Phase 5 gets the final position up front instead of needing a reorder.
    # HomeSectionOrder's seed migration uses this list, so this order is what a
    # FRESH database gets. It does NOT touch a database that has already been
    # seeded (0008 has run there) — use `manage.py reorder_homepage_sections`
