@@ -6,7 +6,8 @@ page.** Getting there needed five frontend fixes (below), all pushed to
 `shiksha-frontend` `Dev` and **ported to the canonical `shared/` tree** on
 `cmesgit/shared` branch `astra-browser-drive-fixes` (`c5e6297`, **not merged**). The
 **teacher dashboard** has them too (`c71f33d`, pushed) and was driven in its own
-classroom; the **student dashboard** is not cloned and still carries the bugs.
+classroom. The **student dashboard** has them too (`ae834f4`, pushed) but its
+classroom is **not yet driven**.
 
 🔴 When this page and `git log` disagree, trust `git log`.
 
@@ -259,7 +260,8 @@ csrf, bindings, snapshot, ws-ticket and heartbeat all hit
 
 Not checked: whether a production proxy rewrote it, masking the bug there. The
 student and teacher dashboards share `urls.js` (`API_URL` ends in `/api`), so they
-very probably carry the same bug; they are not cloned on this machine.
+carried the same bug. Confirmed later by cloning both: their shared files were
+byte-identical to the pre-fix canonical ones.
 
 ## What the failed runs actually were
 
@@ -324,14 +326,24 @@ canonical collaboration tests pass (25). See `SHARED-TREE-SYNC.md` for that tree
 🔴 Still owed:
 * **Merge** `astra-browser-drive-fixes` into `astra-shared-canonical` — until then a
   sync from the canonical branch would revert the fixes.
-* **The student dashboard** carries the same bugs (it shares `urls.js`, so the
-  doubled `/api` too) and gets the fixes only via `node shared/sync.mjs`. It is not
-  cloned on the machine that did this work. (The teacher dashboard is done: `c71f33d`.)
+* Nothing else is owed on the three apps: the teacher dashboard is `c71f33d`
+  (`feat/counsellor-console-v2`) and the student dashboard is `ae834f4` (`Dev`), both
+  pushed. Both were straight copies of the canonical files, and the 25 collaboration
+  tests pass in each. 🔴 A sync from `astra-shared-canonical` **before** the merge above
+  would still revert all three.
 
 Still untested: a physical middle button (autoscroll on
 `pointerdown` button 1 was not checked), a **physical** chord press from the teacher
-page (synthetic was verified there), the student classroom, and a second machine. The
-one `binding_stale` end above did not reproduce and is unexplained.
+page (synthetic was verified there), the **student classroom**, and a second machine.
+The one `binding_stale` end above did not reproduce and is unexplained.
+
+**Why the student classroom is a different test:** there the student is the share
+**owner**, not the controller, so the controller-side checks in the other two apps do
+not apply. It needs the owner's browser flow ("Set up remote assistance", pairing,
+the incoming-request consent dialog, the OD-01 admit disclosure), the seeded student
+given a learner profile and learner context in the test database, and the real
+student UI as owner with the controller simulated by a script (the inverse of the
+harness used here).
 
 The test window that received the injected input is not kept (it lived in the
 session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
