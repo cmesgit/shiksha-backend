@@ -6,6 +6,10 @@ clicking on a student's screen from a browser.
 Written 2026-12-01, after RC-015's browser input engine landed and was mounted
 in `shiksha-frontend`.
 
+> ⚠ **2026-12-05: for finishing Pause/Resume use [WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md).**
+> Two items below are stale: `shared/` now HAS a remote (`cmesgit/shared`, branch
+> `astra-shared-canonical`), and the teacher dashboard CAN now request control (RC-011 is wired).
+
 ## 🔴 Before anything: four things that are not obvious
 
 1. **Nothing is on `main` or `dev`.** The entire backend lives on

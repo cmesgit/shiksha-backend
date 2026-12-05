@@ -4,7 +4,8 @@ Written 2026-12-01. Self-contained: a machine with a fresh clone and this file
 can finish the feature. Read this first; the other docs are detail.
 
 🔴 **OPEN JOB — Resume needs a Windows session.** Everything else is done; the checklist is the
-first block of [WINDOWS_TODO.md](WINDOWS_TODO.md) (design: [RESUME-DESIGN.md](RESUME-DESIGN.md)).
+step-by-step [WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md) (summary: first block of
+[WINDOWS_TODO.md](WINDOWS_TODO.md); design: [RESUME-DESIGN.md](RESUME-DESIGN.md)).
 
 🔴 **When this page and `git log` disagree, trust `git log`.** Five claims in
 these docs were found stale in a single day, two of them written hours earlier.

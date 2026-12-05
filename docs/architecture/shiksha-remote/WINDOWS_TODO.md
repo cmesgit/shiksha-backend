@@ -10,6 +10,9 @@ it can finish it.** Everything else is built, pushed and proven. Do not rebuild 
 buttons are **hidden** (`PAUSE_SUPPORTED = false`) because the real **native consent dialog** has
 never been driven through a pause → resume on Windows, and the change touches the input-safety path.
 
+**The complete step-by-step guide is [WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md) — follow
+that; the list below is only the summary.**
+
 **Do these, in order. Do not skip 2.**
 
 1. **Get current.** Backend branch `docs/shiksha-remote-plan-on-dev` at (or after) `58858e3`;

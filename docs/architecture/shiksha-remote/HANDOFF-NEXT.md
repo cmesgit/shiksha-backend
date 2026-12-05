@@ -8,8 +8,8 @@ and the traps. When this page and `git log` disagree, trust `git log`. Older det
 ## 0. 🔴 START HERE
 
 🔴 **2026-12-05: one job is open — Resume needs a Windows session** (review + drive the real
-dialog, then flip `PAUSE_SUPPORTED`). Checklist: the first block of
-[WINDOWS_TODO.md](WINDOWS_TODO.md). Design and what is proven: [RESUME-DESIGN.md](RESUME-DESIGN.md).
+dialog, then flip `PAUSE_SUPPORTED`). Full guide:
+[WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md) (summary: first block of [WINDOWS_TODO.md](WINDOWS_TODO.md)). Design and what is proven: [RESUME-DESIGN.md](RESUME-DESIGN.md).
 
 **[REMOTE_FINAL.md](REMOTE_FINAL.md)** — everything in one page: where the code
 is, what is done, what is left in order with file/line anchors, the decisions
