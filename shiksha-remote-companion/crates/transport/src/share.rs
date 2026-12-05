@@ -180,7 +180,31 @@ pub fn report_ready<H: Http>(
     }
 }
 
+/// What a heartbeat reply tells the device. Both lists only *prompt a read*: the grant is
+/// fetched and checked before anything happens, and activation still needs the owner's
+/// physical confirmation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeartbeatReply {
+    /// Grants the owner approved in the browser and the device has not yet activated.
+    pub approved: Vec<String>,
+    /// Paused grants whose target asked to resume (a 30 s window on the server).
+    pub resume: Vec<String>,
+}
+
 /// Every 2 s while sharing. An error here means the binding may lapse (TTL 6 s).
+pub fn heartbeat_full<H: Http>(
+    api: &mut DeviceApi<H>,
+    access: &str,
+    host_binding_id: &str,
+    participant_sid: &str,
+    track_sid: &str,
+    capture_generation: u64,
+) -> Result<HeartbeatReply, ApiError> {
+    api.host_heartbeat(access, host_binding_id, participant_sid, track_sid, capture_generation)
+        .map(|v| HeartbeatReply { approved: approved_grants(&v), resume: resume_grants(&v) })
+}
+
+/// As [`heartbeat_full`], keeping only the approved list (the pre-Resume shape).
 pub fn heartbeat<H: Http>(
     api: &mut DeviceApi<H>,
     access: &str,
@@ -189,8 +213,8 @@ pub fn heartbeat<H: Http>(
     track_sid: &str,
     capture_generation: u64,
 ) -> Result<Vec<String>, ApiError> {
-    api.host_heartbeat(access, host_binding_id, participant_sid, track_sid, capture_generation)
-        .map(|v| approved_grants(&v))
+    heartbeat_full(api, access, host_binding_id, participant_sid, track_sid, capture_generation)
+        .map(|r| r.approved)
 }
 
 /// The most grant ids taken from one heartbeat reply. The server holds one live grant per
@@ -201,8 +225,18 @@ pub const MAX_APPROVED_PER_REPLY: usize = 4;
 /// non-empty string is dropped: the list only *prompts a read*; the grant itself is fetched
 /// and checked (signed ticket and all) before anything happens.
 pub fn approved_grants(reply: &serde_json::Value) -> Vec<String> {
+    grant_ids(reply, "approved_grants")
+}
+
+/// The grant ids a heartbeat reply lists as having a live resume intent. Same sanitising and
+/// bound as [`approved_grants`]; an older server omits the key, which is simply "none".
+pub fn resume_grants(reply: &serde_json::Value) -> Vec<String> {
+    grant_ids(reply, "resume_grants")
+}
+
+fn grant_ids(reply: &serde_json::Value, key: &str) -> Vec<String> {
     reply
-        .get("approved_grants")
+        .get(key)
         .and_then(serde_json::Value::as_array)
         .map(|a| {
             a.iter()
@@ -235,6 +269,22 @@ mod tests {
         assert_eq!(approved_grants(&v(&many)).len(), MAX_APPROVED_PER_REPLY);
         let long = format!("{{\"approved_grants\":[\"{}\"]}}", "x".repeat(65));
         assert!(approved_grants(&v(&long)).is_empty());
+    }
+
+    #[test]
+    fn resume_grants_is_sanitised_bounded_and_independent_of_approved() {
+        let v = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        // An older server has no key at all: that is "none", not an error.
+        assert!(resume_grants(&v(r#"{"approved_grants":["g1"]}"#)).is_empty());
+        assert!(resume_grants(&v(r#"{"resume_grants":null}"#)).is_empty());
+        assert!(resume_grants(&v(r#"{"resume_grants":"g1"}"#)).is_empty());
+        assert_eq!(resume_grants(&v(r#"{"resume_grants":["r1","",7,"r2"]}"#)), vec!["r1", "r2"]);
+        let many = format!("{{\"resume_grants\":[{}]}}", (0..20).map(|i| format!("\"r{i}\"")).collect::<Vec<_>>().join(","));
+        assert_eq!(resume_grants(&v(&many)).len(), MAX_APPROVED_PER_REPLY);
+        // The two lists never leak into each other.
+        let both = v(r#"{"approved_grants":["a"],"resume_grants":["r"]}"#);
+        assert_eq!(approved_grants(&both), vec!["a"]);
+        assert_eq!(resume_grants(&both), vec!["r"]);
     }
 
     fn token(payload: &str) -> String {

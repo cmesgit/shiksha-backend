@@ -105,6 +105,9 @@ pub struct Sharing {
     last_ok: Mono,
     /// Grant ids the last heartbeat reply listed as approved, not yet taken by the coordinator.
     approved: Vec<String>,
+    /// Paused grants the last heartbeat reply listed as having a live resume intent, not yet
+    /// taken by the coordinator. Nothing consumes these until the companion can hold a pause.
+    resume: Vec<String>,
     rt: Arc<Runtime>,
 }
 
@@ -298,6 +301,7 @@ where
         last_heartbeat: now,
         last_ok: now,
         approved: Vec::new(),
+        resume: Vec::new(),
         rt: rt.clone(),
     })
 }
@@ -318,6 +322,12 @@ impl Sharing {
         std::mem::take(&mut self.approved)
     }
 
+    /// Paused grant ids the server reported as having a live resume intent since the last call
+    /// (each reported once per heartbeat that lists it, like [`Self::take_approved`]).
+    pub fn take_resume(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.resume)
+    }
+
     /// Call about every 100 ms. `access` is the current access token, if there is one.
     /// `Some(reason)` means: call [`Sharing::end`] now.
     pub fn tick<H: Http>(&mut self, api: &mut DeviceApi<H>, access: Option<&str>, now: Mono) -> Option<EndReason> {
@@ -336,12 +346,17 @@ impl Sharing {
         let Some(token) = access else {
             return (now.since(self.last_ok) > HEARTBEAT_GIVE_UP_MS).then_some(EndReason::HeartbeatLost);
         };
-        match share_api::heartbeat(api, token, &self.hb, &self.participant_sid, &self.track_sid, self.generation) {
-            Ok(ids) => {
+        match share_api::heartbeat_full(api, token, &self.hb, &self.participant_sid, &self.track_sid, self.generation) {
+            Ok(reply) => {
                 self.last_ok = now;
-                for id in ids {
+                for id in reply.approved {
                     if !self.approved.contains(&id) {
                         self.approved.push(id);
+                    }
+                }
+                for id in reply.resume {
+                    if !self.resume.contains(&id) {
+                        self.resume.push(id);
                     }
                 }
                 None
