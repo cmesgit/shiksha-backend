@@ -130,7 +130,10 @@ pre-fix canonical files**, so it carried every bug above.
 | pointer move into the remote test window | ✅ (627, 380) |
 | left click | ✅ logged at (627, 380) |
 | key `t` | ✅ arrived |
-| scroll, right/middle click, Stop chord | not re-driven here (same shared surface component) |
+| scroll down, 3 notches | ✅ `-360` at (626, 380) (3 × `WHEEL_DELTA`; negative is Windows' "down") |
+| scroll up, 1 notch | ✅ `+120` at (626, 380) |
+| right click | ✅ at (627, 380); no stray left click |
+| middle click, Stop chord | not re-driven here (same shared surface component) |
 
 Committed as `c71f33d` on `feat/counsellor-console-v2` (five files only; that branch
 carries unrelated work) and pushed.
@@ -158,6 +161,13 @@ one heartbeat of slack. Not worth changing the constants on this evidence; worth
 watching for in the next long run. The recorder was a throwaway page script, not
 kept: wrap `XMLHttpRequest.prototype.open` and `send`, and log each `/heartbeat/`
 request's start time, duration and status.
+
+Scroll and right click were driven in a later run (same day) on a fresh grant. The
+run before it lost its control dialog to the 30 s approval window (grant `expired`,
+log `Denied(Expired)`); the next request, answered in time, went through. During
+that run the foreground window was Claude, not the test window, so **no keys were
+sent** — wheel and right click go to the window under the cursor, which was the
+always-on-top test window.
 
 **Setup that was needed here (none of it a repo change):**
 * The seeded teacher had the `TEACHER` role but **no `TeacherProfile`**, so teacher
@@ -294,8 +304,9 @@ canonical collaboration tests pass (25). See `SHARED-TREE-SYNC.md` for that tree
   cloned on the machine that did this work. (The teacher dashboard is done: `c71f33d`.)
 
 Still untested: horizontal scroll, a physical middle button (autoscroll on
-`pointerdown` button 1 was not checked), the student classroom, and a second
-machine. The one `binding_stale` end above did not reproduce and is unexplained.
+`pointerdown` button 1 was not checked), middle click and the Stop chord from the
+teacher page (they share the frontend's surface component, which passed), the student
+classroom, and a second machine. The one `binding_stale` end above did not reproduce and is unexplained.
 
 The test window that received the injected input is not kept (it lived in the
 session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
