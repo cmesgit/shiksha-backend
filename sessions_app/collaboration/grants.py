@@ -1112,6 +1112,30 @@ def terminate_for_device(device, *, reason="local_stop"):
     return stopped
 
 
+def resume_intent_grant_ids_for_host(host_binding_id, device):
+    """Public ids of PAUSED grants whose target has asked to resume and whose
+    30-second intent window is still open.
+
+    The resume twin of ``approved_grant_ids_for_host``: it rides the same 2 s
+    heartbeat because the device has no socket. It only *informs*. The companion
+    still has to fetch a consent nonce (which refuses without a live intent) and
+    activate behind a fresh physical confirmation, so listing a grant here
+    grants nothing. Read-only; a lapsed intent is simply not listed.
+    """
+    from sessions_app.models import RemoteControlGrant
+
+    now = timezone.now()
+    rows = (
+        RemoteControlGrant.objects
+        .filter(schema_version=RemoteControlGrant.SCHEMA_V1, status=PAUSED,
+                device_id=device.id, host_binding_id=host_binding_id,
+                resume_intent_expires_at__gt=now)
+        .order_by("pk")
+        .values_list("public_id", flat=True)
+    )
+    return [str(i) for i in rows if i]
+
+
 def approved_grant_ids_for_host(host_binding_id, device):
     """Public ids of grants the owner has approved on this host binding and this device,
     still inside their approval window, that the device has not yet activated.

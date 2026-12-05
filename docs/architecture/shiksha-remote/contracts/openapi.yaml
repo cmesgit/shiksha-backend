@@ -2327,7 +2327,9 @@ paths:
       operationId: heartbeatHostBinding
       summary: Device liveness for an active local share. A descriptor or SID change closes the binding.
         The reply lists ids of grants the owner approved for this device and not yet activated (the device
-        has no notification socket); informs only, activation still needs local confirmation.
+        has no notification socket); informs only, activation still needs local confirmation. resume_grants
+        lists paused grants whose target asked to resume (30 s window); a resume still needs a fresh local
+        confirmation.
       tags:
       - host-bindings
       security: *id005
@@ -2344,9 +2346,13 @@ paths:
                   approved_grants:
                     type: array
                     items: *id001
+                  resume_grants:
+                    type: array
+                    items: *id001
                 required:
                 - expires_in
                 - approved_grants
+                - resume_grants
                 additionalProperties: false
           headers:
             Cache-Control:

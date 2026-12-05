@@ -315,6 +315,9 @@ def heartbeat(request, host_binding_id):
     # Informs only: `activate` still demands `local_confirm`.
     return ok({"expires_in": host_store.READY_TTL_SECONDS,
                "approved_grants": grant_svc.approved_grant_ids_for_host(
+                   host_binding_id, device),
+               # Paused grants whose target has asked to resume (30 s window).
+               "resume_grants": grant_svc.resume_intent_grant_ids_for_host(
                    host_binding_id, device)})
 
 

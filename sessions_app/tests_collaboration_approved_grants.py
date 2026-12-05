@@ -80,3 +80,60 @@ class LeaseRenewalBindsToTheActivationTests(LeaseBase):
         self.assertTrue(claims(first)["activation_hash"])
         self.assertEqual(claims(renewal)["activation_hash"], claims(first)["activation_hash"])
         self.assertEqual(claims(renewal)["activation_hash"], leases.activation_hash(ticket))
+
+
+class ResumeIntentGrantsForHostTests(GrantMachineBase):
+    """The resume twin: a paused grant is offered only while its target's intent is live."""
+
+    def _paused(self):
+        g = self._request()
+        self._approve(g)
+        active = self._activate(g)
+        return grants.pause(active.public_id, expected_version=active.version,
+                            actor_user=self.bob, reason="user_pause")
+
+    def listed(self, device=None, host=None):
+        return grants.resume_intent_grant_ids_for_host(
+            host or self.host_binding, device or self.device)
+
+    def _intend(self, paused):
+        from .tests_collaboration_grants import _principal
+
+        return grants.resume_intent(paused.public_id, principal=_principal(self.bob),
+                                    expected_version=paused.version)
+
+    def test_a_paused_grant_with_no_intent_is_not_offered(self):
+        self._paused()
+        self.assertEqual(self.listed(), [])
+
+    def test_an_intent_makes_the_paused_grant_listed(self):
+        paused = self._paused()
+        self._intend(paused)
+        self.assertEqual(self.listed(), [str(paused.public_id)])
+
+    def test_a_lapsed_intent_is_not_offered(self):
+        paused = self._paused()
+        self._intend(paused)
+        RemoteControlGrant.objects.filter(public_id=paused.public_id).update(
+            resume_intent_expires_at=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(self.listed(), [])
+
+    def test_an_active_grant_is_never_a_resume_candidate(self):
+        g = self._request()
+        self._approve(g)
+        self._activate(g)
+        self.assertEqual(self.listed(), [])
+
+    def test_another_host_binding_is_never_told(self):
+        import uuid
+
+        paused = self._paused()
+        self._intend(paused)
+        self.assertEqual(self.listed(host=str(uuid.uuid4())), [])
+
+    def test_listing_is_information_not_authority(self):
+        """Listed, yet the consent nonce still demands a live intent."""
+        paused = self._paused()
+        with self.assertRaises(grants.GrantError) as caught:
+            grants.issue_consent_nonce(paused.public_id, device=self.device)
+        self.assertEqual(caught.exception.code, "resume_intent_required")
