@@ -86,7 +86,9 @@ synced, so edit those in `shared/src/**` only.
 
 </details>
 
-## 3.2 Drive RC-015 in a browser — once ← **START HERE**
+## 3.2 ~~Drive RC-015 in a browser~~ ✅ DONE 2026-12-04 — see `BROWSER-DRIVE-2026-12-04.md`
+
+_(Original text below is kept; its "never run" claim is no longer true.)_
 
 Everything is build- and test-verified, never browser-verified. This is the one
 open claim in the whole feature.
@@ -260,4 +262,4 @@ hid a live bug.
 | Full-stack (Linux) | 22/22, repeatable |
 | RC-015 protocol | 18/18 golden tests |
 | RC-011 provider | 21/21 |
-| **RC-015 in a browser** | ⚠ **never run** — §3.2 |
+| **RC-015 in a browser** | ✅ driven 2026-12-04; five fixes landed |

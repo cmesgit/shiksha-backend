@@ -4,6 +4,23 @@
 (see `WINDOWS-REMAINING.md`). Everything below can be done on Linux. Trust `git log` over this
 page.
 
+## Update 2026-12-05 — read before §1
+
+Done since this page was written (all pushed; see `BROWSER-DRIVE-2026-12-04.md`):
+
+* **RC-015 has now been driven in a real browser.** Five client bugs were found and fixed; the
+  canonical `shared/` branch is `astra-shared-canonical` (`node shared/sync.mjs --check` clean).
+* The consent dialog shows an "Allow becomes available in N s" countdown.
+* The "control ended" notice names the reason (`local_stop` is the owner's own computer, not a fault).
+* The collaboration **snapshot now returns the full `Grant`** (`controller`, `target`, `reason`),
+  as the contract says — backend `1cda28b`. The client's per-grant fetch is now redundant.
+* Pause now ends the grant; Resume is **not implemented** and the UI no longer offers it.
+
+Still open on Linux: Resume's design (native re-approval); whether to drop the client's redundant
+per-grant fetch (touches `shared/` + all three apps). Still open and needs Windows: why the
+"not approved" log line was absent in the failed runs — the code in `control.rs`/`coordinator.rs`
+does print it, so suspect how the companion was launched (stderr lost).
+
 ## 0. Set up
 
 ```bash
