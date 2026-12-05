@@ -1,5 +1,49 @@
 # Windows TODO — what only a Windows machine can finish
 
+# 🔴 RESUME — THE OPEN JOB (read this first, written 2026-12-05)
+
+**One job is left on Shiksha Remote's Pause/Resume, and only a Windows machine with a person at
+it can finish it.** Everything else is built, pushed and proven. Do not rebuild any of it.
+
+**State:** Pause is *held* and Resume works end to end on **Linux** with scripted consent —
+`E2E_SCENARIO=resume python e2e/run_linux.py` (40 checks; see `RESUME-DESIGN.md`). The browser
+buttons are **hidden** (`PAUSE_SUPPORTED = false`) because the real **native consent dialog** has
+never been driven through a pause → resume on Windows, and the change touches the input-safety path.
+
+**Do these, in order. Do not skip 2.**
+
+1. **Get current.** Backend branch `docs/shiksha-remote-plan-on-dev` at (or after) `58858e3`;
+   canonical `shared/` branch `astra-shared-canonical` at (or after) `eb5bab4`;
+   `node shared/sync.mjs --check` must pass. `git log` beats this page.
+2. **Human review** of the core change: `shiksha-remote-companion/crates/core/src/companion.rs`
+   (`hold_pause`, `teardown`, `held_grant`, the `PhysicalActivity` arm of `on_transport`) and
+   `crates/app/src/{control,coordinator}.rs`. Run a **mutation sweep with `run_in_background`**,
+   never under a foreground timeout (CLAUDE.md says why). Questions the reviewer must answer:
+   can a held pause ever inject input? can a resume skip the native dialog? does a hold survive
+   anything that should end it (list in `RESUME-DESIGN.md`)?
+3. **Drive the real dialog on Windows** (`TESTING-ON-WINDOWS.md` for the stack). With the real
+   companion: share → controller requests → owner approves → native dialog → active, then:
+   * Pause from the owner's page. Expect: cursor stops, grant is `paused` on the server (**not**
+     `failed`), controller sees `owner_paused`, Stop still works.
+   * Ask to resume. Expect: the **native dialog appears again, identical to first approval**.
+   * Answer it **early** and **dismiss** it: grant must end cleanly as `local_stop` and the owner's
+     page must say why. Then answer **after the 3 s dwell**: control resumes under a **new epoch**
+     and the controller's input lands again.
+   * Let a pause sit past ~55 s: the companion must drop it and the server must end it `expired`.
+   * Press the Stop chord during a pause: it must end for good.
+4. **Only if 2 and 3 pass:** set `PAUSE_SUPPORTED = true` in
+   `shared/src/components/live/assistance/ControlStatusBar.jsx` (canonical — **never** edit an
+   app's generated copy), make "Resume" say a confirmation will appear on the owner's computer,
+   `node shared/sync.mjs`, run the three apps' collaboration tests, commit and push `shared/`
+   (branch `astra-shared-canonical` only, never `main`) and each app.
+5. **Record it:** tick this block, update `REMOTE_FINAL.md` §3 and CLAUDE.md, push.
+
+**Known, unrelated:** `run_linux.py` fails ~1 run in 4 with `reliable sequence gap: got N,
+expected 1` before any pause. It is older than Resume and does not mean Resume is broken.
+
+---
+
+
 Companion piece to [REMOTE_FINAL.md](REMOTE_FINAL.md). Everything here needs
 real Windows hardware; everything that didn't is already done.
 
