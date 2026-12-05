@@ -88,8 +88,9 @@ and flips the sign itself, so the browser must send **notches, positive = down**
 lines/3, pages×10, clamped to ±10 — called by the surface; `scroll()` clamps too,
 so a wheel packet is always decodable. Two new tests; 25 pass.
 
-Not covered: horizontal scroll (same path, `dx`), and browsers whose pixel notch
-is not ~100 (Firefox reports differently; the divisor is an approximation).
+Horizontal scroll (same path, `dx`) was driven later from the teacher classroom — see
+that section. Not covered: browsers whose pixel notch is not ~100 (Firefox reports
+differently; the divisor is an approximation).
 
 ### The Stop chord (Ctrl+Alt+Shift+F12) ✅
 Driven with a **physical** key press by the tester, with a live grant and the remote
@@ -132,6 +133,8 @@ pre-fix canonical files**, so it carried every bug above.
 | key `t` | ✅ arrived |
 | scroll down, 3 notches | ✅ `-360` at (626, 380) (3 × `WHEEL_DELTA`; negative is Windows' "down") |
 | scroll up, 1 notch | ✅ `+120` at (626, 380) |
+| scroll right, 3 notches | ✅ `+360` at (626, 380), carrying Tk's Shift modifier (how Tk reports a horizontal wheel, so the companion injected a real `MOUSEEVENTF_HWHEEL`) |
+| scroll left, 1 notch | ✅ `-120`, Shift modifier; right is positive, left negative |
 | right click | ✅ at (627, 380); no stray left click |
 | middle click | ✅ at (628, 381); no stray left/right click, wheel or keys. 🟡 **Synthetic** `button: 1` pointer-event pair dispatched on the engaged surface (the pane's mouse tool has no middle click), same caveat as the frontend row |
 | Stop chord (Ctrl+Alt+Shift+F12) | ✅ grant `revoked`, `reason: local_stop` within 1 s; the page left "You are controlling…"; a later hover did not drive the cursor. 🟡 **Synthetic** key events (`keybd_event`, all keys released in a `finally`), sent at the tester's request after one 40 s wait with no physical press — so it exercises the hotkey handler, not the physical keyboard path (that was verified in the frontend classroom) |
@@ -172,6 +175,18 @@ always-on-top test window. Middle click was driven in a third run the same day, 
 grant whose control dialog was answered first time. The Stop chord was a fourth run.
 The test window logged **no keys** for the synthetic chord, i.e. the system hotkey took
 the F12 and the modifiers never reached a window.
+
+Horizontal scroll was a fifth run, and it needed three control requests. The first two
+ended **exactly 5.1 s after approval** with `local_stop` and no `active` state, even
+though the tester waited ~4 s. Reading `consent.rs` explained it: the control dialog
+opens with **Deny focused and Allow disabled**; **Tab only reaches Allow once the 3 s
+dwell is over** (before that it leaves focus on Deny); and **Enter or Space on Deny
+denies the request**, which the companion reports as `local_stop`. The dialog also
+opens a few seconds *after* the browser's "Request control" click (the companion hears
+about the approval on its heartbeat), so a count that starts from the click can end
+before the dwell does. The third request, with Tab pressed once after Allow looked
+enabled, went active in ~5 s. This is inferred from the code and the timing; the
+dialog itself was not observed.
 
 **Setup that was needed here (none of it a repo change):**
 * The seeded teacher had the `TEACHER` role but **no `TeacherProfile`**, so teacher
@@ -260,7 +275,13 @@ answering. `CONSENT_DWELL_MS` is 3 s, and Enter/Space cannot approve before it.
   `grant …: not approved (…)` — but that line never appeared. Either stderr is lost
   on that path or the cause is elsewhere. Worth a look before T22.
 * A dwell that silently kills the request, with no hint in the browser, will read
-  as "broken" to a real user. The consent UX needs to say "wait 3 s".
+  as "broken" to a real user. The consent UX needs to say "wait 3 s". **Strengthened by
+  the horizontal-scroll run:** the mechanism is a Tab pressed too early, or Enter on
+  the default-focused Deny, ending the grant as `local_stop` with no log line, and
+  the browser just shows the request vanish. That happened to the tester repeatedly
+  across these sessions, following written instructions. Consider a visible "Allow is
+  available in N s" on the dialog, and a reason shown to the controller (the grant
+  already records `local_stop`).
 
 Also seen and explained:
 
@@ -307,10 +328,10 @@ canonical collaboration tests pass (25). See `SHARED-TREE-SYNC.md` for that tree
   doubled `/api` too) and gets the fixes only via `node shared/sync.mjs`. It is not
   cloned on the machine that did this work. (The teacher dashboard is done: `c71f33d`.)
 
-Still untested: horizontal scroll, a physical middle button (autoscroll on
+Still untested: a physical middle button (autoscroll on
 `pointerdown` button 1 was not checked), a **physical** chord press from the teacher
-page (synthetic was verified there), the student classroom, and a second machine. The one `binding_stale` end above did not reproduce and is
-unexplained.
+page (synthetic was verified there), the student classroom, and a second machine. The
+one `binding_stale` end above did not reproduce and is unexplained.
 
 The test window that received the injected input is not kept (it lived in the
 session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
