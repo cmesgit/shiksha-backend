@@ -72,6 +72,12 @@ where
         Ok(r) => r,
         Err(n) => return Outcome::NotReady(n),
     };
+    // A resume is only for a pause this companion itself saw and is still holding. Anything
+    // else (a restart, a lapsed hold, another grant) is not asked about: the server's say-so
+    // that a grant is paused with an intent is not, on its own, a reason to open a dialog.
+    if ready.resume && lock_driver(driver).companion().held_grant() != Some(ready.grant_id.as_str()) {
+        return Outcome::NotReady(NotReady::NotHeld);
+    }
 
     // A dialog opened under a live grant could be answered by the input it asks about.
     let grant_active = lock_driver(driver).companion().is_controlled();
@@ -100,6 +106,7 @@ where
             capture_generation: ready.capture_generation,
             approved_capabilities: approved.decision.capabilities.clone(),
             wall_now_unix,
+            resume: ready.resume,
         },
     );
     match result {

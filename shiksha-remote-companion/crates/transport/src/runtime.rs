@@ -442,6 +442,8 @@ pub struct ActivateParams<'a> {
     pub capture_generation: u64,
     pub approved_capabilities: Vec<String>,
     pub wall_now_unix: i64,
+    /// Resume a paused grant (`/resume/`) instead of activating an approved one.
+    pub resume: bool,
 }
 
 /// Activate a grant the owner approved with a physical click. Returns the status
@@ -477,7 +479,9 @@ where
         ActivateError::Failed { why, retry_same_consent: plan.retry_same_consent, terminated }
     };
 
-    let act = match api.activate(
+    let call = if p.resume { DeviceApi::<H>::resume } else { DeviceApi::<H>::activate };
+    let act = match call(
+        api,
         p.access_token,
         p.grant_id,
         p.consent_nonce,

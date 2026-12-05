@@ -248,6 +248,31 @@ fn activate_carries_the_lease_nonce_and_the_local_confirmation() {
 }
 
 #[test]
+fn resume_posts_the_same_body_to_the_resume_path() {
+    let http = FakeHttp::default();
+    http.push(ok(r#"{"grant":{},"activation_jwt":"A","lease_jwt":"L"}"#));
+    let mut a = new_api(http.clone());
+    let act = a.resume("t", "g1", "cn", 5, 7, "LN").unwrap();
+    assert_eq!((act.activation_jwt.as_str(), act.lease_jwt.as_str()), ("A", "L"));
+    let sent = &http.sent()[0];
+    assert!(sent.url.ends_with("/grants/g1/resume/"), "{}", sent.url);
+    let body: Value = serde_json::from_str(sent.body.as_ref().unwrap()).unwrap();
+    assert_eq!(body["lease_nonce"], "LN");
+    assert_eq!(body["local_confirm"], true);
+    assert_eq!(body["consent_nonce"], "cn");
+    assert_eq!(body["expected_version"], 5);
+}
+
+#[test]
+fn activate_still_goes_to_the_activate_path() {
+    let http = FakeHttp::default();
+    http.push(ok(r#"{"grant":{},"activation_jwt":"A","lease_jwt":"L"}"#));
+    let mut a = new_api(http.clone());
+    a.activate("t", "g1", "cn", 3, 7, "LN").unwrap();
+    assert!(http.sent()[0].url.ends_with("/grants/g1/activate/"));
+}
+
+#[test]
 fn get_grant_is_a_get_with_no_body_and_reads_the_servers_names_and_nonce() {
     let http = FakeHttp::default();
     http.push(ok(

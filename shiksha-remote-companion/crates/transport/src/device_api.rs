@@ -354,9 +354,38 @@ impl<H: Http> DeviceApi<H> {
         capture_generation: u64,
         lease_nonce: &str,
     ) -> Result<Activation, ApiError> {
+        self.activate_at("activate", access, grant_id, consent_nonce, expected_version, capture_generation, lease_nonce)
+    }
+
+    /// Re-activate a *paused* grant after the owner asked to resume and physically confirmed
+    /// again. The same transition and the same body as [`Self::activate`]; the server demands a
+    /// live resume intent as well, and answers with a fresh epoch, ticket and lease.
+    pub fn resume(
+        &mut self,
+        access: &str,
+        grant_id: &str,
+        consent_nonce: &str,
+        expected_version: u64,
+        capture_generation: u64,
+        lease_nonce: &str,
+    ) -> Result<Activation, ApiError> {
+        self.activate_at("resume", access, grant_id, consent_nonce, expected_version, capture_generation, lease_nonce)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn activate_at(
+        &mut self,
+        path_name: &str,
+        access: &str,
+        grant_id: &str,
+        consent_nonce: &str,
+        expected_version: u64,
+        capture_generation: u64,
+        lease_nonce: &str,
+    ) -> Result<Activation, ApiError> {
         let v = self.call(
             "POST",
-            &format!("grants/{grant_id}/activate/"),
+            &format!("grants/{grant_id}/{path_name}/"),
             Some(json!({
                 "consent_nonce": consent_nonce, "expected_version": expected_version,
                 "capture_generation": capture_generation, "local_confirm": true,

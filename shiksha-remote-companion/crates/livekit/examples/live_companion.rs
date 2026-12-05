@@ -408,6 +408,7 @@ fn main() {
             capture_generation: ready.capture_generation,
             approved_capabilities: view.capabilities.clone(),
             wall_now_unix: unix_now(),
+            resume: false,
         },
     ) {
         Ok(fx) => fx,

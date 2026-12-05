@@ -137,12 +137,17 @@ fn run(c: Arc<Coordinator>) {
     }
 }
 
+/// Longer than the server's 30 s resume-intent window, so one intent is put to the owner once;
+/// a fresh intent after this is a fresh question.
+const RESUME_OFFER_COOLDOWN: Duration = Duration::from_secs(35);
+
 /// Tick the share until it ends, then take it down.
 fn keep(c: &Arc<Coordinator>, api: &mut DeviceApi<ReqwestHttp>, mut sharing: Sharing, label: &str) {
     // Control is only possible with a pinned key; sharing never needs one.
     let stop = Arc::new(AtomicBool::new(false));
     let grant_tx = if c.trust.is_some() { Some(start_control(c, sharing.generation(), label.to_string(), stop.clone())) } else { None };
     let mut offered: HashSet<String> = HashSet::new();
+    let mut resume_offered: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
 
     loop {
         thread::sleep(TICK);
@@ -156,6 +161,19 @@ fn keep(c: &Arc<Coordinator>, api: &mut DeviceApi<ReqwestHttp>, mut sharing: Sha
             if let Some(tx) = &grant_tx {
                 if offered.insert(id.clone()) {
                     println!("The owner approved a control request ({id}); checking it.");
+                    let _ = tx.send(id);
+                }
+            }
+        }
+        // A paused grant whose owner asked to resume. The control thread re-reads the grant
+        // and only asks the owner if this companion is actually holding that pause. The
+        // heartbeat repeats the id for the whole 30 s intent window, so one prompt per window.
+        for id in sharing.take_resume() {
+            if let Some(tx) = &grant_tx {
+                let recently = resume_offered.get(&id).is_some_and(|t| t.elapsed() < RESUME_OFFER_COOLDOWN);
+                if !recently {
+                    println!("The owner asked to resume control ({id}); checking it.");
+                    resume_offered.insert(id.clone(), std::time::Instant::now());
                     let _ = tx.send(id);
                 }
             }

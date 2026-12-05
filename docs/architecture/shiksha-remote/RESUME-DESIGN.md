@@ -49,16 +49,26 @@ still refuse without a live intent and a physical confirmation. Six tests in
 
 Workspace: `cargo test --workspace` 417 passed, 0 failed (was 404).
 
-## Left — the companion
+3. **Wiring (done, Linux-tested with fakes).** `device_api.resume()` posts the same body to
+   `grants/{id}/resume/`; `ActivateParams.resume` selects it; `ready_from` accepts `paused`
+   (still demands the server's nonce, which it withholds without a live intent, and a matching
+   capture generation, so a capture moved during the pause is refused) and reports
+   `Ready.resume`. `control::handle_grant` refuses a resume the core is not holding
+   (`NotReady::NotHeld`) before any dialog opens. `coordinator::keep` feeds `take_resume()` to
+   the control thread with a 35 s per-grant cooldown (one prompt per 30 s intent window). The
+   dialog is the **same** `kit.ask` as first approval: same dwell, same wording. A dismissed or
+   early-answered dialog terminates the paused grant as `local_stop`, as it does for a first
+   approval. `cargo test --workspace` 423 passed, 0 failed.
 
-3. **`app/src/coordinator.rs` + `control.rs`** — consume `take_resume()`: for an id the core is
-   actually holding (`held_grant()`), run the same path as a new approval: `get_grant` → the
-   **native consent dialog, identical to first approval** (no shorter dwell, no pre-ticked
-   answer) → activate. The activation call must hit `/resume/` (not `/activate/`), with a fresh
-   lease nonce; the core adopts the new epoch from the ticket. An id the core is *not* holding
-   (companion restarted, hold lapsed) must be ignored, not prompted.
-4. **`ControlStatusBar.jsx`** — flip `PAUSE_SUPPORTED` only after 3 is verified on Windows, and
-   make "Resume" say a confirmation will appear on the owner's computer.
+## Left
+
+* **A full-stack Linux resume scenario.** `live_companion` has no lease-worker pause detection
+  and `run_linux.py` has no pause/resume-intent step, so nothing yet exercises pause → hold →
+  intent → resume against a real server end to end. It can be built with the fake input
+  adapter and a scripted consent, and would prove the protocol before Windows is involved.
+* **Windows verification** of the real native dialog, below.
+* **`ControlStatusBar.jsx`** — flip `PAUSE_SUPPORTED` only after that, and make "Resume" say a
+  confirmation will appear on the owner's computer.
 
 ## What must be verified on Windows (not provable here)
 

@@ -21,9 +21,12 @@ pub struct Context {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotReady {
-    /// Anything but `approved`: `requested` is not the owner's yes, and `active` and
-    /// the rest are not for activating.
+    /// Anything but `approved` (or `paused`, for a resume): `requested` is not the owner's
+    /// yes, and `active` and the rest are not for activating.
     NotApproved(String),
+    /// A paused grant this companion is not holding (it restarted, or the hold lapsed). A
+    /// resume is only ever offered for a pause the companion itself saw.
+    NotHeld,
     NoConsentNonce,
     /// The server recorded a capture generation and it is not the one being published.
     /// (An approved grant has none yet: the companion supplies it at activation.)
@@ -37,6 +40,9 @@ pub enum NotReady {
 }
 
 pub struct Ready {
+    /// True for a paused grant whose owner asked to resume: activation then goes to
+    /// `/resume/`, and the caller must first check that the core is holding this grant.
+    pub resume: bool,
     pub grant_id: String,
     pub version: u64,
     pub consent_nonce: String,
@@ -45,9 +51,11 @@ pub struct Ready {
 }
 
 pub fn ready_from(g: &GrantView, ctx: Context) -> Result<Ready, NotReady> {
-    if g.state != "approved" {
-        return Err(NotReady::NotApproved(g.state.clone()));
-    }
+    let resume = match g.state.as_str() {
+        "approved" => false,
+        "paused" => true,
+        _ => return Err(NotReady::NotApproved(g.state.clone())),
+    };
     let nonce = match g.consent_nonce.as_deref() {
         Some(n) if !n.is_empty() => n.to_string(),
         _ => return Err(NotReady::NoConsentNonce),
@@ -80,6 +88,7 @@ pub fn ready_from(g: &GrantView, ctx: Context) -> Result<Ready, NotReady> {
         return Err(NotReady::Broadcast);
     }
     Ok(Ready {
+        resume,
         grant_id: g.id.clone(),
         version: g.version,
         consent_nonce: nonce,
@@ -149,8 +158,10 @@ mod tests {
     }
 
     #[test]
-    fn only_approved_is_worth_asking_about() {
-        for st in ["requested", "active", "paused", "declined", "revoked", "expired", "completed", "failed", ""] {
+    fn only_approved_or_a_paused_resume_is_worth_asking_about() {
+        // `paused` is deliberately absent: it is a resume, covered by its own tests, and the
+        // caller additionally requires that the core is holding that exact pause.
+        for st in ["requested", "active", "declined", "revoked", "expired", "completed", "failed", ""] {
             let mut g = grant();
             g.state = st.into();
             assert_eq!(
@@ -229,5 +240,45 @@ mod tests {
         let mut g = grant();
         g.policy = Some(policy("off", true));
         assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::Broadcast));
+    }
+
+    #[test]
+    fn an_approved_grant_is_not_a_resume_and_a_paused_one_is() {
+        assert!(!ready_from(&grant(), ctx()).ok().unwrap().resume);
+        let mut g = grant();
+        g.state = "paused".into();
+        assert!(ready_from(&g, ctx()).ok().unwrap().resume);
+    }
+
+    #[test]
+    fn a_paused_grant_still_needs_its_nonce_and_a_matching_capture() {
+        let mut g = grant();
+        g.state = "paused".into();
+        g.consent_nonce = None; // the server withholds it without a live resume intent
+        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::NoConsentNonce));
+        let mut g = grant();
+        g.state = "paused".into();
+        g.capture_generation = Some(8); // the capture moved while paused
+        assert_eq!(
+            ready_from(&g, ctx()).err(),
+            Some(NotReady::CaptureChanged { server: 8, local: 7 })
+        );
+    }
+
+    #[test]
+    fn a_paused_grant_is_still_refused_when_recording_or_broadcast() {
+        let mut g = grant();
+        g.state = "paused".into();
+        g.policy = Some(policy("on", false));
+        assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::RecordingOn));
+    }
+
+    #[test]
+    fn every_other_state_is_still_not_for_activating() {
+        for st in ["requested", "active", "revoked", "failed", "expired", "declined", "completed"] {
+            let mut g = grant();
+            g.state = st.into();
+            assert_eq!(ready_from(&g, ctx()).err(), Some(NotReady::NotApproved(st.into())), "{st}");
+        }
     }
 }
