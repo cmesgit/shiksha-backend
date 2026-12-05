@@ -143,7 +143,21 @@ server accepts a lease only if the binding's last heartbeat is at most 3 s old
 every 2 s, so one late heartbeat ends control. That thin margin is a hypothesis, not
 a finding: the access log showed no failed request near the end and is buffered, so
 I could not tell which binding went stale. The frontend app held grants for 30 s up
-to ~2 min in earlier runs. Re-run before acting on it.
+to ~2 min in earlier runs.
+
+**Re-run (same day): did not reproduce.** One grant stayed active ~4.5 min: ~110 s
+fully idle, then the engage click, two hovers and screenshots, then a left click and
+a key into the logging window (the same sequence that preceded the failure), then 70 s
+more. A recorder in the page (an `XMLHttpRequest` wrapper plus a 500 ms timer) logged
+**138 binding heartbeats, all `200`; longest gap 2,002 ms (none over 2,500 ms);
+slowest response 33 ms; the page's timer never stalled for more than 513 ms.** So the
+browser kept the binding well inside the 3 s limit, and the 2 s versus 3 s margin did
+not bite. Treat the original end as an **unreproduced one-off**: the cause stays
+unknown, and a single slow heartbeat remains a plausible trigger because there is only
+one heartbeat of slack. Not worth changing the constants on this evidence; worth
+watching for in the next long run. The recorder was a throwaway page script, not
+kept: wrap `XMLHttpRequest.prototype.open` and `send`, and log each `/heartbeat/`
+request's start time, duration and status.
 
 **Setup that was needed here (none of it a repo change):**
 * The seeded teacher had the `TEACHER` role but **no `TeacherProfile`**, so teacher
@@ -158,6 +172,10 @@ to ~2 min in earlier runs. Re-run before acting on it.
   hosted dev site (`dev.shikshacom.com`); the redirect URLs were pointed at
   localhost so nothing was entered there. Cookies on `localhost` are shared across
   ports, so one login serves both apps.
+* **The share dialog expires 30 s after it opens** (`APPROVAL_DEADLINE_MS`), with
+  `Denied(Expired)` and nothing else in the log. Two re-run attempts lost to it before
+  the tester clicked **Allow with the mouse** (mouse movement only matters once a
+  grant is active; the control dialog still wants the keyboard).
 * The overnight session end left the owner with `left_at` set, so binding returned
   `409 presence_stale`; cleared in the test database. Re-run `seed.py` (it needs
   `REPO` and `SEED_OUT`) to bring the session back to `live`.
@@ -277,7 +295,7 @@ canonical collaboration tests pass (25). See `SHARED-TREE-SYNC.md` for that tree
 
 Still untested: horizontal scroll, a physical middle button (autoscroll on
 `pointerdown` button 1 was not checked), the student classroom, and a second
-machine. The `binding_stale` end above is unexplained.
+machine. The one `binding_stale` end above did not reproduce and is unexplained.
 
 The test window that received the injected input is not kept (it lived in the
 session scratchpad): an always-on-top Tk window that logs left/right clicks, wheel
