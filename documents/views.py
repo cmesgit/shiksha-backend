@@ -107,7 +107,24 @@ def _verification_visible_q(user):
 def _base_documents(user, include_removed=False):
     """The single annotated base queryset for public listing/detail. Hides
     moderator-removed documents unless include_removed=True (moderator views)."""
-    qs = Document.objects.select_related("owner", "owner__document_profile", "category", "research_submission").prefetch_related("research_submission__cases", "topics", "files")
+    # ⚠ `tags` and the owner's profile rows were missing here, and the card
+    # serializer touches all of them, so a 10-card page cost 75 queries (130
+    # with verification on). Per document, author_badge alone did five:
+    # forum_profile, identities, teacher_profile and two for has_role.
+    # Measured against a real DB, not inferred — and `?page_size=100` put it
+    # near 1,300 against a box whose ceiling is PG max_connections.
+    qs = (Document.objects
+          .select_related(
+              "owner", "owner__document_profile", "category", "research_submission",
+              # Reverse OneToOnes: select_related handles these, and without
+              # them every `getattr(user, "forum_profile", None)` is a query.
+              "owner__forum_profile", "owner__teacher_profile",
+          )
+          .prefetch_related(
+              "research_submission__cases", "topics", "files",
+              "tags",                 # get_tags read this per row
+              "owner__identities",    # author_badge filters this per row
+          ))
     if not include_removed:
         qs = qs.filter(is_removed=False)
         visible = _verification_visible_q(user)
@@ -391,13 +408,78 @@ def _owned_collection(request, slug):
     return col, None
 
 
-def _toggle_follow(user, target_type, target_key):
-    obj, created = Follow.objects.get_or_create(
+_COUNT_DEDUP_SECONDS = 6 * 60 * 60
+
+
+def _already_counted(request, kind, document_id):
+    """True when this viewer has already been counted for this document
+    recently. Records the visit as a side effect when it has not.
+
+    ⚠ Both counters were AllowAny with no throttle and no dedup, so a plain
+    loop of anonymous POSTs moved them one-for-one — 30 posts measured as 30
+    views. That is not just cosmetic: the default Browse sort is Trending,
+    which orders by `view_count`, so anyone could promote their own upload to
+    the top of the library from a shell. Refreshes and link preview bots
+    inflated it the same way, honestly but just as wrongly.
+
+    Keyed per account when signed in and per IP otherwise. The IP bucket is
+    deliberately coarse — a school behind one NAT shares it, so a second
+    pupil's genuine read inside the window is not counted. Under-counting a
+    shared classroom is the better failure here; the alternative leaves the
+    number trivially forgeable, and this one feeds ranking.
+    """
+    from django.core.cache import cache
+
+    if request.user.is_authenticated:
+        who = f"u{request.user.pk}"
+    else:
+        fwd = (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",")[0].strip()
+        who = "ip" + (fwd or request.META.get("REMOTE_ADDR") or "unknown")
+    key = f"explore:count:{kind}:{document_id}:{who}"
+    if cache.get(key):
+        return True
+    cache.set(key, 1, _COUNT_DEDUP_SECONDS)
+    return False
+
+
+def _desired_state(request, key):
+    """The state the client is ASKING FOR, or None if it only said "toggle".
+
+    ⚠ Save / Like / Follow all POST a desired state (`{"saved": true}`) and
+    all three used to discard the body and flip whatever the row currently
+    was. That is only equivalent while the client's idea of the current state
+    is right, and it is not: the store seeds from localStorage and never reads
+    the `is_saved` / `is_liked` / `is_following` the serializers already emit.
+    So saving a document on one browser and pressing Save on a second — where
+    the button still reads unsaved — sent `{"saved": true}` and DELETED the
+    row, while the second browser's button turned "Saved". The two devices
+    then disagreed permanently.
+
+    None (no key in the body) keeps the old toggle behaviour, so any client
+    that sends an empty POST — the mobile app among them — is unaffected.
+    """
+    if key not in getattr(request, "data", {}):
+        return None
+    value = request.data.get(key)
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def _set_follow(user, target_type, target_key, want=None):
+    """Idempotent. `want=None` toggles."""
+    rows = Follow.objects.filter(
         user=user, target_type=target_type, target_key=str(target_key))
-    if not created:
-        obj.delete()
-        return False
-    return True
+    if want is None:
+        want = not rows.exists()
+    if want:
+        # get_or_create, not create: the (user, target) pair is unique, and a
+        # double-click raced the check and surfaced as a 500.
+        Follow.objects.get_or_create(
+            user=user, target_type=target_type, target_key=str(target_key))
+    else:
+        rows.delete()
+    return want
 
 
 # =====================================================
@@ -605,6 +687,18 @@ class DocumentsView(APIView):
                     status=status.HTTP_409_CONFLICT,
                 )
 
+        # ⚠ Derive the type from the FILE, never from the client's claim.
+        # Extra files already do this (see _attach_set_children), so the two
+        # paths disagreed: the web uploader's extType() only knew the Office
+        # extensions and returned "PDF" for everything else in a ~45-extension
+        # allow-list, so a .png/.mp4/.zip was stored as a PDF — and
+        # set_signals copies this onto the set's FIRST DocumentFile, which is
+        # what the Images / Audio-and-video / Data facet matches on. The first
+        # file was therefore mis-filed while files 2..n were correct.
+        # Falls back to the posted value only when there is no file to read.
+        upload_ext = (getattr(upload, "name", "") or "").rsplit(".", 1)[-1]
+        derived_filetype = upload_ext.upper()[:10] if upload and "." in getattr(upload, "name", "") else ""
+
         doc = Document.objects.create(
             owner=request.user,
             title=data["title"],
@@ -616,7 +710,7 @@ class DocumentsView(APIView):
             level=data.get("level", ""),
             language=data.get("language", "English"),
             institution=data.get("institution", ""),
-            filetype=data.get("filetype", "PDF"),
+            filetype=derived_filetype or data.get("filetype", "PDF"),
             pages=data.get("pages", 0),
             file=upload,
             file_hash=file_hash,
@@ -729,12 +823,15 @@ class ToggleSaveView(APIView):
 
     def post(self, request, document_id):
         doc = get_object_or_404(Document, pk=document_id, is_removed=False)
-        existing = SavedDocument.objects.filter(user=request.user, document=doc).first()
-        if existing:
-            existing.delete()
-            return Response({"saved": False})
-        SavedDocument.objects.create(user=request.user, document=doc)
-        return Response({"saved": True})
+        rows = SavedDocument.objects.filter(user=request.user, document=doc)
+        want = _desired_state(request, "saved")
+        if want is None:
+            want = not rows.exists()
+        if want:
+            SavedDocument.objects.get_or_create(user=request.user, document=doc)
+        else:
+            rows.delete()
+        return Response({"saved": want})
 
 
 class ToggleLikeView(APIView):
@@ -747,35 +844,46 @@ class ToggleLikeView(APIView):
                 {"detail": "You can't like your own upload."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        existing = DocumentLike.objects.filter(user=request.user, document=doc).first()
-        if existing:
-            existing.delete()
-            return Response({"liked": False, "likes": doc.likes.count()})
-        DocumentLike.objects.create(user=request.user, document=doc)
-        return Response({"liked": True, "likes": doc.likes.count()})
+        rows = DocumentLike.objects.filter(user=request.user, document=doc)
+        want = _desired_state(request, "liked")
+        if want is None:
+            want = not rows.exists()
+        if want:
+            DocumentLike.objects.get_or_create(user=request.user, document=doc)
+        else:
+            rows.delete()
+        return Response({"liked": want, "likes": doc.likes.count()})
 
 
 class RecordViewView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = "explore_count"
+    throttle_classes = [ScopedRateThrottle]
 
     def post(self, request, document_id):
         doc = get_object_or_404(Document, pk=document_id, is_removed=False)
+        if _already_counted(request, "view", doc.pk):
+            return Response({"views": doc.view_count, "counted": False})
         # F() rather than read-then-write: two readers opening the same
         # document at once both computed `view_count + 1` from the same stale
         # read and one increment was lost.
         Document.objects.filter(pk=doc.pk).update(view_count=F("view_count") + 1)
         doc.refresh_from_db(fields=["view_count"])
-        return Response({"views": doc.view_count})
+        return Response({"views": doc.view_count, "counted": True})
 
 
 class RecordDownloadView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = "explore_count"
+    throttle_classes = [ScopedRateThrottle]
 
     def post(self, request, document_id):
         doc = get_object_or_404(Document, pk=document_id, is_removed=False)
+        if _already_counted(request, "download", doc.pk):
+            return Response({"downloads": doc.download_count, "counted": False})
         Document.objects.filter(pk=doc.pk).update(download_count=F("download_count") + 1)
         doc.refresh_from_db(fields=["download_count"])
-        return Response({"downloads": doc.download_count})
+        return Response({"downloads": doc.download_count, "counted": True})
 
 
 class CreateReportView(APIView):
@@ -860,7 +968,8 @@ class FollowAuthorView(APIView):
                 {"detail": "You can't follow yourself."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        following = _toggle_follow(request.user, Follow.TARGET_AUTHOR, user.username)
+        following = _set_follow(request.user, Follow.TARGET_AUTHOR, user.username,
+                                _desired_state(request, "following"))
         return Response({"following": following})
 
 
