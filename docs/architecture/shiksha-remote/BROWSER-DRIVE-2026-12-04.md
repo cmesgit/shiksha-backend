@@ -4,7 +4,8 @@ Closes the one open claim in `REMOTE_FINAL.md` §3.2: **pointer movement, keyboa
 left, right and middle click, scroll and the Stop chord now work from the real
 page.** Getting there needed five frontend fixes (below), all pushed to
 `shiksha-frontend` `Dev` and **ported to the canonical `shared/` tree** on
-`cmesgit/shared` branch `astra-browser-drive-fixes` (`c5e6297`, **not merged**). The
+`cmesgit/shared`, now on **`astra-shared-canonical`** (`c5e6297`, fast-forwarded in as
+`1212576`). The
 **teacher dashboard** has them too (`c71f33d`, pushed) and was driven in its own
 classroom. The **student dashboard** has them too (`ae834f4`, pushed) but its
 classroom is **not yet driven**.
@@ -323,14 +324,20 @@ Nothing uncommitted in the frontend. All five fixes are on `origin/Dev`: bugs 1�
 were exactly canonical plus these changes, so it was a straight copy; the
 canonical collaboration tests pass (25). See `SHARED-TREE-SYNC.md` for that tree.
 
-🔴 Still owed:
-* **Merge** `astra-browser-drive-fixes` into `astra-shared-canonical` — until then a
-  sync from the canonical branch would revert the fixes.
-* Nothing else is owed on the three apps: the teacher dashboard is `c71f33d`
-  (`feat/counsellor-console-v2`) and the student dashboard is `ae834f4` (`Dev`), both
-  pushed. Both were straight copies of the canonical files, and the 25 collaboration
-  tests pass in each. 🔴 A sync from `astra-shared-canonical` **before** the merge above
-  would still revert all three.
+**Merged (2026-12-05):** `astra-shared-canonical` was fast-forwarded from `f7ec60d` to
+`1212576` (no force; `main` and `rc011/assistance-consent-ui` untouched), so a sync
+from the canonical branch no longer reverts the fixes. `1212576` also changes
+`sync.mjs` (skip an app that is not checked out; compare modulo CRLF/LF) and adds a
+"Working across machines" section to that repo's README. `D:\shiksha\shared` on the
+machine that did this work is a clone of it, next to the three apps, and
+`node shared/sync.mjs --check` passes there. See `SHARED-TREE-SYNC.md`.
+
+Nothing is owed on the three apps: the teacher dashboard is `c71f33d`
+(`feat/counsellor-console-v2`) and the student dashboard is `ae834f4` (`Dev`), both
+pushed, both straight copies of the canonical files, 25 collaboration tests passing in
+each. Still open about `shared/`: the original laptop's local tree has not adopted
+`1212576` yet (see `SHARED-TREE-SYNC.md`), and the repo's default branch is still
+`main`, the unrelated older tree.
 
 Still untested: a physical middle button (autoscroll on
 `pointerdown` button 1 was not checked), a **physical** chord press from the teacher
