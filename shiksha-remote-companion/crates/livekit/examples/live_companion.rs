@@ -22,7 +22,7 @@ use livekit::webrtc::native::yuv_helper;
 use serde_json::json;
 use shiksha_companion_core::adapter::FakeInputAdapter;
 use shiksha_companion_core::clock::SystemClock;
-use shiksha_companion_core::companion::{Capture, Companion, DeviceIdentity, InputOrigin, StopLatch, StopReason};
+use shiksha_companion_core::companion::{Capture, Companion, DeviceIdentity, InputOrigin, StopLatch, StopReason, TransportEvent};
 use shiksha_companion_core::ticket::KeySet;
 use shiksha_companion_core::dpop::ClockOffset;
 use shiksha_companion_livekit::share::publish_screen;
@@ -32,7 +32,7 @@ use shiksha_companion_transport::request;
 use shiksha_companion_transport::runtime::{self, SharedDriver};
 use shiksha_companion_transport::session::{lower, Driver, Effects};
 use shiksha_companion_transport::share as share_api;
-use shiksha_companion_transport::device_api::{ApiConfig, DeviceApi, Proofs};
+use shiksha_companion_transport::device_api::{ApiConfig, ApiError, DeviceApi, Proofs};
 use shiksha_companion_transport::entropy::OsEntropy;
 use shiksha_companion_transport::http::ReqwestHttp;
 use shiksha_companion_transport::keys::{P256Key, Sha256Hasher};
@@ -490,7 +490,20 @@ fn main() {
                         },
                         Err(e) => eprintln!("lease verify: {e:?}"),
                     },
-                    Err(e) => eprintln!("lease: {e:?}"),
+                    Err(e) => {
+                        eprintln!("lease: {e:?}");
+                        // `not_active` is what a paused grant answers too. Ask which it is, as
+                        // the real runtime does, so a pause is held instead of read as a loss.
+                        if matches!(&e, ApiError::Server { code, .. } if code == "not_active")
+                            && matches!(lease_api.get_grant(&access2, &gid), Ok(g) if g.state == "paused")
+                        {
+                            let outs = runtime::lock_driver(&driver)
+                                .companion_mut()
+                                .on_transport(TransportEvent::ServerPaused);
+                            let _ = tx.try_send(lower(outs));
+                            step("the server says the grant is paused: holding it, not ending it");
+                        }
+                    }
                 }
             }
         });
@@ -518,6 +531,123 @@ fn main() {
     if !reported {
         emit("FATAL", "no input ever reached the adapter");
         std::process::exit(1);
+    }
+
+    // ── 7b. Resume: pause is held, the owner asks again, consent is given again ──────
+    // Scripted consent (there is no dialog on Linux): the protocol is what is under test, the
+    // physical-origin requirement is still enforced by the core.
+    if scenario == "resume" {
+        let gid = ready.grant_id.clone();
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let mut verified_at: Option<usize> = None;
+        let mut offered = false;
+        while Instant::now() < deadline {
+            // The share's heartbeat has to keep going while we wait: it is also how the
+            // device learns that the owner asked to resume.
+            match share_api::heartbeat_full(&mut api, &access, &pending.id, &companion_sid, &track_sid, 1) {
+                Ok(r) => {
+                    if verified_at.is_some() && r.resume.iter().any(|i| *i == gid) {
+                        offered = true;
+                    }
+                }
+                Err(e) => step(&format!("host heartbeat: {e:?}")),
+            }
+            if verified_at.is_none() {
+                let d = runtime::lock_driver(&driver);
+                if !d.companion().is_controlled() && d.companion().held_grant() == Some(gid.as_str()) {
+                    let n = d.companion().adapter().injected().len();
+                    verified_at = Some(n);
+                    emit("PAUSE_HELD", &format!("{gid} {n}"));
+                }
+            }
+            if offered {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(700));
+        }
+        let Some(injected_at_pause) = verified_at else {
+            emit("FATAL", "the pause was never held");
+            std::process::exit(1);
+        };
+        if !offered {
+            emit("FATAL", "the heartbeat never listed the grant for resume");
+            std::process::exit(1);
+        }
+        emit("RESUME_OFFERED", &gid);
+
+        let view = match api.get_grant(&access, &gid) {
+            Ok(v) => v,
+            Err(e) => {
+                emit("FATAL", &format!("get_grant (resume) failed: {e:?}"));
+                std::process::exit(1);
+            }
+        };
+        let ready2 = match request::ready_from(
+            &view,
+            request::Context {
+                meeting_title: pending.room_label.clone(),
+                display_label: "harness-1".into(),
+                stop_shortcut: "Ctrl+Alt+Shift+F12".into(),
+                local_capture_generation: 1,
+            },
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                emit("FATAL", &format!("ready_from refused the resume: {e:?}"));
+                std::process::exit(1);
+            }
+        };
+        if !ready2.resume {
+            emit("FATAL", "ready_from did not mark a paused grant as a resume");
+            std::process::exit(1);
+        }
+        let held_ok = runtime::lock_driver(&driver).companion().held_grant() == Some(ready2.grant_id.as_str());
+        if !held_ok {
+            emit("FATAL", "the core was not holding the grant it was asked to resume");
+            std::process::exit(1);
+        }
+        emit("RESUME_READY", &ready2.grant_id);
+
+        let effects2 = match runtime::activate_grant(
+            &mut api,
+            &driver,
+            &clock,
+            &trust,
+            InputOrigin::Physical,
+            runtime::ActivateParams {
+                access_token: &access,
+                grant_id: &ready2.grant_id,
+                consent_nonce: &ready2.consent_nonce,
+                expected_version: ready2.version,
+                capture_generation: ready2.capture_generation,
+                approved_capabilities: view.capabilities.clone(),
+                wall_now_unix: unix_now(),
+                resume: true,
+            },
+        ) {
+            Ok(fx) => fx,
+            Err(e) => {
+                emit("FATAL", &format!("resume activation failed: {e:?}"));
+                std::process::exit(1);
+            }
+        };
+        let _ = out_tx.blocking_send(effects2);
+        emit("RESUMED", &gid);
+
+        let deadline = Instant::now() + Duration::from_secs(40);
+        let mut after = injected_at_pause;
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(300));
+            after = runtime::lock_driver(&driver).companion().adapter().injected().len();
+            if after > injected_at_pause {
+                break;
+            }
+        }
+        if after <= injected_at_pause {
+            emit("FATAL", "no input reached the adapter after the resume");
+            std::process::exit(1);
+        }
+        emit("INJECTED_AFTER_RESUME", &after.to_string());
     }
 
     // The ending. Each is a different way authority can stop.

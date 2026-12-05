@@ -60,12 +60,33 @@ Workspace: `cargo test --workspace` 417 passed, 0 failed (was 404).
    early-answered dialog terminates the paused grant as `local_stop`, as it does for a first
    approval. `cargo test --workspace` 423 passed, 0 failed.
 
+## Proven end to end on Linux (2026-12-05)
+
+`E2E_SCENARIO=resume python e2e/run_linux.py` — real backend, real LiveKit, the `live_companion`
+example with scripted consent (no native dialog). **40 checks**, in order: the owner pauses from
+the browser → the companion **holds** it (no terminate; the server still reports `paused`) → the
+controller is told `owner_paused` → the owner asks to resume (grant stays `paused`) → the
+heartbeat lists the grant in `resume_grants` → `ready_from` accepts it as a resume → the device
+resumes through `/resume/` → **new epoch** → the controller gets a fresh challenge → input flows
+again → owner terminate ends it with no input after. Passed 3 of 4 consecutive runs.
+
+🔴 **The one failure in four is not the resume path.** It is an older harness race that exists
+without any of this work (4 failures in ~10 baseline `owner` runs, with and without these changes):
+the controller's first reliable packets arrive before the companion accepts them, so the companion
+logs `reliable sequence gap: got N, expected 1` and ends the grant before any pause. Unexplained;
+worth a look separately.
+
+Things the run found:
+* **`binding_stale` is the harness going quiet, not a product bug.** A browser binding lives 6 s
+  and real browsers renew it every 2 s. `run_linux.py` did not, which only mattered once a run got
+  long enough (a held pause). It now renews both bindings, **for the resume scenario only**, so
+  the other scenarios behave exactly as before. This is the cause of the "`binding_stale` did not
+  reproduce, unexplained" note in `BROWSER-DRIVE-2026-12-04.md`.
+* **`activate_grant` swallowed the server's refusal reason** (every 4xx read as `ServerRefused`).
+  It now logs `activation refused by the server: <status> <code>: <detail>`.
+
 ## Left
 
-* **A full-stack Linux resume scenario.** `live_companion` has no lease-worker pause detection
-  and `run_linux.py` has no pause/resume-intent step, so nothing yet exercises pause → hold →
-  intent → resume against a real server end to end. It can be built with the fake input
-  adapter and a scripted consent, and would prove the protocol before Windows is involved.
 * **Windows verification** of the real native dialog, below.
 * **`ControlStatusBar.jsx`** — flip `PAUSE_SUPPORTED` only after that, and make "Resume" say a
   confirmation will appear on the owner's computer.

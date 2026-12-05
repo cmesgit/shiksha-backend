@@ -14,9 +14,11 @@ Done since this page was written (all pushed; see `BROWSER-DRIVE-2026-12-04.md`)
 * The "control ended" notice names the reason (`local_stop` is the owner's own computer, not a fault).
 * The collaboration **snapshot now returns the full `Grant`** (`controller`, `target`, `reason`),
   as the contract says — backend `1cda28b`. The client's per-grant fetch is now redundant.
-* Pause now ends the grant; Resume is **not implemented** and the UI no longer offers it.
+* Pause is now **held** by the companion and Resume works end to end on Linux with scripted consent
+  (`E2E_SCENARIO=resume`, see `RESUME-DESIGN.md`). The UI still hides Pause/Resume
+  (`PAUSE_SUPPORTED = false`) until the real native dialog is verified on Windows.
 
-Still open on Linux: Resume's design (native re-approval); whether to drop the client's redundant
+Still open on Linux: the early-packet harness race (`reliable sequence gap: got N, expected 1`, ~1 run in 4); whether to drop the client's redundant
 per-grant fetch (touches `shared/` + all three apps). Still open and needs Windows: why the
 "not approved" log line was absent in the failed runs — the code in `control.rs`/`coordinator.rs`
 does print it, so suspect how the companion was launched (stderr lost).

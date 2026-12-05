@@ -493,7 +493,12 @@ where
         Err(ApiError::Http(HttpError::NotSent(_))) | Err(ApiError::Build(_)) => {
             return Err(fail(api, ActivationFailure::NotSent))
         }
-        Err(ApiError::Server { .. }) => return Err(fail(api, ActivationFailure::ServerRefused)),
+        Err(ApiError::Server { status, code, detail, .. }) => {
+            // Which refusal it was is the whole diagnosis: a missing resume intent, a moved
+            // capture and a stale version all read the same as "ServerRefused" otherwise.
+            eprintln!("activation refused by the server: {status} {code}: {detail}");
+            return Err(fail(api, ActivationFailure::ServerRefused));
+        }
         Err(_) => return Err(fail(api, ActivationFailure::Ambiguous)),
     };
 

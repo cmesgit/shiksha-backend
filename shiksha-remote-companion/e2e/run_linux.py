@@ -234,6 +234,22 @@ async def main():
     check(rcb.status_code == 201, "controller participant binding created", show(rcb))
     c_bid = rcb.json()["binding_id"]
 
+    # Real browsers renew their bindings every 2 s (a binding lives 6 s). Without this the run
+    # only works while it is short, and a longer one — a pause held for a resume — ends with
+    # `binding_stale`, which looks like a product bug and is the harness going quiet.
+    async def keep_bindings_alive():
+        while True:
+            for b, bid, sid in ((owner, o_bid, o_sid), (ctrl, c_bid, c_sid)):
+                try:
+                    await th(b.post, f"/bindings/{bid}/heartbeat/", {"participant_sid": sid})
+                except Exception:
+                    pass
+            await asyncio.sleep(2)
+
+    # Only the resume scenario is long enough to need it; the others behave exactly as before.
+    keepalive_task = asyncio.create_task(
+        keep_bindings_alive() if SCENARIO == "resume" else asyncio.sleep(0))
+
     req = await th(ctrl.post, "/grants/", {
         "controller_binding_id": c_bid, "host_binding_id": pending,
         "capabilities": ["pointer.move", "keyboard.text"],
@@ -329,8 +345,72 @@ async def main():
     renewed = await comp.expect("LEASE_RENEWED", 30)
     check(renewed == gid, "the lease renewed against the real server", renewed)
 
+    # ── Pause, hold, resume (E2E_SCENARIO=resume) ────────────────────────
+    # The owner pauses from the browser; the companion must HOLD it (no terminate), the owner
+    # asks to resume, and the companion re-activates through /resume/ with a new epoch. Consent
+    # is scripted on the Linux side; everything the server and transport check is real.
+    if SCENARIO == "resume":
+        old_epoch = epoch
+        g0 = await th(owner.get, f"/grants/{gid}/")
+        p = await th(owner.post, f"/grants/{gid}/pause/",
+                     {"expected_version": g0.json()["version"], "reason": "user_pause"})
+        check(p.status_code == 200 and p.json().get("state") == "paused",
+              "owner paused the grant from the browser", show(p))
+
+        held = (await comp.expect("PAUSE_HELD", 30)).split()
+        check(held[0] == gid, "the companion HELD the pause instead of ending the grant", held)
+        n_at_pause = int(held[1])
+
+        end = time.time() + 10
+        while status["stopped"] is None and time.time() < end:
+            await asyncio.sleep(0.1)
+        check(status["stopped"] == "owner_paused",
+              "the controller was told the owner paused (not that control broke)", status["stopped"])
+
+        g1 = await th(owner.get, f"/grants/{gid}/")
+        check(g1.json().get("state") == "paused",
+              "the server still holds the grant as paused (the companion sent no terminate)",
+              g1.json().get("state"))
+
+        # Input sent during the hold must go nowhere.
+        await beat_task
+        await send("move", {"u": 0.6, "v": 0.6}, False)
+        await asyncio.sleep(0.5)
+
+        ri = await th(owner.post, f"/grants/{gid}/resume-intent/",
+                      {"expected_version": g1.json()["version"]})
+        check(ri.status_code == 200 and ri.json().get("state") == "paused",
+              "owner asked to resume (the grant stays paused: no browser-only resume)", show(ri))
+
+        offered = await comp.expect("RESUME_OFFERED", 40)
+        check(offered == gid, "the heartbeat told the device about the resume intent", offered)
+        rr = await comp.expect("RESUME_READY", 20)
+        check(rr == gid, "ready_from accepted the paused grant as a resume", rr)
+        resumed = await comp.expect("RESUMED", 30)
+        check(resumed == gid, "the device resumed through /resume/ with a fresh ticket and lease", resumed)
+
+        # A new epoch: the old one must not work again.
+        status.update(ready=False, nonces=[], stopped=None, errors=[])
+        seq["r"] = seq["m"] = 0
+        g2 = await th(ctrl.get, f"/grants/{gid}/")
+        epoch = g2.json().get("epoch", "")
+        check(g2.json().get("state") == "active" and epoch and epoch != old_epoch,
+              "the grant is active again under a NEW epoch", f"{old_epoch[:8]} -> {epoch[:8]}")
+
+        end = time.time() + 10
+        while not status["nonces"] and time.time() < end:
+            await asyncio.sleep(0.05)
+        check(bool(status["nonces"]), "controller received a fresh challenge after the resume")
+        beat_task = asyncio.create_task(beat())
+        for _ in range(5):
+            await send("move", {"u": 0.75, "v": 0.75}, False)
+            await asyncio.sleep(0.1)
+
+        after = int(await comp.expect("INJECTED_AFTER_RESUME", 30))
+        check(after > n_at_pause, "input flows again after the resume", f"{n_at_pause} -> {after}")
+
     # ── The ending ───────────────────────────────────────────────────────
-    if SCENARIO == "owner":
+    if SCENARIO in ("owner", "resume"):
         gv2 = await th(owner.get, f"/grants/{gid}/")
         ver = gv2.json()["version"]
         t = await th(owner.post, f"/grants/{gid}/terminate/",
@@ -357,6 +437,7 @@ async def main():
           "controller was told the grant stopped, and why", status["stopped"])
 
     await comp.expect("DONE")
+    keepalive_task.cancel()
     await c_room.disconnect()
     await o_room.disconnect()
     comp.stop()
