@@ -556,7 +556,7 @@ class HomeHeroHighlightsView(APIView):
         from django.contrib.auth import get_user_model
         from livestream.models import LiveSession
         from materials.models import StudyMaterial
-        from quizzes.models import Quiz
+        from quizzes.models import PracticeSet, Quiz
         from quizzes.visibility import visible_quiz_q
 
         User = get_user_model()
@@ -665,22 +665,56 @@ class HomeHeroHighlightsView(APIView):
             .select_related("subject__course")
             .order_by("-created_at")[:limit]
         )
+        quiz_type_items = []
         for quiz in quizzes:
             bits = [quiz.subject.name]
             if quiz.time_limit_minutes:
                 bits.append(f"{quiz.time_limit_minutes} min")
-            items.append({
+            quiz_type_items.append({
                 "type": "new_quiz",
                 "title": quiz.title,
                 "subtitle": " · ".join(bits),
                 "timestamp": quiz.created_at,
                 # This Quiz (quizzes.models.Quiz) has no anonymous detail
-                # page, and the Public Quiz Hub is a disjoint model
-                # (PracticeSet) with no FK to this row at all — it cannot
-                # resolve to this specific quiz. Fall back to the parent
-                # course, same honesty reasoning as new_material above.
+                # page, so this falls back to the parent course, same
+                # honesty reasoning as new_material above.
                 "course_slug": quiz.subject.course.slug or None,
+                "practice_set_slug": None,
             })
+
+        # Public Quiz Hub practice sets (quizzes.models.PracticeSet) are a
+        # DISJOINT model from Quiz above — course-less, batch-less, no FK
+        # between the two (see PracticeSet's own docstring). They share the
+        # "new_quiz" card type because to a visitor both are just "a new
+        # quiz appeared"; unlike a Quiz row, a PracticeSet DOES have a real
+        # anonymous detail page (the Hub's own `/quiz?set=<slug>` deep link,
+        # see QuizHub.jsx), so it gets an honest direct link instead of
+        # falling back to a course.
+        practice_sets = (
+            PracticeSet.objects.filter(
+                status=PracticeSet.STATUS_PUBLISHED, created_at__gte=since,
+            )
+            .select_related("subject_tag")
+            .order_by("-created_at")[:limit]
+        )
+        for practice_set in practice_sets:
+            bits = [practice_set.subject_tag.label]
+            if practice_set.minutes:
+                bits.append(f"{practice_set.minutes} min")
+            quiz_type_items.append({
+                "type": "new_quiz",
+                "title": practice_set.title,
+                "subtitle": " · ".join(bits),
+                "timestamp": practice_set.created_at,
+                "course_slug": None,
+                "practice_set_slug": practice_set.slug,
+            })
+
+        # Both sources already queried at most `limit` rows each; re-cap the
+        # merged, time-sorted result so "new_quiz" still contributes no more
+        # than FEED_LIMIT_PER_TYPE cards overall, matching every other type.
+        quiz_type_items.sort(key=lambda item: item["timestamp"], reverse=True)
+        items.extend(quiz_type_items[:limit])
 
         now = timezone.now()
         sessions = (
