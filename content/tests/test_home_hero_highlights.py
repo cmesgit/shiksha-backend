@@ -32,7 +32,7 @@ from courses.models import (
 )
 from livestream.models import LiveSession
 from materials.models import StudyMaterial
-from quizzes.models import Quiz
+from quizzes.models import Choice, PracticeSet, Question, QuestionTag, Quiz
 
 User = get_user_model()
 
@@ -70,6 +70,26 @@ class HomeHeroHighlightsTests(TestCase):
             own_subject = Subject.objects.create(course=self.course, name=f"{username}-subject")
             TeachingAssignment.objects.create(subject=own_subject, teacher=user, is_active=True)
         return user
+
+    def _practice_set(self, title="Practice Set 01", status=PracticeSet.STATUS_PUBLISHED,
+                       subject_label="Mathematics"):
+        """A PracticeSet with one real publishable() bank question under it —
+        PracticeSet.pick_questions()/available_count aren't exercised by the
+        hero feed directly, but a tag with zero publishable questions is a
+        realistic "soon" state this helper deliberately avoids by default.
+        subject_label must be unique per call (QuestionTag enforces a unique
+        (kind, slug) constraint with no auto-dedup, unlike PracticeSet.slug)."""
+        tag = QuestionTag.objects.create(kind=QuestionTag.KIND_SUBJECT, label=subject_label)
+        question = Question.objects.create(
+            text="2 + 2 = ?", explanation="Basic addition.",
+            bank_state=Question.BANK_STATE_ACCEPTED,
+        )
+        question.tags.add(tag)
+        Choice.objects.create(question=question, text="4", is_correct=True)
+        Choice.objects.create(question=question, text="3", is_correct=False)
+        return PracticeSet.objects.create(
+            title=title, subject_tag=tag, status=status, minutes=10,
+        )
 
     def test_anonymous_can_read(self):
         res = self.client.get(self.url)
@@ -296,6 +316,38 @@ class HomeHeroHighlightsTests(TestCase):
         self.assertTrue(teacher_items)
         for item in teacher_items:
             self.assertNotIn("course_slug", item)
+
+    def test_feed_includes_a_published_practice_set_as_new_quiz_with_direct_link(self):
+        ps = self._practice_set(title="Algebra Basics — Practice Set 01")
+        feed = self.client.get(self.url).json()["feed"]
+        quiz_items = [i for i in feed if i["type"] == "new_quiz"]
+        matching = [i for i in quiz_items if i["practice_set_slug"] == ps.slug]
+        self.assertEqual(len(matching), 1)
+        item = matching[0]
+        self.assertEqual(item["title"], "Algebra Basics — Practice Set 01")
+        self.assertIn("Mathematics", item["subtitle"])
+        # Unlike a quizzes.Quiz item, a practice set has a real anonymous
+        # detail page and must NOT fall back to a course link.
+        self.assertIsNone(item["course_slug"])
+
+    def test_feed_excludes_a_draft_practice_set(self):
+        self._practice_set(status=PracticeSet.STATUS_DRAFT)
+        feed = self.client.get(self.url).json()["feed"]
+        self.assertFalse([i for i in feed if i["type"] == "new_quiz"])
+
+    def test_new_quiz_type_stays_capped_when_both_sources_contribute(self):
+        """quizzes.Quiz and PracticeSet are disjoint sources feeding the same
+        "new_quiz" card type — the merge must not let the type exceed
+        FEED_LIMIT_PER_TYPE just because it now has two sources."""
+        from content.views import HomeHeroHighlightsView
+        limit = HomeHeroHighlightsView.FEED_LIMIT_PER_TYPE
+        for i in range(limit):
+            Quiz.objects.create(subject=self.subject, title=f"Quiz {i}", is_assigned=True)
+        for i in range(limit):
+            self._practice_set(title=f"Practice Set {i}", subject_label=f"Mathematics {i}")
+        feed = self.client.get(self.url).json()["feed"]
+        quiz_items = [i for i in feed if i["type"] == "new_quiz"]
+        self.assertEqual(len(quiz_items), limit)
 
     def test_live_session_excludes_cancelled_and_completed(self):
         now = timezone.now()
