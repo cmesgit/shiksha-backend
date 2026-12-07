@@ -42,6 +42,7 @@ from .serializers import (
     CommentSerializer,
     ReplySerializer,
     CreateCommentSerializer,
+    UpdateCommentSerializer,
     PublicForumProfileSerializer,
     UpdateForumProfileSerializer,
     UserReplySerializer,
@@ -575,6 +576,30 @@ class CreateCommentView(APIView):
             CommentSerializer(reply, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class UpdateCommentView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, comment_id):
+        reply = get_object_or_404(Reply, pk=comment_id)
+        # Same owner-or-staff gate as DeleteCommentView, for both `kind`s
+        # (answer and comment are both `Reply` rows).
+        if reply.author != request.user and not request.user.is_staff:
+            return Response(
+                {"detail": "You can only edit your own comments."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        serializer = UpdateCommentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        reply.content = serializer.validated_data["content"]
+        reply.save(update_fields=["content", "updated_at"])
+
+        reply = Reply.objects.filter(pk=reply.pk).annotate(
+            upvote_count=Count("upvotes", distinct=True),
+        ).select_related("author").first()
+        return Response(CommentSerializer(reply, context={"request": request}).data)
 
 
 class DeleteCommentView(APIView):

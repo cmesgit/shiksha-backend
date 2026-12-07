@@ -13,6 +13,7 @@ from .views import (
     DeleteThreadView,
     ListCommentsView,
     CreateCommentView,
+    UpdateCommentView,
     DeleteCommentView,
     TogglePostUpvoteView,
     ToggleCommentUpvoteView,
@@ -92,6 +93,7 @@ urlpatterns = [
     # Comments / answers
     path("threads/<int:thread_id>/comments/", ListCommentsView.as_view(), name="forum-comments"),
     path("threads/<int:thread_id>/comments/create/", CreateCommentView.as_view(), name="forum-create-comment"),
+    path("comments/<int:comment_id>/update/", UpdateCommentView.as_view(), name="forum-update-comment"),
     path("comments/<int:comment_id>/delete/", DeleteCommentView.as_view(), name="forum-delete-comment"),
     path("comments/<int:comment_id>/upvote/", ToggleCommentUpvoteView.as_view(), name="forum-toggle-comment-upvote"),
 
