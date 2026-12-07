@@ -130,6 +130,11 @@ POLICY = {
     # class (24h + 1h + now), so the "classes" category toggle must be able
     # to switch it off without also killing the reminders they do want.
     "livestream.started":  {"category": "classes",  "email": OPT_OUT, "sms": OFF, "push": REQUIRED},
+    # Email OFF on purpose for now: these are new verbs and adding a new
+    # email stream is a product call, not a bug fix. In-app + push tells the
+    # student; flip email to OPT_OUT if that turns out not to be enough.
+    "livestream.cancelled":   {"category": "classes", "email": OFF, "sms": OFF, "push": REQUIRED},
+    "livestream.rescheduled": {"category": "classes", "email": OFF, "sms": OFF, "push": REQUIRED},
     "assignment.posted":   {"category": "learning", "email": OFF,     "sms": OFF, "push": OPT_OUT},
     "assignment.graded":   {"category": "learning", "email": OPT_OUT, "sms": OFF, "push": OPT_OUT},
     # TEACHER-facing: a student turned work in. Declared explicitly rather
