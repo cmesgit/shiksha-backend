@@ -1597,3 +1597,55 @@ from .settings_models import (  # noqa: F401, E402
     TourState,
     UserSession,
 )
+
+
+class TeacherAvailability(models.Model):
+    """A teacher's weekly hours for Academy PRIVATE-session requests.
+
+    `slots` maps a short weekday to the hour slots the teacher takes, e.g.
+    {"Mon": ["09:00", "10:00"], "Sat": ["17:00"]}. Each "HH:00" covers that
+    whole hour, in the platform's local time (the same naive local time
+    PrivateSession.scheduled_time is stored in).
+
+    No row, or no hours selected at all, means NO restriction — that is how
+    every teacher behaved before this existed (the teacher page posted to a
+    route that never existed, 2026-12-08 audit), so nothing changes for a
+    teacher until they opt in. Lives in `accounts` rather than sessions_app
+    only to stay clear of the Astra branches' sessions_app migration numbers.
+    """
+
+    DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    HOURS = tuple(f"{h:02d}:00" for h in range(6, 21))   # 06:00 … 20:00
+
+    teacher = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="private_availability",
+    )
+    slots = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Availability of {self.teacher_id}"
+
+    @property
+    def is_restricting(self):
+        return any(self.slots.get(d) for d in self.DAYS)
+
+    def covers(self, date, start_time, duration_minutes):
+        """Does the selected set cover [start, start+duration) on `date`?"""
+        if not self.is_restricting:
+            return True
+        from datetime import datetime, timedelta
+        start = datetime.combine(date, start_time)
+        end = start + timedelta(minutes=max(int(duration_minutes or 0), 1))
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        while hour < end:
+            day = self.DAYS[hour.weekday()]
+            if f"{hour.hour:02d}:00" not in (self.slots.get(day) or []):
+                return False
+            hour += timedelta(hours=1)
+        return True
+
+    def describe_day(self, date):
+        hours = sorted(self.slots.get(self.DAYS[date.weekday()]) or [])
+        return ", ".join(hours)
