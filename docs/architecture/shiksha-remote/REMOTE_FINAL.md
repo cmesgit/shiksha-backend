@@ -3,7 +3,9 @@
 Written 2026-12-01. Self-contained: a machine with a fresh clone and this file
 can finish the feature. Read this first; the other docs are detail.
 
-🔴 **OPEN JOB — Resume needs a Windows session.** Everything else is done; the checklist is the
+🔴 **OPEN JOB — Resume: one Windows row left (row 8, restart-then-Resume).** 9 of 10 rows passed on
+real Windows on 2026-12-07 ([evidence](evidence/resume-windows-2026-12-07.md)); the UI flag stays off
+until row 8 is shown. Everything else is done; the checklist is the
 step-by-step [WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md) (summary: first block of
 [WINDOWS_TODO.md](WINDOWS_TODO.md); design: [RESUME-DESIGN.md](RESUME-DESIGN.md)).
 

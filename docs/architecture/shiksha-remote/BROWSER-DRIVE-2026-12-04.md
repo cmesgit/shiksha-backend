@@ -352,6 +352,12 @@ Verified live in the student classroom, owner side, with a scripted controller:
 Tests: the companion's core and transport suites (every target) and the platform-windows
 provenance tests (17) pass; `node shared/sync.mjs --check` passes across the three apps.
 
+**Update 2026-12-07 — Resume IS now built and mostly verified.** The Linux machine built it (held
+pause, `resume_grants` in the host heartbeat reply, `/resume/` behind the same native dialog, new
+epoch; see `RESUME-DESIGN.md`), and 9 of 10 rows were then driven on real Windows with the real
+dialogs (`evidence/resume-windows-2026-12-07.md`). Only the restart-then-Resume row is unproven, so
+`PAUSE_SUPPORTED` is still `false`. The paragraph below is the 2026-12-04 state, kept for history.
+
 **Still not built: real Resume.** It would need a device `resume` call, a native
 re-approval dialog, a fresh epoch and lease, resume intents surfaced to the companion (the
 host heartbeat reply would have to list them, as it lists approved grants), and core

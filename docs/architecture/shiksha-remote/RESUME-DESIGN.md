@@ -121,7 +121,10 @@ step is logging in the pump's receive path, not more reading of the core.
 
 ## Left
 
-* **Windows verification** of the real native dialog, below.
+* **Windows verification** of the real native dialog, below. **2026-12-07: done for 9 of 10 rows**
+  ([evidence](evidence/resume-windows-2026-12-07.md)); only the restart-then-Resume row (the
+  `control.rs` guard's call site) is still unproven end to end. It also settled the "log-line
+  mystery": `grant …: not approved (…)` does print — the earlier runs just lost stderr.
 * **`ControlStatusBar.jsx`** — flip `PAUSE_SUPPORTED` only after that, and make "Resume" say a
   confirmation will appear on the owner's computer.
 

@@ -10,6 +10,19 @@ it can finish it.** Everything else is built, pushed and proven. Do not rebuild 
 buttons are **hidden** (`PAUSE_SUPPORTED = false`) because the real **native consent dialog** has
 never been driven through a pause → resume on Windows, and the change touches the input-safety path.
 
+**UPDATE 2026-12-07 — Windows run done, one row still open.** Step 2 (review) and step 3 were
+executed on a real Windows PC with the real native dialogs: **9 of 10 rows pass** (pause, moves ignored
+while paused, Stop chord, Resume dialog, early/dismissed answer, new epoch, 60 s expiry, real input
+during a pause, real mouse ends an active grant). **Row 8 — restart the companion, then Resume, no
+dialog — is NOT proven end to end** (the restarted companion was not sharing, so the guard in
+`control.rs` was probably never reached; the native dialogs then stopped appearing). Evidence:
+[evidence/resume-windows-2026-12-07.md](evidence/resume-windows-2026-12-07.md). `PAUSE_SUPPORTED`
+stays **false**; steps 4 and 5 are not done. To finish: on a Windows session where the dialogs appear,
+with the companion **sharing**, pause and click Resume about 54 s later (the companion's 55 s hold has
+lapsed, the server's 60 s has not) — expect `grant …: not ready (NotHeld)` in the companion's stderr
+and no dialog. Test discipline: no typing or mouse during an active grant (your own keypress ends it
+as `local_activity`).
+
 **The complete step-by-step guide is [WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md) — follow
 that; the list below is only the summary.**
 
