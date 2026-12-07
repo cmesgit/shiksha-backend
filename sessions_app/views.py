@@ -1177,13 +1177,20 @@ def subject_teachers(request, subject_id):
         except Exception:
             pass
 
-    data = [
-        {
+    # One row per TEACHER, not per assignment. A subject normally carries a
+    # course-wide AND a batch-scoped row for the same teacher, so listing rows
+    # showed every teacher twice. TeachingAssignment.teacher is also SET_NULL
+    # and active rows with nobody in them exist on prod (NEET Preparation →
+    # Biology), where `st.teacher.id` raised AttributeError → 500.
+    data, seen = [], set()
+    for st in qs.filter(teacher__isnull=False):
+        if st.teacher_id in seen:
+            continue
+        seen.add(st.teacher_id)
+        data.append({
             "id": str(st.teacher.id),
             "name": get_user_name(st.teacher),
-        }
-        for st in qs
-    ]
+        })
 
     return Response(data)
 

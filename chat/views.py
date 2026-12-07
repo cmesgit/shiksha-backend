@@ -20,6 +20,8 @@ moderation, blocking, and suspension are enforced identically everywhere —
 exactly the guarantee the M0-era docstring above this file already
 described for text sends.
 """
+import uuid
+
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -114,16 +116,32 @@ class StartDirectView(APIView):
             # Accept either a TeacherProfile id OR a User id. The Academy
             # teacher pages (Teachers/TeacherDetail) key off user.id, while the
             # skill cards & directory pass teacher_profile.id — both resolve here.
-            target = TeacherProfile.objects.filter(id=target_id).first()
+            #
+            # TeacherProfile.id is an INTEGER and User.id a UUID, so try only
+            # the lookup the value can be: `filter(id=<uuid>)` raises
+            # ValueError ("Field 'id' expected a number") before the user__id
+            # fallback ever ran — Message on an Academy teacher's page was a
+            # 500 (2026-12-08 audit).
+            target_str = str(target_id or "")
+            target = None
+            if target_str.isdigit():
+                target = TeacherProfile.objects.filter(id=int(target_str)).first()
             if not target:
-                target = TeacherProfile.objects.filter(user__id=target_id).first()
+                try:
+                    uuid.UUID(target_str)
+                except ValueError:
+                    pass
+                else:
+                    target = TeacherProfile.objects.filter(user__id=target_str).first()
         else:
-            target = LearnerProfile.objects.filter(id=target_id, is_active=True).first()
+            # Integer pk too: a non-numeric id is "not found", not a 500.
+            target = (LearnerProfile.objects.filter(id=int(target_id), is_active=True).first()
+                      if str(target_id or "").isdigit() else None)
         if not target:
             raise ValidationError({"target_id": "Target not found."})
 
         # Don't allow starting a thread with yourself.
-        if kind == target_kind and str(getattr(obj, "id", "")) == str(target_id):
+        if kind == target_kind and getattr(obj, "id", None) == target.id:
             raise ValidationError({"target_id": "You cannot message yourself."})
 
         # M3 (Phase 3 §10): the DM matrix — same check-then-create shape as
