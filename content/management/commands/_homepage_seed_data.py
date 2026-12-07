@@ -552,6 +552,25 @@ LIST_ITEMS = [   {   'section': 'why_shiksha',
         'tint': 'green',
         'order': 4,
         'status': 'published'},
+    {   'section': 'resources',
+        # Was on the old pre-v5 homepage's resources row, dropped when this
+        # row was rebuilt (§3.8), restored 2026-12-07 — it's a real,
+        # populated feature, not stale copy. cta_label is deliberately not
+        # "Explore Library" again (the title already says that); every
+        # other card here uses a distinct action verb, which the old
+        # version didn't for this one card.
+        'variant': 'default',
+        'icon': '',
+        'title': 'Access notes, study materials, eBooks and papers',
+        'subtitle': 'Explore Library',
+        'body': '',
+        'pills': [],
+        'stat_text': '',
+        'cta_label': 'Browse library',
+        'cta_href': '/explore',
+        'tint': 'gold',
+        'order': 5,
+        'status': 'published'},
 # The Research Hub card is deliberately absent. It pointed at
 # /explore?tab=research — a dangling link, since nothing under src/explore/
 # reads a `tab` param — and the page it named has been retired.
