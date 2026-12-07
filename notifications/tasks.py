@@ -221,7 +221,11 @@ def send_session_reminders():
                          .filter(course_id=ls.course_id, status=Enrollment.STATUS_ACTIVE)
                          .select_related("learner_profile"))
             if ls.batch_id:
-                enroll_qs = enroll_qs.filter(Q(batch_id=ls.batch_id) | Q(batch__isnull=True))
+                # Exactly that batch. An un-batched learner is shown only
+                # course-wide classes (StudentLiveSessionListView) and the
+                # join gate refuses them, so reminding them is a dead link.
+                # See activity.signals._live_session_enrollments.
+                enroll_qs = enroll_qs.filter(batch_id=ls.batch_id)
 
             recipients = [
                 (e.user, verb, f"Upcoming class: {label}", body, sms_vars,
