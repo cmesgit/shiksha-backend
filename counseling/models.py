@@ -352,6 +352,12 @@ class Appointment(models.Model):
     # External video link per the spec (Meet / Zoom / Jitsi). Counselor
     # sets or updates it; students see it on confirmed appointments.
     meeting_link = models.URLField(blank=True, default="")
+    # First time each side entered the in-app room (decision D1). Written
+    # once by the join endpoints; read by the console to tell "the student
+    # never came" from "nobody came", and by the student card for "your
+    # counsellor is in the room".
+    counselor_joined_at = models.DateTimeField(null=True, blank=True)
+    student_joined_at = models.DateTimeField(null=True, blank=True)
 
     student_note = models.CharField(
         max_length=500, blank=True, default="",

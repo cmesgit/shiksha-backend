@@ -212,6 +212,11 @@ class AppointmentSerializer(serializers.ModelSerializer):
     # Inlined so a session list can render its existing ratings without one
     # extra request per card. Null when this session has not been rated.
     review = serializers.SerializerMethodField()
+    # In-app room (D1). The client renders Join from these rather than
+    # re-deriving the window, so the two apps and the server agree on when
+    # the room is open.
+    join_opens_at = serializers.SerializerMethodField()
+    join_closes_at = serializers.SerializerMethodField()
 
     class Meta:
         model = Appointment
@@ -220,7 +225,18 @@ class AppointmentSerializer(serializers.ModelSerializer):
             "duration_minutes", "status", "meeting_link", "student_note",
             "cancel_reason", "has_assessment", "assessment_submitted",
             "has_report", "review", "created_at",
+            "join_opens_at", "join_closes_at",
+            "counselor_joined_at", "student_joined_at",
         )
+        read_only_fields = ("counselor_joined_at", "student_joined_at")
+
+    def get_join_opens_at(self, obj):
+        from .room import join_window
+        return join_window(obj)[0]
+
+    def get_join_closes_at(self, obj):
+        from .room import join_window
+        return join_window(obj)[1]
 
     def get_learner(self, obj):
         """Who the session is for, plus the bare context a counsellor needs
@@ -316,6 +332,8 @@ class SessionNoteSerializer(serializers.ModelSerializer):
 
 class SessionReportSerializer(serializers.ModelSerializer):
     counselor_name = serializers.CharField(source="counselor.display_name", read_only=True)
+    # Lets the report offer "Book a follow-up with <counsellor>".
+    counselor_id = serializers.IntegerField(source="counselor.id", read_only=True)
     appointment_at = serializers.DateTimeField(source="appointment.scheduled_at", read_only=True)
     learner = serializers.SerializerMethodField()
     attachment_url = serializers.SerializerMethodField()
@@ -323,7 +341,7 @@ class SessionReportSerializer(serializers.ModelSerializer):
     class Meta:
         model = SessionReport
         fields = (
-            "id", "appointment", "appointment_at", "counselor_name", "learner",
+            "id", "appointment", "appointment_at", "counselor_name", "counselor_id", "learner",
             "summary", "recommendations", "next_steps", "attachment_url",
             "is_published", "published_at",
         )

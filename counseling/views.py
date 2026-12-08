@@ -1745,3 +1745,50 @@ class CounselorRequestActionView(APIView):
             )
 
         return Response(AppointmentSerializer(appt, context={"request": request}).data)
+
+
+# =====================================================
+# In-app session room (decision D1) — see counseling/room.py
+# =====================================================
+
+class StudentJoinRoomView(APIView):
+    """POST /api/counseling/appointments/<id>/join/ — the learner side.
+    Same ownership rule as cancel/reschedule: a sibling on the account
+    cannot enter another child's session."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, appointment_id):
+        from . import room
+
+        appt = get_object_or_404(
+            Appointment.objects.select_related("counselor", "learner_profile"),
+            pk=appointment_id,
+        )
+        if not _owns_appointment(request, appt):
+            return Response({"detail": "Not your appointment."},
+                            status=status.HTTP_404_NOT_FOUND)
+        why = room.refusal(appt)
+        if why:
+            return Response({"detail": why}, status=status.HTTP_403_FORBIDDEN)
+        payload = room.mint(appt, request.user, as_counselor=False)
+        room.stamp_join(appt, as_counselor=False)
+        return Response(payload)
+
+
+class CounselorJoinRoomView(APIView):
+    """POST /api/counseling/counselor/appointments/<id>/join/ — the
+    counsellor side, for their own appointment only."""
+
+    permission_classes = [IsApprovedCounselor]
+
+    def post(self, request, appointment_id):
+        from . import room
+
+        appt = _own_appointment(request, appointment_id)
+        why = room.refusal(appt)
+        if why:
+            return Response({"detail": why}, status=status.HTTP_403_FORBIDDEN)
+        payload = room.mint(appt, request.user, as_counselor=True)
+        room.stamp_join(appt, as_counselor=True)
+        return Response(payload)
