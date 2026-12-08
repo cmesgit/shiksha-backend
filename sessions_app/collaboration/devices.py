@@ -473,10 +473,17 @@ def finalize_pairing(pairing, thumbprint):
 # ══════════════════════════════════════════════════════════════════════════
 
 # PairedDevice.last_seen_at's docstring: "Coarse on purpose — persisted at
-# most every 5 minutes. Real liveness is a Redis record with a 6-second TTL;
+# most every 5 minutes. Real liveness is a Redis record with a short TTL (see below);
 # this column must never gate a lease."
-DEVICE_ONLINE_TTL_SECONDS = 6
+# 🔴 The TTL must outlast the companion's device heartbeat (HEARTBEAT_INTERVAL_MS = 10 s in
+# crates/core/src/drivers.rs) with room for a missed beat. It was 6 s, so a healthy, idle device
+# read "Offline" about 40% of the time (seen on real Windows, 2026-12-07/08: the owner page flapped
+# every few seconds and could not offer "Allow remote assistance"). 25 s = two beats plus slack.
+# The companion's *backoff* after failures (10/20/40 s) still reads as offline, which is right.
+DEVICE_ONLINE_TTL_SECONDS = 25
 LAST_SEEN_PERSIST_SECONDS = 300
+# Keep in step with the companion's heartbeat interval; a test pins the relationship.
+COMPANION_HEARTBEAT_SECONDS = 10
 _ONLINE_PREFIX = "collab:device:online:"
 
 

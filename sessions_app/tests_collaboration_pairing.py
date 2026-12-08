@@ -1072,6 +1072,14 @@ class DeviceListTest(PairedDeviceTestBase):
             "the column must still be set, or this proves nothing")
         self.assertFalse(online())
 
+    def test_the_online_ttl_outlasts_a_missed_companion_heartbeat(self):
+        """A healthy idle companion beats every 10 s. The liveness record must survive at least
+        one missed beat, or the owner page flaps Offline between beats (it did, at 6 s)."""
+        self.assertGreaterEqual(
+            device_svc.DEVICE_ONLINE_TTL_SECONDS,
+            2 * device_svc.COMPANION_HEARTBEAT_SECONDS,
+            "TTL shorter than two heartbeats: a healthy device would read Offline between beats")
+
     def test_an_unlinked_device_disappears(self):
         device_svc.revoke_device(self.device)
         client = self.browser()
