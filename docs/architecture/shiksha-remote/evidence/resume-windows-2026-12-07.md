@@ -6,8 +6,8 @@ scripted LiveKit participant (no clicks, no keys, only heartbeats and pointer mo
 side was the real student UI in a browser; every native dialog was answered by a person.
 
 **Verdict (updated 2026-12-08): all 10 rows pass. Row 8 passed in its *lapsed-hold* form, not as a
-literal companion restart (see "Row 8" below). The flag is still off (`PAUSE_SUPPORTED = false`);
-Part 8 is waiting for a decision on that caveat.** On 2026-12-07 only 9 of 10 had passed.
+literal companion restart (see "Row 8" below). `PAUSE_SUPPORTED` was then turned on (Part 8, 2026-12-08):
+shared `879aa08`, frontend `efcfb60b`, student `3d11f8e`, teacher `0b869c0`.** On 2026-12-07 only 9 of 10 had passed.
 
 ## Environment
 

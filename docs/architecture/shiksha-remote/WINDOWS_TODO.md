@@ -10,7 +10,7 @@ it can finish it.** Everything else is built, pushed and proven. Do not rebuild 
 buttons are **hidden** (`PAUSE_SUPPORTED = false`) because the real **native consent dialog** has
 never been driven through a pause → resume on Windows, and the change touches the input-safety path.
 
-**UPDATE 2026-12-08 — all 10 rows now pass (row 8 in its lapsed-hold form: `grant …: not ready (NotHeld)`, no dialog; see the evidence file). The 2026-12-07 note below says 9 of 10 and "row 8 open"; that is superseded.** **UPDATE 2026-12-07 — Windows run done, one row still open.** Step 2 (review) and step 3 were
+**DONE 2026-12-08 — Pause/Resume is ON.** `PAUSE_SUPPORTED = true` is committed in `cmesgit/shared` `astra-shared-canonical` (`879aa08`) and the three apps (frontend `efcfb60b` on `Dev`, student `3d11f8e` on `Dev`, teacher `0b869c0` on `feat/counsellor-console-v2`); app tests (25/25 each under `node --test src/collaboration/`) and builds pass. Steps 4 and 5 below are complete. **UPDATE 2026-12-08 — all 10 rows now pass (row 8 in its lapsed-hold form: `grant …: not ready (NotHeld)`, no dialog; see the evidence file). The 2026-12-07 note below says 9 of 10 and "row 8 open"; that is superseded.** **UPDATE 2026-12-07 — Windows run done, one row still open.** Step 2 (review) and step 3 were
 executed on a real Windows PC with the real native dialogs: **9 of 10 rows pass** (pause, moves ignored
 while paused, Stop chord, Resume dialog, early/dismissed answer, new epoch, 60 s expiry, real input
 during a pause, real mouse ends an active grant). **Row 8 — restart the companion, then Resume, no
