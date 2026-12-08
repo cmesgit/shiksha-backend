@@ -455,9 +455,34 @@ def _own_grants(principal, record):
 
     from sessions_app.models import RemoteControlGrant
 
+    from . import grants as grant_service
+
+    party = Q(controller_id=principal.user.id) | Q(target_id=principal.user.id)
+
+    # 🔴 Apply elapsed deadlines before reading. Expiry is otherwise written
+    # only by a writer that happens past or by the periodic sweep, so a
+    # request nobody answered stayed ``requested`` here — a snapshot (and so
+    # a reloaded owner page) kept offering Allow/Deny on a request the
+    # server would then refuse with 410. Each sweep is its own transaction
+    # and publishes its own ``grant.changed``; a failure must not fail the
+    # snapshot, which is a convenience over state the server still guards.
+    pending = (
+        RemoteControlGrant.objects
+        .filter(party, session_id=record.get("session_id"),
+                status__in=grant_service.NONTERMINAL)
+        .exclude(public_id__isnull=True)
+        .values_list("public_id", flat=True)
+    )
+    for public_id in list(pending):
+        try:
+            grant_service._sweep_grant(str(public_id))
+        except Exception:  # noqa: BLE001
+            logger.warning("could not sweep grant %s on snapshot", public_id,
+                           exc_info=True)
+
     rows = (
         RemoteControlGrant.objects
-        .filter(Q(controller_id=principal.user.id) | Q(target_id=principal.user.id))
+        .filter(party)
         .filter(session_id=record.get("session_id"))
         .exclude(public_id__isnull=True)  # legacy schema_version=0 rows carry
                                           # no public_id and are not part of

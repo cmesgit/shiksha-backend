@@ -307,6 +307,21 @@ class SerialisationTests(GrantRouteBase):
         self.assertEqual(row["state"], "revoked")
         self.assertEqual(row["reason"], "local_stop")
 
+    def test_an_unanswered_request_past_its_deadline_is_not_shown_as_live(self):
+        """🔴 The snapshot used to read the row as stored, so a request nobody
+        answered stayed ``requested`` until a writer or the sweep touched it:
+        a reloaded owner page offered Allow/Deny on a grant the server would
+        refuse with 410. Reading must apply the elapsed deadline first."""
+        from sessions_app.models import RemoteControlGrant
+
+        RemoteControlGrant.objects.filter(public_id=self.grant.public_id).update(
+            request_expires_at=timezone.now() - timezone.timedelta(seconds=5))
+        snap = self.as_controller().get(
+            f"{BASE}/snapshot/?binding_id={self.controller_binding}",
+            HTTP_ORIGIN=ORIGIN).json()
+        row = next(g for g in snap["grants"] if g["id"] == str(self.grant.public_id))
+        self.assertEqual(row["state"], "expired")
+
 
 class DevicePlaneTests(GrantRouteBase):
 
