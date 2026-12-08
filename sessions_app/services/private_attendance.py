@@ -10,6 +10,8 @@ tracking at all — ``SessionParticipant.joined_at``/``left_at`` only cover
 teacher/student pair, so this is a separate model rather than populating
 those columns.
 """
+import uuid
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -27,11 +29,25 @@ def resolve_private_session(room_name):
 def parse_user_id(identity):
     """Recover the user id from the composite `"{user.id}_{session.id}"`
     LiveKit identity used for private session rooms (same scheme as group
-    sessions — see private_token.py / group_session_token.py)."""
+    sessions — see private_token.py / group_session_token.py).
+
+    Returns None unless the leading segment is a UUID. The webhook dispatch
+    chain tries LiveSession → GroupSession → PrivateSession → SkillSession in
+    order, so a non-user identity can reach this parser too; handing a
+    non-UUID string to `User.objects.filter(id=...)` raises ValidationError
+    against a UUIDField instead of returning empty. See the longer note in
+    group_attendance.parse_user_id — same bug, same reason.
+    """
     if not identity:
         return None
     parts = identity.split("_", 1)
-    return parts[0] if parts else None
+    if not parts or not parts[0]:
+        return None
+    try:
+        uuid.UUID(parts[0])
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return parts[0]
 
 
 @transaction.atomic

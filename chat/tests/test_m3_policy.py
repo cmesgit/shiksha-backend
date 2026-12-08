@@ -277,3 +277,36 @@ class StartDirectViewWiringTest(TestCase):
             data={"target_kind": "TEACHER", "target_id": str(teacher.id)},
         )
         self.assertEqual(response.status_code, 201)
+
+
+class StartDirectByUserUuidTest(TestCase):
+    """2026-12-08 audit: the Academy teacher pages pass the teacher's USER
+    uuid. TeacherProfile.id is an integer, so filter(id=<uuid>) raised
+    ValueError before the user__id fallback ran — Message was a 500."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+
+    def _post_as(self, user, auth, data):
+        request = self.factory.post("/api/chat/start/", data, format="json")
+        force_authenticate(request, user=user, token=auth)
+        return StartDirectView.as_view()(request)
+
+    def test_teacher_user_uuid_resolves(self):
+        learner, teacher, course = enrolled_learner_and_teacher()
+        response = self._post_as(
+            learner.account,
+            auth={"context": "learner", "active_profile": str(learner.id)},
+            data={"target_kind": "TEACHER", "target_id": str(teacher.user_id)},
+        )
+        self.assertEqual(response.status_code, 201, getattr(response, "data", None))
+
+    def test_garbage_ids_are_400_not_500(self):
+        learner = make_learner()
+        auth = {"context": "learner", "active_profile": str(learner.id)}
+        for kind in ("TEACHER", "LEARNER"):
+            response = self._post_as(
+                learner.account, auth=auth,
+                data={"target_kind": kind, "target_id": "not-an-id"},
+            )
+            self.assertEqual(response.status_code, 400, (kind, response.data))

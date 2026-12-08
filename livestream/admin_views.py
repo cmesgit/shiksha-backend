@@ -322,11 +322,30 @@ def _to_float(v):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def ingest_health(request, session_id):
-    """POST /livestream/sessions/<id>/health/ {bitrate_kbps,fps,latency_ms,packet_loss,quality,is_presenter}"""
+    """POST /livestream/sessions/<id>/health/ {bitrate_kbps,fps,latency_ms,packet_loss,quality}
+
+    Despite living in admin_views, this is a STUDENT/TEACHER-facing telemetry
+    sink (urls.py routes it under `sessions/<id>/health/`), so it is gated on
+    being in the class, not on is_staff.
+    """
+    from .views import _require_session_participant
+
     s = get_object_or_404(LiveSession, id=session_id)
-    is_presenter = bool(request.data.get("is_presenter")) or (
-        str(s.created_by_id) == str(request.user.id)
-    )
+
+    # `IsAuthenticated` was the entire gate, so any logged-in account that
+    # knew a session UUID could write unbounded StreamHealthSample rows for
+    # someone else's class. Reuse the same participant rule every other
+    # per-session endpoint uses.
+    _require_session_participant(request, s)
+
+    # Derived from server state ONLY — the request body no longer gets a vote.
+    # `is_presenter` used to be `bool(request.data.get("is_presenter")) or
+    # <is creator>`, and the admin Monitor prefers presenter samples when it
+    # reports a stream's health (admin_views.py's `presenter_samples` branch).
+    # So any participant could set `is_presenter: true` and have their own
+    # forged packet_loss/latency/quality become the reported health of the
+    # teacher's stream — and admins force-end streams off that reading.
+    is_presenter = str(s.created_by_id) == str(request.user.id)
     StreamHealthSample.objects.create(
         session=s,
         user=request.user,

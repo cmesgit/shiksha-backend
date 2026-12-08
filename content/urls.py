@@ -42,6 +42,8 @@ urlpatterns = [
     path("home-section-order/", views.HomeSectionOrderListView.as_view(), name="home-section-order-list"),
 
     path("demo-videos/", views.DemoVideoListView.as_view(), name="demo-video-list"),
+
+    path("home/hero-highlights/", views.HomeHeroHighlightsView.as_view(), name="home-hero-highlights"),
 ]
 
 # ── Staff-only CMS admin API (content/admin_views.py) ──────────────
@@ -65,6 +67,7 @@ admin_router.register("admin/home-content", admin_views.HomeContentBlockAdminVie
 admin_router.register("admin/home-list-items", admin_views.HomeListItemAdminViewSet, basename="admin-home-list-item")
 admin_router.register("admin/home-floaters", admin_views.HomeFloaterAdminViewSet, basename="admin-home-floater")
 admin_router.register("admin/home-section-order", admin_views.HomeSectionOrderAdminViewSet, basename="admin-home-section-order")
+admin_router.register("admin/demo-videos", admin_views.DemoVideoAdminViewSet, basename="admin-demo-video")
 admin_router.register("admin/editor-images", admin_views.ContentImageAdminViewSet, basename="admin-editor-image")
 urlpatterns += admin_router.urls
 

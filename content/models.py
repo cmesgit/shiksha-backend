@@ -603,6 +603,17 @@ class Announcement(StatusedContentModel):
         blank=True, default="",
         help_text="Optional second line on card slots. The navbar strip ignores it.",
     )
+    # Deliberately separate from metric_label: that one is the UNIT paired
+    # with metric_value (and is only ever shown when this kind carries a
+    # number — KINDS_WITHOUT_METRIC and DEADLINE never see it). caption is a
+    # short standalone line next to the kind badge, available on every kind
+    # regardless of whether it has a number at all.
+    caption = models.CharField(
+        max_length=60, blank=True, default="",
+        help_text="Optional short line next to the kind badge, e.g. "
+                  "'Enrolling now'. Shown (or not) on every kind — unlike "
+                  "the featured number below, it never depends on one.",
+    )
     # Same dual field/URL pair as HomeListItem, resolved to one `img` by the
     # serializer. Registered in content/media.py so the Pictures screen counts
     # it and the 409 delete guard protects it.
@@ -943,6 +954,12 @@ class HomeSection(models.TextChoices):
     HERO = "hero", "Hero"
     WHY_SHIKSHA = "why_shiksha", "Why Shiksha"
     TEACHERS_STUDENTS = "teachers_students", "Teachers & Students"
+    # design_handoff_homepage_v5 §3.4 / Phase 1: "Learn a skill from someone
+    # who does it" — the Skill Dev promo band on the homepage. Copy is
+    # static (homeData.js) through v5 Phase 1-5; this key only exists so the
+    # section can take part in HomeSectionOrder's reorder/show-hide list like
+    # every other section. Making it CMS-editable is optional future work.
+    SKILL_DEV = "skill_dev", "Skill Dev"
     BROWSE_CATEGORIES = "browse_categories", "Browse Categories"
     # Rendered on the homepage (ShowcaseCourse-backed, see above) but has no
     # HomeContentBlock content of its own today — included here so it can
@@ -994,14 +1011,25 @@ class HomeSection(models.TextChoices):
     # so it is in LIST_CONTENT_ELSEWHERE below rather than
     # SECTIONS_WITH_LIST_ITEMS.
     TICKER_BAND = "ticker_band", "Homepage ticker band"
+    # The Android-app promo band (QR code + direct APK link — there is no
+    # Play Store listing yet, see shikshacom_app/store_assets/). Block-only,
+    # same shape as CTA/HERO (no HomeListItem rows), so it is not in
+    # SECTIONS_WITH_LIST_ITEMS below.
+    DOWNLOAD_APP = "download_app", "Get the app"
 
 
 HOMEPAGE_SECTIONS = [
-    HomeSection.HERO, HomeSection.TEACHERS_STUDENTS, HomeSection.COLLABORATE,
+    HomeSection.HERO, HomeSection.TEACHERS_STUDENTS, HomeSection.SKILL_DEV,
+    HomeSection.COLLABORATE,
     HomeSection.FEATURED_COURSES, HomeSection.BROWSE_CATEGORIES,
     HomeSection.RESOURCES, HomeSection.WHY_CHOOSE, HomeSection.WHY_SHIKSHA,
     HomeSection.FAQ, HomeSection.CTA, HomeSection.TICKER_BAND,
-]  # excludes COURSES_HERO — matches ShikshaHome.jsx's DEFAULT_ORDER exactly;
+    HomeSection.DOWNLOAD_APP,
+]  # excludes COURSES_HERO — matches ShikshaHome.jsx's DEFAULT_ORDER, with one
+   # deliberate exception: SKILL_DEV sits here where design_handoff_homepage_v5
+   # places it (right after TEACHERS_STUDENTS) ahead of DEFAULT_ORDER actually
+   # moving it there in v5 Phase 5 — a fresh DB seeded between Phase 1 and
+   # Phase 5 gets the final position up front instead of needing a reorder.
    # HomeSectionOrder's seed migration uses this list, so this order is what a
    # FRESH database gets. It does NOT touch a database that has already been
    # seeded (0008 has run there) — use `manage.py reorder_homepage_sections`
@@ -1547,7 +1575,12 @@ class ContactMessage(models.Model):
         CLOSED = "closed", "Closed"
 
     name = models.CharField(max_length=120)
-    email = models.EmailField()
+    # Optional since the Admission Abroad lead form (the board's "Get
+    # admission help" / "Talk to counsellor" modal) makes MOBILE the
+    # required contact method and email the optional one — the reverse of
+    # the original /contact page. Still validated as a real address when
+    # given; only a blank submission is now allowed.
+    email = models.EmailField(blank=True)
     # Optional on the form, so blank rather than null — this is a CharField and
     # the codebase's convention is "" for absent text, never NULL.
     phone = models.CharField(max_length=40, blank=True)

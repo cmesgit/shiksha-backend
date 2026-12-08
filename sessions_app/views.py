@@ -361,6 +361,54 @@ def _get_owned_session(request, session_id):
 
 
 # ===================================================================
+# TEACHER — weekly availability for private-session requests
+# ===================================================================
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated, IsTeacherContext])
+def teacher_availability(request):
+    """GET → {"Mon": ["09:00", …], …}; POST the same shape to replace it.
+
+    The teacher page (PrivateSessionAvailability.jsx) called this route for
+    months while it did not exist — every save 404'd and the page still
+    said "saved". An empty selection removes the restriction entirely.
+    """
+    from accounts.models import TeacherAvailability as TA
+
+    if request.method == "GET":
+        row = TA.objects.filter(teacher=request.user).first()
+        return Response(row.slots if row else {})
+
+    data = request.data if isinstance(request.data, dict) else None
+    if data is None:
+        return Response({"error": "Expected an object of day → hours."}, status=400)
+    clean = {}
+    for day, hours in data.items():
+        if day not in TA.DAYS:
+            return Response({"error": f"Unknown day: {day}"}, status=400)
+        if not isinstance(hours, list) or any(h not in TA.HOURS for h in hours):
+            return Response({"error": f"Invalid hours for {day}."}, status=400)
+        if hours:
+            clean[day] = sorted(set(hours))
+    TA.objects.update_or_create(teacher=request.user, defaults={"slots": clean})
+    return Response(clean)
+
+
+def _availability_error(teacher, date, time, duration):
+    """None if the teacher takes this slot, else a student-facing message."""
+    from accounts.models import TeacherAvailability as TA
+    row = TA.objects.filter(teacher=teacher).first()
+    if row is None or row.covers(date, time, duration):
+        return None
+    hours = row.describe_day(date)
+    day = date.strftime("%A")
+    if not hours:
+        return f"This teacher doesn't take private sessions on {day}s. Please pick another day."
+    return (f"This teacher isn't available at that time. On {day}s they take "
+            f"sessions starting at: {hours} (each slot is one hour).")
+
+
+# ===================================================================
 # STUDENT ENDPOINTS
 # ===================================================================
 
@@ -397,6 +445,11 @@ def request_session(request):
         teacher = User.objects.get(pk=d["teacher_id"])
     except User.DoesNotExist:
         return Response({"error": "Teacher not found"}, status=404)
+
+    unavailable = _availability_error(
+        teacher, d["scheduled_date"], d["scheduled_time"], d["duration_minutes"])
+    if unavailable:
+        return Response({"error": unavailable}, status=400)
 
     with transaction.atomic():
         session = PrivateSession.objects.create(
@@ -1174,16 +1227,31 @@ def subject_teachers(request, subject_id):
 
             qs = qs.exclude(teacher_id__in=busy_teachers)
 
+            from accounts.models import TeacherAvailability as TA
+            unavailable = [
+                row.teacher_id for row in TA.objects.filter(
+                    teacher_id__in=qs.values("teacher_id"))
+                if not row.covers(start.date(), start.time(), duration)
+            ]
+            qs = qs.exclude(teacher_id__in=unavailable)
+
         except Exception:
             pass
 
-    data = [
-        {
+    # One row per TEACHER, not per assignment. A subject normally carries a
+    # course-wide AND a batch-scoped row for the same teacher, so listing rows
+    # showed every teacher twice. TeachingAssignment.teacher is also SET_NULL
+    # and active rows with nobody in them exist on prod (NEET Preparation →
+    # Biology), where `st.teacher.id` raised AttributeError → 500.
+    data, seen = [], set()
+    for st in qs.filter(teacher__isnull=False):
+        if st.teacher_id in seen:
+            continue
+        seen.add(st.teacher_id)
+        data.append({
             "id": str(st.teacher.id),
             "name": get_user_name(st.teacher),
-        }
-        for st in qs
-    ]
+        })
 
     return Response(data)
 

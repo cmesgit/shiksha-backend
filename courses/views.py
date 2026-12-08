@@ -7,7 +7,7 @@ from .services import (
     resolve_or_create_chapter,
     teaches_subject,
 )
-from accounts.models import LearnerProfile
+from accounts.models import LearnerProfile, TeacherProfile
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -35,6 +35,7 @@ from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from datetime import timedelta
 import json
+import re
 
 
 # =========================
@@ -2225,6 +2226,11 @@ def _serialize_public_course_detail(course, request):
         "title": course.title,
         "slug": course.slug,
         "description": course.description,
+        # Needed by the public detail page to find this course's stream
+        # siblings (same board + class_level, different stream) for the
+        # Science/Commerce/Arts switcher — the catalog endpoint already
+        # exposes it (PublicCourseCatalogView), the detail one never did.
+        "class_level": course.class_level,
         "price": course.price,
         # price_override is a per-Batch concern (see Batch.effective_price on each
         # batch below); the course-level effective_price is just Course.price.
@@ -2300,6 +2306,153 @@ class PublicCourseBySlugView(APIView):
     def get(self, request, slug):
         course = get_object_or_404(_public_course_detail_queryset(), slug=slug)
         return Response(_serialize_public_course_detail(course, request))
+
+
+_SUBJECT_CODE_PREFIX_RE = re.compile(r"^\s*\d{1,2}[A-Za-z]?\s*:\s*")
+_SUBJECT_DASH_SPLIT_RE = re.compile(r"\s*[-–—]\s*")
+_SUBJECT_TRAILING_PAREN_RE = re.compile(r"^(.*?)\s*\(([^()]*)\)\s*$")
+
+# The ONLY prefix known (from real catalog data — CLAUDE.md's "Social
+# Science – Geography" / "Political Science" note) to be a generic PARENT
+# category whose real subject identity is what follows the dash — e.g.
+# "Social Science – History" is the subject "History", not "Social Science".
+# Every other prefix (English, Hindi, ...) is the opposite: the part BEFORE
+# the dash is the real subject and what follows is a textbook/component name
+# ("English – Honeydew (Main Reader)" is the subject "English", not
+# "Honeydew"). Deliberately a narrow, evidence-based allowlist rather than a
+# blanket "always take the last segment" rule — guessing wrong the other way
+# would silently replace a real subject name with a textbook title.
+_GENERIC_SUBJECT_PREFIXES = {"social science"}
+
+
+def normalize_subject_label(raw):
+    """Collapse a messy catalog `Subject.name` to a guest-readable label.
+
+    Real dev data has the SAME conceptual subject spelled several different
+    ways on one teacher's assignments — a leading chapter/unit code
+    ("3A: "), a parent-category DASH prefix ("Social Science – History"),
+    the SAME parent category as a direct PARENTHETICAL instead of a dash
+    ("Social Science (Geography)"), and a trailing textbook/unit qualifier
+    in parentheses that is NOT the subject itself ("Geography (Physical)")
+    — so a plain `set()` of raw names rendered all of them verbatim, and an
+    earlier version of this function handled only the dash case, which left
+    every parenthetical-only "Social Science (X)" row showing as the
+    useless bare "Social Science" (the parenthesis-stripping rule discarded
+    exactly the part — X — that was the real subject).
+
+    The dash and parenthetical forms use the SAME generic-prefix test
+    deliberately: whichever one is present, if what sits in front of the
+    separator is a known generic parent category, the specific topic after
+    it is the real subject; otherwise the leading text is.
+    """
+    s = raw.strip()
+    s = _SUBJECT_CODE_PREFIX_RE.sub("", s, count=1)
+
+    dash_parts = _SUBJECT_DASH_SPLIT_RE.split(s, maxsplit=1)
+    if len(dash_parts) == 2:
+        head, tail = dash_parts[0].strip(), dash_parts[1].strip()
+        s = tail if head.casefold() in _GENERIC_SUBJECT_PREFIXES else head
+
+    paren_match = _SUBJECT_TRAILING_PAREN_RE.match(s)
+    if paren_match:
+        head, inner = paren_match.group(1).strip(), paren_match.group(2).strip()
+        s = inner if head.casefold() in _GENERIC_SUBJECT_PREFIXES and inner else head
+
+    # A lone, unmatched trailing ")" is never meaningful content — it is a
+    # malformed SOURCE subject name missing its opening "(" (confirmed on
+    # dev: 'Social Science Geography)' sits right next to a correctly typed
+    # 'Social Science (Geography)' for the same teacher), not something this
+    # function invented. Stripping it only removes stray punctuation; it
+    # does not attempt to guess where the missing separator belongs.
+    if s.endswith(")") and "(" not in s:
+        s = s[:-1].strip()
+
+    return s.strip() or raw.strip()
+
+
+class PublicFacultyView(APIView):
+    """GET /courses/public/faculty/ — a guest-facing teaser list of staffed,
+    approved Academy faculty: name, subject area, class range. Nothing else.
+
+    🔴 **Never add a field here without checking it's safe for an
+    unauthenticated, anonymous audience.** `TeacherProfile` carries fields
+    that must NEVER be exposed publicly — `id_number` (Aadhaar) foremost,
+    but also phone, bio, photo, rating. This view deliberately reads only
+    `TeachingAssignment` + `User.get_full_name()`, never serializes a
+    `TeacherProfile` instance directly, and the name fallback matches
+    `accounts/views.py`'s own `tp.user.get_full_name() or tp.user.username`.
+
+    Gated on `academy_status=TRACK_APPROVED` — the same gate
+    `chat/services.py`'s directory search already uses for "may a stranger
+    see this teacher exists" — and on an ACTIVE `TeachingAssignment` with a
+    real teacher (`teacher__isnull=False` catches the SET_NULL rows noted
+    elsewhere in this codebase). A teacher who is approved but currently
+    unstaffed does not appear — there is nothing truthful to say about what
+    they teach.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        key = list_cache_key(request)
+        cached = cache.get(key)
+        if cached is not None:
+            return Response(cached)
+
+        tas = (
+            TeachingAssignment.objects
+            .filter(
+                is_active=True,
+                teacher__isnull=False,
+                teacher__teacher_profile__academy_status=TeacherProfile.TRACK_APPROVED,
+            )
+            .select_related("teacher", "subject", "subject__course")
+        )
+
+        by_teacher = {}
+        for ta in tas:
+            d = by_teacher.setdefault(ta.teacher_id, {
+                "teacher": ta.teacher, "subjects": {}, "levels": set(),
+            })
+            if ta.subject_id:
+                label = normalize_subject_label(ta.subject.name)
+                # Keyed on a case-insensitive fold so "History" and a second
+                # assignment that also normalizes to "history" collapse to
+                # one entry; first-seen display spelling wins (output is
+                # alphabetised below regardless, so insertion order is the
+                # only thing this choice affects).
+                d["subjects"].setdefault(label.casefold(), label)
+            lvl = getattr(ta.subject.course, "class_level", None)
+            if lvl is not None:
+                d["levels"].add(lvl)
+
+        data = []
+        for d in by_teacher.values():
+            user = d["teacher"]
+            name = user.get_full_name() or user.username
+            # Capped at 3 — this is a teaser card, not a résumé, and some
+            # teachers span a dozen+ subjects (CLAUDE.md's "one English
+            # teacher held 100 subjects" case).
+            subjects = sorted(d["subjects"].values())[:3]
+            levels = sorted(d["levels"])
+            class_range = None
+            if levels:
+                class_range = (
+                    f"Class {levels[0]}" if len(levels) == 1
+                    else f"Class {levels[0]} to {levels[-1]}"
+                )
+            if not subjects and class_range is None:
+                # Nothing truthful to show (e.g. only coaching/no-class-level
+                # subjects with no name) — drop rather than render a blank row.
+                continue
+            data.append({
+                "name": name,
+                "subject_area": ", ".join(subjects) if subjects else None,
+                "class_range": class_range,
+            })
+        data.sort(key=lambda r: r["name"].lower())
+
+        cache.set(key, data, LIST_TTL)
+        return Response(data)
 
 
 class PublicFeaturedView(APIView):

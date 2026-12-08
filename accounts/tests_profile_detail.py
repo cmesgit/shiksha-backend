@@ -79,3 +79,27 @@ class ProfileDetailFullFieldsTest(TestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("school_name", res.data)
+
+
+class LearnerProfileFullNameSyncTest(TestCase):
+    """`save()` must keep `full_name` in sync with first/last even when they
+    are cleared back to "" — otherwise a name a person removed keeps showing
+    up anywhere full_name is read (e.g. a student's "taught by" line)."""
+
+    def test_clearing_both_names_clears_full_name_too(self):
+        profile = LearnerProfile.objects.create(
+            account=User.objects.create_user(
+                username="t1", email="t1@test.com", password="x"),
+            display_name="Kept Name",
+            first_name="Kavita", last_name="Iyer",
+        )
+        profile.save()
+        self.assertEqual(profile.full_name, "Kavita Iyer")
+
+        profile.first_name = ""
+        profile.last_name = ""
+        profile.save()
+        profile.refresh_from_db()
+        self.assertEqual(profile.full_name, "")
+        # display_name is sticky by design — unaffected by this fix.
+        self.assertEqual(profile.display_name, "Kept Name")

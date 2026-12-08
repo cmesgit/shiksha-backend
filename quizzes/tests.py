@@ -1371,6 +1371,31 @@ class TeacherAttemptDetailContextGateTest(TestCase):
         # The key is still shown for the skipped one, so the teacher can mark it.
         self.assertEqual(skipped["correct"], "3")
 
+    def test_time_taken_seconds_is_submitted_minus_started(self):
+        # started_at is auto_now_add, so it was pinned to ~now() at creation;
+        # back-date it with .update() (an auto_now_add field refuses a value
+        # passed to .create()) to get a real, non-trivial duration to assert.
+        started = self.attempt.submitted_at - timezone.timedelta(minutes=6, seconds=30)
+        QuizAttempt.objects.filter(pk=self.attempt.pk).update(started_at=started)
+
+        c = APIClient()
+        c.force_authenticate(user=self.teacher, token={"context": "teacher"})
+        r = c.get(f"/api/teacher/attempts/{self.attempt.id}/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["time_taken_seconds"], 390)
+
+    def test_time_taken_seconds_is_null_without_a_submitted_at(self):
+        pending = QuizAttempt.objects.create(
+            quiz=self.quiz, student=self.classmate,
+            learner_profile=self.classmate_profile, attempt_number=2, score=0,
+            status=QuizAttempt.STATUS_PENDING,
+        )
+        c = APIClient()
+        c.force_authenticate(user=self.teacher, token={"context": "teacher"})
+        r = c.get(f"/api/teacher/attempts/{pending.id}/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIsNone(r.data["time_taken_seconds"])
+
 
 class TeacherQuizCardStatsTest(TestCase):
     """Quiz-card aggregates must count SUBMITTED attempts only, and must rate
@@ -2909,6 +2934,60 @@ class QuizDraftChapterRoundTripTest(TestCase):
             sorted(r.data["chapter_tags"][0].keys()),
             ["chapter_id", "is_custom", "label", "order"],
         )
+
+
+class QuizDetailDraftAuthorizationTest(TestCase):
+    """`created_by != request.user` used to gate this view, which 403'd for
+    every teacher — including the quiz's own subject teacher — on any
+    academy-seeded quiz, where created_by is NULL. The mobile app's quiz
+    Details/Preview screens read this endpoint and hit that wall for real.
+    Now gated the same way as its sibling views on this quiz resource
+    (TeacherQuizAttemptsView, TeacherQuizAnalyticsView): teaches_subject."""
+
+    @classmethod
+    def setUpTestData(cls):
+        Role.objects.get_or_create(name="TEACHER")
+        cls.course = Course.objects.create(title="Class 10")
+        cls.subject = Subject.objects.create(course=cls.course, name="Maths")
+
+        cls.assigned_teacher = User.objects.create_user(
+            username="qd_assigned", email="qd_assigned@test.com", password="x",
+            is_verified=True,
+        )
+        UserRole.objects.create(
+            user=cls.assigned_teacher, role=Role.objects.get(name="TEACHER"),
+            is_active=True, is_primary=True,
+        )
+        TeachingAssignment.objects.create(
+            teacher=cls.assigned_teacher, subject=cls.subject, batch=None,
+        )
+
+        cls.unrelated_teacher = User.objects.create_user(
+            username="qd_unrelated", email="qd_unrelated@test.com", password="x",
+            is_verified=True,
+        )
+        UserRole.objects.create(
+            user=cls.unrelated_teacher, role=Role.objects.get(name="TEACHER"),
+            is_active=True, is_primary=True,
+        )
+
+        cls.seeded_quiz = Quiz.objects.create(
+            subject=cls.subject, created_by=None, title="Seeded, no creator",
+        )
+
+    def _draft(self, user):
+        c = APIClient()
+        c.force_authenticate(user=user, token={"context": "teacher"})
+        return c.get(f"/api/quizzes/{self.seeded_quiz.id}/draft/")
+
+    def test_a_subject_teacher_can_read_a_null_creator_quiz(self):
+        r = self._draft(self.assigned_teacher)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["title"], "Seeded, no creator")
+
+    def test_an_unrelated_teacher_is_still_refused(self):
+        r = self._draft(self.unrelated_teacher)
+        self.assertEqual(r.status_code, 403, r.content)
 
 
 class QuizStudentEndpointBatchIsolationTest(TestCase):

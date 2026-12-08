@@ -463,6 +463,48 @@ class SkillDevRedesignBackendTests(TestCase):
         self.assertEqual(rows[0]["target"], 2)
         self.assertFalse(rows[0]["mastered"])
 
+    def test_teacher_students_roster_reports_the_booked_skill_and_pending_flag(self):
+        """`track` is one value for the WHOLE expert (headline/category), so it
+        cannot answer "which skill did this learner book" — that needs the
+        session's own `listing`. And `next_session` is CONFIRMED-only, so it
+        cannot distinguish "nothing booked" from "a request is waiting" —
+        that needs `has_pending_request`. Mobile patch 08."""
+        from .listing_models import SkillListing
+        from .models import SkillCategory
+        category = SkillCategory.objects.create(slug="maths8", label="Maths")
+        listing = SkillListing.objects.create(
+            expert=self.expert, category=category, title="Mental maths",
+        )
+        self.make_session(status=SkillSession.STATUS_COMPLETED, listing=listing)
+
+        client = self.client_for(self.teacher_user)
+        rows = client.get("/api/skill/teacher/students/").data["students"]
+        self.assertEqual(rows[0]["skill"], "Mental maths")
+        self.assertFalse(rows[0]["has_pending_request"])
+
+        # A second, unrelated learner with only a still-pending request: no
+        # listing on that session, and nothing CONFIRMED yet.
+        other_student = User.objects.create_user(
+            username="learner5", email="learner5@test.com", password="testpass123",
+        )
+        UserRole.objects.create(
+            user=other_student, role=self.student_role, is_active=True, is_primary=True,
+        )
+        other_profile = LearnerProfile.objects.create(
+            account=other_student, display_name="Test Learner 5",
+            first_name="Test", last_name="Learner5", is_default=True,
+        )
+        SkillSession.objects.create(
+            expert=self.expert, learner_profile=other_profile,
+            contact_mode="session", status=SkillSession.STATUS_REQUESTED,
+        )
+
+        rows = client.get("/api/skill/teacher/students/").data["students"]
+        other_row = next(r for r in rows if r["learner_id"] == str(other_profile.id))
+        self.assertEqual(other_row["skill"], "")
+        self.assertTrue(other_row["has_pending_request"])
+        self.assertIsNone(other_row["next_session"])
+
     def test_report_no_show_forfeits_session_and_frees_slot(self):
         from django.utils import timezone
 

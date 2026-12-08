@@ -6,6 +6,12 @@ Changes vs original:
   DashboardAssignmentSerializer → adds status, priority fields
   DashboardPrivateSessionSerializer → already fine, no changes
   DashboardActivitySerializer  → adds unread, subject (plain string), message; lowercases type
+
+`_teacher_display_name()` (below): DashboardAssignmentSerializer and
+DashboardQuizSerializer's get_teacher() returned the raw login email
+verbatim (obj.created_by.email) even when a teacher_profile existed to
+resolve a real name from — same class of bug DashboardSessionSerializer's
+get_teacher() already fixed. All three now share one resolution function.
 """
 
 from activity.models import Activity
@@ -16,6 +22,24 @@ from courses.board_display import board_name_for, board_name_via
 from livestream.models import LiveSession
 from sessions_app.models import PrivateSession, GroupSession
 from django.utils import timezone
+
+
+def _teacher_display_name(user):
+    """Real name for a teacher-side User, never the raw login email unless
+    nothing better exists. Same resolution as
+    DashboardSessionSerializer.get_teacher / livestream.serializers
+    .LiveSessionListSerializer.get_teacher — kept here as one function so
+    Assignment and Quiz don't each re-derive it slightly differently."""
+    if not user:
+        return ""
+    try:
+        tp = getattr(user, "teacher_profile", None)
+        if tp:
+            from chat.services import teacher_display_name
+            return teacher_display_name(tp)
+        return user.get_full_name() or user.email
+    except Exception:
+        return getattr(user, "email", "") or ""
 
 
 class DashboardSessionSerializer(serializers.ModelSerializer):
@@ -82,11 +106,7 @@ class DashboardSessionSerializer(serializers.ModelSerializer):
         try:
             if not obj.created_by_id:
                 return ""
-            tp = getattr(obj.created_by, "teacher_profile", None)
-            if tp:
-                from chat.services import teacher_display_name
-                return teacher_display_name(tp)
-            return obj.created_by.get_full_name() or obj.created_by.email
+            return _teacher_display_name(obj.created_by)
         except Exception:
             return ""
 
@@ -215,12 +235,12 @@ class DashboardAssignmentSerializer(serializers.ModelSerializer):
             if teachers:
                 t = teachers[0]
                 if t and t.teacher_id:
-                    return t.teacher.email
+                    return _teacher_display_name(t.teacher) or "Unknown"
             teacher = subject.teaching_assignments.filter(
                 batch__isnull=True, is_active=True,
             ).first()
             if teacher and teacher.teacher_id:
-                return teacher.teacher.email
+                return _teacher_display_name(teacher.teacher) or "Unknown"
         except Exception:
             pass
         return "Unknown"
@@ -268,7 +288,7 @@ class DashboardQuizSerializer(serializers.ModelSerializer):
 
     def get_teacher(self, obj):
         try:
-            return obj.created_by.email if obj.created_by_id else ""
+            return _teacher_display_name(obj.created_by) if obj.created_by_id else ""
         except Exception:
             return ""
 

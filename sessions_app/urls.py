@@ -8,7 +8,7 @@ from .collaboration import device_views
 from .collaboration import grant_views
 from .collaboration import host_binding_views
 from .collaboration import views as collab_views
-from .views import subject_teachers, subject_students  # 👈 add this
+from .views import subject_teachers, subject_students, teacher_availability  # 👈 add this
 
 urlpatterns = [
     # --- Student ---
@@ -64,6 +64,8 @@ urlpatterns = [
 
     # ✅ ADD THIS HERE (clean)
     path("subjects/<uuid:subject_id>/teachers/", subject_teachers),
+    path("teacher/availability/", teacher_availability,
+         name="private-session-teacher-availability"),
     path("subjects/<uuid:subject_id>/students/", subject_students),
 
     # =========================================================

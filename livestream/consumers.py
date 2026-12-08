@@ -164,6 +164,24 @@ class LiveSessionConsumer(AsyncWebsocketConsumer):
         # Session creator / assigned teacher
         if str(session.created_by_id) == str(user.id):
             return True
+
+        # Removed by the teacher → no socket either.
+        #
+        # The REST join path refuses to mint a token for a removed user
+        # (livestream/views.py, the LiveSessionRemoval check), but this gate
+        # never consulted that table — so an ejected student reconnected the
+        # socket and still received chat_history, every live chat_message and
+        # session_update frame, AND could keep posting into the class through
+        # handle_chat. The teacher's UI said "Removed from the class."
+        #
+        # Checked after the teacher branches so a mis-click cannot lock a
+        # substitute teacher out of their own room, matching the exemption the
+        # REST path already makes.
+        from livestream.models import LiveSessionRemoval
+        if LiveSessionRemoval.objects.filter(
+            session=session, user=user, revoked_at__isnull=True,
+        ).exists():
+            return False
         try:
             from courses.services import teaches_subject
             if user.has_role("TEACHER") and teaches_subject(user, session.subject):
@@ -299,6 +317,11 @@ class CourseSessionConsumer(AsyncWebsocketConsumer):
             return
 
         is_authorized = await database_sync_to_async(self._is_authorized)()
+        # None = sees every batch (a teacher of the course). Otherwise the
+        # set of batch ids this account is placed in; an un-batched learner
+        # gets the empty set and sees only course-wide classes, matching
+        # StudentLiveSessionListView.
+        self.visible_batches = await database_sync_to_async(self._visible_batches)()
 
         if not is_authorized:
             await self.close()
@@ -326,7 +349,24 @@ class CourseSessionConsumer(AsyncWebsocketConsumer):
             teacher=self.user, subject__course_id=self.course_id, is_active=True,
         ).exists()
 
+    def _visible_batches(self):
+        from courses.models import TeachingAssignment
+        if TeachingAssignment.objects.filter(
+            teacher=self.user, subject__course_id=self.course_id, is_active=True,
+        ).exists():
+            return None
+        return {
+            str(b) for b in Enrollment.objects.filter(
+                user=self.user, course_id=self.course_id, status="ACTIVE",
+                batch__isnull=False,
+            ).values_list("batch_id", flat=True)
+        }
+
     async def session_list_update(self, event):
+        batch_id = event.get("batch_id")
+        visible = getattr(self, "visible_batches", None)
+        if batch_id and visible is not None and batch_id not in visible:
+            return
         await self.send(text_data=json.dumps({
             "type": "session_list_update",
             "data": event["data"]

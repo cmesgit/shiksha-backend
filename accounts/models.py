@@ -345,8 +345,15 @@ class LearnerProfile(models.Model):
         return None
 
     def save(self, *args, **kwargs):
-        if self.first_name or self.last_name:
-            self.full_name = f"{self.first_name} {self.last_name}".strip()
+        # Always recompute, not just when one is truthy — otherwise clearing
+        # both first_name and last_name back to "" leaves full_name holding
+        # its last non-empty value forever (nothing else ever clears it), and
+        # every reader of full_name (e.g. a student's syllabus card showing
+        # "taught by <teacher>") keeps showing a name the teacher removed.
+        # Safe: profile_ops.apply_personal_fields() already derives first/last
+        # from a `full_name`-only payload before this runs, so first/last and
+        # full_name are always in sync by the time save() sees them.
+        self.full_name = f"{self.first_name} {self.last_name}".strip()
         if not self.display_name:
             self.display_name = self.full_name or "Learner"
         super().save(*args, **kwargs)
@@ -1590,3 +1597,55 @@ from .settings_models import (  # noqa: F401, E402
     TourState,
     UserSession,
 )
+
+
+class TeacherAvailability(models.Model):
+    """A teacher's weekly hours for Academy PRIVATE-session requests.
+
+    `slots` maps a short weekday to the hour slots the teacher takes, e.g.
+    {"Mon": ["09:00", "10:00"], "Sat": ["17:00"]}. Each "HH:00" covers that
+    whole hour, in the platform's local time (the same naive local time
+    PrivateSession.scheduled_time is stored in).
+
+    No row, or no hours selected at all, means NO restriction — that is how
+    every teacher behaved before this existed (the teacher page posted to a
+    route that never existed, 2026-12-08 audit), so nothing changes for a
+    teacher until they opt in. Lives in `accounts` rather than sessions_app
+    only to stay clear of the Astra branches' sessions_app migration numbers.
+    """
+
+    DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    HOURS = tuple(f"{h:02d}:00" for h in range(6, 21))   # 06:00 … 20:00
+
+    teacher = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="private_availability",
+    )
+    slots = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Availability of {self.teacher_id}"
+
+    @property
+    def is_restricting(self):
+        return any(self.slots.get(d) for d in self.DAYS)
+
+    def covers(self, date, start_time, duration_minutes):
+        """Does the selected set cover [start, start+duration) on `date`?"""
+        if not self.is_restricting:
+            return True
+        from datetime import datetime, timedelta
+        start = datetime.combine(date, start_time)
+        end = start + timedelta(minutes=max(int(duration_minutes or 0), 1))
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        while hour < end:
+            day = self.DAYS[hour.weekday()]
+            if f"{hour.hour:02d}:00" not in (self.slots.get(day) or []):
+                return False
+            hour += timedelta(hours=1)
+        return True
+
+    def describe_day(self, date):
+        hours = sorted(self.slots.get(self.DAYS[date.weekday()]) or [])
+        return ", ".join(hours)

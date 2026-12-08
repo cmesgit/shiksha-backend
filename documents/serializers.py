@@ -157,10 +157,24 @@ class DocumentCardSerializer(serializers.ModelSerializer):
         return {"key": c.slug, "name": c.name, "icon": c.icon, "color": c.color}
 
     def get_author(self, obj):
-        return contributor_badge(obj.owner)
+        # Memoised per owner for the life of one response. A browse page is
+        # mostly a handful of distinct uploaders across 24 cards, and
+        # author_badge is several queries deep (forum_profile, identities,
+        # teacher_profile, has_role) with no caching of its own. has_role in
+        # particular does .filter().exists(), which no prefetch can serve, so
+        # this is the only place the repetition can be removed without
+        # touching forum/utils — shared with the forum app.
+        cache = self.context.setdefault("_author_badges", {})
+        if obj.owner_id not in cache:
+            cache[obj.owner_id] = contributor_badge(obj.owner)
+        return cache[obj.owner_id]
 
     def get_tags(self, obj):
-        return list(obj.tags.values_list("name", flat=True))
+        # `.all()` so the prefetch_related cache is used. `.values_list()`
+        # builds a NEW queryset and silently goes back to the database even
+        # when the rows are already in memory — which is why adding the
+        # prefetch alone did not remove this query.
+        return [t.name for t in obj.tags.all()]
 
     def get_date(self, obj):
         return obj.created_at.date().isoformat() if obj.created_at else ""

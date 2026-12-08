@@ -115,6 +115,27 @@ class ExplorePublicTests(TestCase):
         self.assertEqual(r.status_code, 201)
         self.assertTrue(Document.objects.filter(title="Real PDF").exists())
 
+    def test_filetype_comes_from_the_file_not_the_clients_claim(self):
+        """⚠ The web uploader's extType() knew only the Office extensions and
+        returned "PDF" for everything else in a ~45-extension allow-list, so a
+        .png was posted as filetype=PDF. set_signals copies this onto the
+        set's FIRST DocumentFile, which is what the Images / Audio-and-video /
+        Data facet matches on — so the first file of every set was mis-filed
+        while files 2..n, derived server-side, were right.
+        """
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        png = SimpleUploadedFile(
+            "diagram.png",
+            b"\x89PNG\r\n\x1a\n" + b"\x00" * 64,
+            content_type="image/png")
+        c = auth_client(self.reader)
+        r = c.post("/api/explore/documents/",
+                   data={"title": "A diagram", "file": png, "filetype": "PDF"})
+        self.assertEqual(r.status_code, 201)
+        doc = Document.objects.get(title="A diagram")
+        self.assertEqual(doc.filetype, "PNG")
+        self.assertEqual(doc.files.first().filetype, "PNG")
+
     def test_toggle_save(self):
         c = auth_client(self.reader)
         r = c.post(f"/api/explore/documents/{self.doc.id}/save/")
@@ -122,6 +143,46 @@ class ExplorePublicTests(TestCase):
         self.assertEqual(SavedDocument.objects.filter(user=self.reader).count(), 1)
         r = c.post(f"/api/explore/documents/{self.doc.id}/save/")
         self.assertFalse(r.json()["saved"])
+
+    def test_save_honours_the_requested_state(self):
+        """⚠ THE POINT. The client POSTs a desired state, not "flip it". The
+        endpoint used to discard the body and toggle, which is only equivalent
+        while the client knows the current state — and it does not, because
+        the store seeds from per-browser localStorage. Saving on a laptop and
+        then pressing Save on a phone (where the button still read "Save")
+        sent {"saved": true} and DELETED the row, while the phone showed
+        "Saved". The two devices disagreed from then on.
+        """
+        c = auth_client(self.reader)
+        for _ in range(3):
+            r = c.post(f"/api/explore/documents/{self.doc.id}/save/",
+                       data=json.dumps({"saved": True}),
+                       content_type="application/json")
+            self.assertTrue(r.json()["saved"])
+        self.assertEqual(SavedDocument.objects.filter(user=self.reader).count(), 1)
+
+        r = c.post(f"/api/explore/documents/{self.doc.id}/save/",
+                   data=json.dumps({"saved": False}),
+                   content_type="application/json")
+        self.assertFalse(r.json()["saved"])
+        self.assertEqual(SavedDocument.objects.filter(user=self.reader).count(), 0)
+
+    def test_save_still_toggles_when_the_body_says_nothing(self):
+        """An empty POST keeps the old behaviour — the mobile app sends one."""
+        c = auth_client(self.reader)
+        self.assertTrue(c.post(f"/api/explore/documents/{self.doc.id}/save/").json()["saved"])
+        self.assertFalse(c.post(f"/api/explore/documents/{self.doc.id}/save/").json()["saved"])
+
+    def test_double_save_does_not_500_on_the_unique_constraint(self):
+        """check-then-create raced its own unique_together; a double-click
+        surfaced as a 500 rather than a no-op."""
+        c = auth_client(self.reader)
+        SavedDocument.objects.create(user=self.reader, document=self.doc)
+        r = c.post(f"/api/explore/documents/{self.doc.id}/save/",
+                   data=json.dumps({"saved": True}),
+                   content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(SavedDocument.objects.filter(user=self.reader).count(), 1)
 
     def test_self_report_blocked(self):
         c = auth_client(self.owner)
@@ -398,6 +459,12 @@ class AuthorCollectionPrivacyTests(TestCase):
 
 class ViewCountTests(TestCase):
     def setUp(self):
+        # ⚠ The per-viewer dedup lives in the cache, and LocMemCache is NOT
+        # reset between test methods while the DB rolls back — so pks get
+        # reused and a later test would silently hit a previous test's dedup
+        # key and see its view go uncounted.
+        from django.core.cache import cache
+        cache.clear()
         self.owner = User.objects.create(email="vc@t.com", username="vcowner", is_verified=True)
         self.doc = Document.objects.create(owner=self.owner, title="Counted")
 
@@ -417,6 +484,42 @@ class ViewCountTests(TestCase):
     def test_download_endpoint_increments(self):
         r = Client().post(f"/api/explore/documents/{self.doc.id}/download/")
         self.assertEqual(r.json()["downloads"], 1)
+
+    def test_the_same_viewer_is_counted_once(self):
+        """⚠ THE POINT. These endpoints are AllowAny with no auth, and the
+        default Browse sort is Trending — which ranks on view_count. Before
+        the dedup, a loop of anonymous POSTs moved the counter one-for-one
+        (30 posts measured as 30 views), so anyone could promote their own
+        upload to the top of the library. Refreshes inflated it identically.
+        """
+        c = Client()
+        for _ in range(12):
+            c.post(f"/api/explore/documents/{self.doc.id}/view/")
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.view_count, 1)
+
+    def test_a_repeat_view_reports_the_real_total_and_says_it_did_not_count(self):
+        c = Client()
+        first = c.post(f"/api/explore/documents/{self.doc.id}/view/").json()
+        again = c.post(f"/api/explore/documents/{self.doc.id}/view/").json()
+        self.assertEqual(first, {"views": 1, "counted": True})
+        # Still the truthful total — a repeat read must not look like a reset.
+        self.assertEqual(again, {"views": 1, "counted": False})
+
+    def test_a_different_viewer_is_counted_separately(self):
+        """The dedup must not become a global lock on the document."""
+        Client().post(f"/api/explore/documents/{self.doc.id}/view/",
+                      REMOTE_ADDR="10.0.0.1")
+        Client().post(f"/api/explore/documents/{self.doc.id}/view/",
+                      REMOTE_ADDR="10.0.0.2")
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.view_count, 2)
+
+    def test_views_and_downloads_dedup_independently(self):
+        c = Client()
+        c.post(f"/api/explore/documents/{self.doc.id}/view/")
+        r = c.post(f"/api/explore/documents/{self.doc.id}/download/")
+        self.assertEqual(r.json(), {"downloads": 1, "counted": True})
 
 
 class BunnyDeletePurgeTests(TestCase):
