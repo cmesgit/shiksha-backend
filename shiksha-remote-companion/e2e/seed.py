@@ -1,0 +1,69 @@
+"""Seed two verified users and a live instant session. Run after `migrate`."""
+import json
+import os
+import sys
+import uuid
+from datetime import timedelta
+
+sys.path.insert(0, os.environ["REPO"])
+import django
+
+django.setup()
+
+from django.utils import timezone
+
+from accounts.models import Role, User, UserRole
+from global_settings.models import GlobalSettings
+from sessions_app.models import GroupSession, GroupSessionParticipant
+
+PASSWORD = "E2e-pass-123"
+
+conf = GlobalSettings.load()
+conf.collaboration_bindings_enabled = True
+conf.collaboration_control_enabled = True
+conf.live_recording_enabled = False
+conf.save()
+
+Role.objects.get_or_create(name="TEACHER")
+
+
+def user(email, username, teacher=False):
+    u, created = User.objects.get_or_create(username=username, defaults={"email": email})
+    u.email = email
+    u.is_verified = True
+    u.set_password(PASSWORD)
+    u.save()
+    if teacher:
+        UserRole.objects.get_or_create(
+            user=u, role=Role.objects.get(name="TEACHER"), defaults={"is_active": True, "is_primary": True}
+        )
+    return u
+
+
+owner = user("e2e-owner@example.test", "e2e_owner")
+controller = user("e2e-controller@example.test", "e2e_controller", teacher=True)
+
+now = timezone.now()
+session, _ = GroupSession.objects.get_or_create(
+    short_code="E2E001",
+    defaults=dict(
+        host=controller, subject_name="Physics", course_title="C10", topic="E2E session",
+        scheduled_date=now.date(), scheduled_time=now.time().replace(microsecond=0),
+        duration_minutes=120, status="live", session_type="instant",
+        room_name="e2e-room-1", room_started_at=now,
+    ),
+)
+session.status = "live"
+session.room_started_at = now
+session.save()
+GroupSessionParticipant.objects.get_or_create(session=session, user=owner)
+
+out = {
+    "password": PASSWORD,
+    "owner": {"id": str(owner.id), "email": owner.email},
+    "controller": {"id": str(controller.id), "email": controller.email},
+    "session": {"id": str(session.id), "kind": "group", "room_name": session.room_name},
+}
+with open(os.environ["SEED_OUT"], "w") as fh:
+    json.dump(out, fh, indent=2)
+print(json.dumps(out))
