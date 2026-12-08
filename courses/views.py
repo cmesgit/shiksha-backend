@@ -2226,6 +2226,11 @@ def _serialize_public_course_detail(course, request):
         "title": course.title,
         "slug": course.slug,
         "description": course.description,
+        # Needed by the public detail page to find this course's stream
+        # siblings (same board + class_level, different stream) for the
+        # Science/Commerce/Arts switcher — the catalog endpoint already
+        # exposes it (PublicCourseCatalogView), the detail one never did.
+        "class_level": course.class_level,
         "price": course.price,
         # price_override is a per-Batch concern (see Batch.effective_price on each
         # batch below); the course-level effective_price is just Course.price.
