@@ -121,7 +121,7 @@ step is logging in the pump's receive path, not more reading of the core.
 
 ## Left
 
-* **Windows verification** of the real native dialog, below. **2026-12-07: done for 9 of 10 rows**
+* **Windows verification** of the real native dialog, below. **2026-12-07/08: done, all 10 rows (row 8 via a lapsed hold, 2026-12-08)**
   ([evidence](evidence/resume-windows-2026-12-07.md)); only the restart-then-Resume row (the
   `control.rs` guard's call site) is still unproven end to end. It also settled the "log-line
   mystery": `grant …: not approved (…)` does print — the earlier runs just lost stderr.

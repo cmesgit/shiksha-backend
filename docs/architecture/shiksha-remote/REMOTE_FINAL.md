@@ -3,7 +3,7 @@
 Written 2026-12-01. Self-contained: a machine with a fresh clone and this file
 can finish the feature. Read this first; the other docs are detail.
 
-🔴 **OPEN JOB — Resume: one Windows row left (row 8, restart-then-Resume).** 9 of 10 rows passed on
+🔴 **Resume: all 10 Windows rows pass as of 2026-12-08 (row 8 in its lapsed-hold form); the UI flag is still off pending a decision, then Part 8/9.** (Earlier: one Windows row left, row 8, restart-then-Resume.) 9 of 10 rows passed on
 real Windows on 2026-12-07 ([evidence](evidence/resume-windows-2026-12-07.md)); the UI flag stays off
 until row 8 is shown. Everything else is done; the checklist is the
 step-by-step [WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md) (summary: first block of
