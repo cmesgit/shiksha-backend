@@ -1,0 +1,403 @@
+"""End-to-end driver: simulated owner + controller browsers (real login, real LiveKit
+participants) around the REAL companion app. Prints a PROMPT line before each native dialog."""
+import asyncio
+import ctypes
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from lib import Browser, show  # noqa: E402
+from livekit import api as lkapi, rtc  # noqa: E402
+
+WORK = os.environ.get("E2E_WORK", os.path.join(HERE, "work"))  # seed.json in, app.log out
+APP = os.environ.get("E2E_APP", os.path.join(HERE, "..", "target", "debug", "shiksha-companion.exe"))
+API_BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000") + "/api/sessions/collaboration/v1"
+TRUST = os.environ["E2E_TRUST_KEY"]  # from `manage.py print_control_public_key`
+LK_URL, LK_KEY, LK_SECRET = "ws://127.0.0.1:7880", "devkey", "secret"
+APPLOG = os.path.join(WORK, "app.log")
+T_STATUS, T_INPUT, T_MOTION = "shiksha.rc.status.v1", "shiksha.rc.input.v1", "shiksha.rc.motion.v1"
+
+seed = json.load(open(os.path.join(WORK, "seed.json")))
+t0 = time.time()
+
+
+def log(*a):
+    print(f"[{time.time()-t0:6.1f}s]", *a, flush=True)
+
+
+def prompt(msg):
+    print(f"\n>>>>>> PROMPT: {msg}\n", flush=True)
+
+
+def cursor():
+    class PT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+    p = PT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(p))
+    return p.x, p.y
+
+
+async def th(f, *a):
+    return await asyncio.to_thread(f, *a)
+
+
+def token(identity, room):
+    g = lkapi.VideoGrants(room_join=True, room=room, can_publish=False, can_subscribe=True, can_publish_data=True)
+    return lkapi.AccessToken(LK_KEY, LK_SECRET).with_identity(identity).with_name(identity).with_grants(g).to_jwt()
+
+
+async def wait_until(desc, fn, secs):
+    end = time.time() + secs
+    while time.time() < end:
+        v = await th(fn)
+        if v:
+            return v
+        await asyncio.sleep(0.5)
+    raise RuntimeError(f"timed out ({secs}s) waiting for: {desc}")
+
+
+async def main():
+    sess = seed["session"]
+    room_name = sess["room_name"]
+    owner = Browser(seed["owner"]["email"], seed["password"], "owner")
+    ctrl = Browser(seed["controller"]["email"], seed["password"], "controller")
+    await th(owner.login)
+    await th(ctrl.login)
+    log("both browsers logged in")
+
+    rooms = {}
+    status = {"ready": False, "nonces": [], "stopped": None, "errors": [], "packets": 0}
+
+    async def join(name, user):
+        ident = f"{user['id']}_{sess['id']}"
+        r = rtc.Room()
+        if name == "controller":
+            @r.on("data_received")
+            def on_data(pkt):
+                if pkt.topic != T_STATUS:
+                    return
+                try:
+                    v = json.loads(bytes(pkt.data))
+                except Exception:
+                    return
+                status["packets"] += 1
+                k = v.get("kind")
+                if k == "ready":
+                    status["ready"] = True
+                elif k == "challenge":
+                    status["nonces"].append(v["body"]["nonce"])
+                    status["nonces"] = status["nonces"][-4:]
+                elif k == "stopped":
+                    status["stopped"] = v["body"].get("reason")
+                elif k == "error":
+                    status["errors"].append(v["body"].get("code"))
+                log("STATUS", k, json.dumps(v.get("body"))[:120])
+        await r.connect(LK_URL, token(ident, room_name))
+        rooms[name] = r
+        return r.local_participant.sid
+
+    o_sid = await join("owner", seed["owner"])
+    c_sid = await join("controller", seed["controller"])
+    log("joined room", room_name, o_sid, c_sid)
+
+    ref = {"kind": sess["kind"], "id": sess["id"]}
+    ob = (await th(owner.post, "/bindings/", {"session": ref, "participant_sid": o_sid}))
+    cb = (await th(ctrl.post, "/bindings/", {"session": ref, "participant_sid": c_sid}))
+    log("owner binding", show(ob))
+    log("controller binding", show(cb))
+    ob_id, cb_id = ob.json()["binding_id"], cb.json()["binding_id"]
+
+    async def beat():
+        while True:
+            for b, bid, sid in ((owner, ob_id, o_sid), (ctrl, cb_id, c_sid)):
+                try:
+                    r = await th(b.post, f"/bindings/{bid}/heartbeat/", {"participant_sid": sid})
+                    if r.status_code >= 300:
+                        log("binding heartbeat", b.name, show(r))
+                except Exception as e:
+                    log("binding heartbeat error", e)
+            await asyncio.sleep(2)
+    asyncio.create_task(beat())
+
+    # ── pairing (skipped when this computer is already paired) ──
+    open(APPLOG, "w").close()
+    logf = open(APPLOG, "ab")
+
+    def dev():
+        r = owner.get("/devices/")
+        d = r.json().get("devices") if r.status_code == 200 else None
+        return d[0] if d else None
+    d = await th(dev)
+    if not d:
+        prompt("PAIRING dialog will appear. Wait ~3 s, then click ALLOW.")
+        p = subprocess.Popen([APP, "--api-base", API_BASE, "--dev-http", "--trust-key", TRUST, "--pair"],
+                             stdout=logf, stderr=subprocess.STDOUT)
+
+        def code():
+            txt = open(APPLOG, "r", errors="ignore").read()
+            m = re.search(r"\n\s+([A-Z0-9]{4,}-?[A-Z0-9]{2,})\s*\n", txt)
+            return m.group(1) if m else None
+        uc = await wait_until("pairing code in app log", code, 60)
+        r = await th(owner.post, "/pairings/confirm/", {"user_code": uc})
+        log("pairing confirm (browser)", show(r))
+        d = await wait_until("device to appear (needs the native Allow click)", dev, 120)
+        p.wait(timeout=30)
+    device_id = d.get("id") or d.get("device_id")
+    log("device paired", json.dumps(d)[:200])
+    app = subprocess.Popen([APP, "--api-base", API_BASE, "--dev-http", "--trust-key", TRUST],
+                           stdout=logf, stderr=subprocess.STDOUT)
+    log("app running pid", app.pid)
+    await asyncio.sleep(4)
+
+    # ── share ──
+    prompt("SHARE dialog (mentions the room) will appear shortly. Wait ~3 s, then click ALLOW.")
+    r = await th(owner.post, "/host-bindings/", {"binding_id": ob_id, "device_id": device_id})
+    log("host binding create", show(r))
+    hb_id = r.json().get("host_binding_id") or r.json().get("id")
+
+    def hb_ready():
+        r = owner.get(f"/host-bindings/{hb_id}/")
+        j = r.json() if r.status_code == 200 else {}
+        j = j.get("host_binding", j)
+        log("host binding state", j.get("state"), "" if r.status_code == 200 else show(r))
+        return j if j.get("state") == "ready" else None
+    hbv = await wait_until("host binding ready (needs the native Allow click)", hb_ready, 180)
+    log("screen share READY", json.dumps(hbv)[:300])
+    r = await th(owner.post, f"/host-bindings/{hb_id}/preferences/", {"allow_requests": True}, "PATCH")
+    log("preferences PATCH", show(r))
+    if r.status_code >= 300:
+        r = await th(owner.post, f"/host-bindings/{hb_id}/preferences/", {"allow_requests": True}, "PUT")
+        log("preferences PUT", show(r))
+
+    # ── control: one scenario per way a grant can end ──
+    caps = ["pointer.move"]
+    cr = rooms["controller"]
+    sw = ctypes.windll.user32.GetSystemMetrics(0)
+    sh = ctypes.windll.user32.GetSystemMetrics(1)
+    log("screen", sw, sh)
+    verdicts = {}
+
+    def share_state():
+        r = owner.get(f"/host-bindings/{hb_id}/")
+        j = r.json() if r.status_code == 200 else {}
+        return j.get("host_binding", j).get("state")
+
+    async def scenario(how):
+        """how: owner (browser terminates), silent (controller stops heartbeating),
+        chord (a person presses the Stop chord)."""
+        status.update(ready=False, nonces=[], stopped=None, errors=[], packets=0)
+        gcaps = caps + ["keyboard.physical"] if how in ("keys", "refusals") else caps
+        r = await th(ctrl.post, "/grants/", {"controller_binding_id": cb_id, "host_binding_id": hb_id, "capabilities": gcaps})
+        log(f"[{how}] grant request", show(r))
+        g = r.json()
+        grant = g.get("grant", g)
+        gid, ver = grant.get("id") or grant.get("grant_id"), grant["version"]
+        prompt(f"[{how}] CONTROL dialog will appear in a few seconds. Wait ~3 s, then click ALLOW, then HANDS OFF the mouse.")
+        r = await th(owner.post, f"/grants/{gid}/decision/", {"allow": True, "capabilities": gcaps, "expected_version": ver})
+        log(f"[{how}] owner decision", show(r))
+
+        def active():
+            r = ctrl.get(f"/grants/{gid}/")
+            j = r.json() if r.status_code == 200 else {}
+            j = j.get("grant", j)
+            return j if j.get("state") in ("active", "ready") and j.get("epoch") else None
+        gv = await wait_until("grant active (needs the native Allow click)", active, 120)
+        epoch = gv["epoch"]
+        await wait_until("ready status packet", lambda: status["ready"], 30)
+        others = [p.identity for p in cr.remote_participants.values()]
+        comp_ident = next((i for i in others if i.startswith("rcdev")), None)
+        assert comp_ident, "the companion is not in the room"
+        log(f"[{how}] GRANT ACTIVE", epoch)
+        seq = {"r": 0, "m": 0}
+
+        def env(kind, body, s_):
+            return json.dumps({"v": 1, "grant_id": gid, "epoch": epoch, "seq": s_,
+                               "challenge": status["nonces"][-1] if status["nonces"] else "",
+                               "capture_generation": 1, "kind": kind, "body": body}).encode()
+
+        order = asyncio.Lock()
+
+        async def send(kind, body, reliable):
+            # One lock covers "take the next sequence number" and "publish", so reliable packets
+            # leave in sequence order even when the heartbeat task and a test send together
+            # (an unordered pair looks to the core like a sequence gap).
+            async with order:
+                key = "r" if reliable else "m"
+                seq[key] += 1
+                await cr.local_participant.publish_data(env(kind, body, seq[key]), reliable=reliable,
+                                                        destination_identities=[comp_ident],
+                                                        topic=T_INPUT if reliable else T_MOTION)
+        beating = {"on": True}
+        held = []  # keys this controller is holding: the heartbeat must say so, or the core releases them
+
+        async def hb():
+            while beating["on"] and status["stopped"] is None:
+                await send("heartbeat", {"keys": list(held), "buttons": [], "last_ack": 0}, True)
+                await asyncio.sleep(0.4)
+        hbtask = asyncio.create_task(hb())
+        await asyncio.sleep(1.0)
+
+        async def move(u, v):
+            for _ in range(5):
+                await send("move", {"u": u, "v": v}, False)
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(0.4)
+            x, y = cursor()
+            ex, ey = round(u * (sw - 1)), round(v * (sh - 1))
+            return (x, y), (ex, ey), abs(x - ex) <= 2 and abs(y - ey) <= 2
+
+        pos, exp, ok = await move(0.25, 0.25)
+        log(f"[{how}] MOVE expected {exp} cursor {pos} {'PASS' if ok else 'FAIL'}")
+        verdicts[f"{how}: moved"] = ok
+
+        if how in ("keys", "refusals", "nocap"):
+            # Type into our own window, never the person's: a focused Tk box that logs its text.
+            target = os.path.join(WORK, "keytarget.txt")
+            for f in (target, target + ".quit"):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+            tp = subprocess.Popen([sys.executable, os.path.join(HERE, "keytarget.py"), target])
+            await asyncio.sleep(2.0)
+
+            def typed_now():
+                try:
+                    return open(target, encoding="utf8").read()
+                except OSError:
+                    return None
+
+            async def tap(code):
+                await send("key", {"code": code, "down": True}, True)
+                await asyncio.sleep(0.08)
+                await send("key", {"code": code, "down": False}, True)
+                await asyncio.sleep(0.15)
+
+            if how == "keys":
+                for code in ("KeyH", "KeyI"):
+                    await tap(code)
+                await asyncio.sleep(0.8)
+                typed = typed_now()
+                log(f"[keys] the target window contains {typed!r}")
+                verdicts["keys: 'hi' arrived in the focused window"] = typed == "hi"
+
+            elif how == "nocap":
+                # Approved for the pointer only: a key must be refused, and nothing typed.
+                await tap("KeyH")
+                await wait_until("a capability_denied error", lambda: "capability_denied" in status["errors"], 5)
+                verdicts["nocap: a key without the capability is refused (capability_denied)"] = "capability_denied" in status["errors"]
+                verdicts["nocap: nothing was typed"] = typed_now() == ""
+                verdicts["nocap: the grant is still active after the refusal"] = status["stopped"] is None
+
+            else:
+                # (a) a key outside the allowlist
+                await send("key", {"code": "F13", "down": True}, True)
+                await wait_until("an unsupported_key error", lambda: "unsupported_key" in status["errors"], 5)
+                verdicts["refusals: a key outside the allowlist is refused (unsupported_key)"] = "unsupported_key" in status["errors"]
+                # (b) a never-injectable chord. Ctrl+Alt+Shift+F12 is the Stop chord itself: if it
+                # leaked through, the grant would end with local_stop. (Win+L is not used here:
+                # a leak would lock the person's screen.)
+                for code in ("ControlLeft", "AltLeft", "ShiftLeft"):
+                    held.append(code)
+                    await send("key", {"code": code, "down": True}, True)
+                    await asyncio.sleep(0.1)
+                await send("key", {"code": "F12", "down": True}, True)
+                await wait_until("a prohibited_chord error", lambda: "prohibited_chord" in status["errors"], 5)
+                verdicts["refusals: Ctrl+Alt+Shift+F12 is refused (prohibited_chord)"] = "prohibited_chord" in status["errors"]
+                await asyncio.sleep(0.6)
+                verdicts["refusals: the chord did not reach the OS (grant not stopped by it)"] = status["stopped"] is None
+                for code in ("F12", "ShiftLeft", "AltLeft", "ControlLeft"):
+                    if code in held:
+                        held.remove(code)
+                    await send("key", {"code": code, "down": False}, True)
+                    await asyncio.sleep(0.1)
+                await asyncio.sleep(0.5)
+                # (c) nothing was typed by any of it, and the grant still works afterwards.
+                verdicts["refusals: nothing was typed by the refused keys"] = typed_now() == ""
+                await tap("KeyH")
+                await asyncio.sleep(0.6)
+                verdicts["refusals: a normal key still works afterwards (grant alive, modifiers released)"] = typed_now() == "h"
+            open(target + ".quit", "w").close()
+            tp.wait(timeout=10)
+
+        t_end = None
+        if how in ("owner", "keys", "refusals", "nocap"):
+            cur = (await th(owner.get, f"/grants/{gid}/")).json()
+            cur = cur.get("grant", cur)
+            r = await th(owner.post, f"/grants/{gid}/terminate/", {"reason": "user_stop", "expected_version": cur.get("version")})
+            log(f"[{how}] owner terminate", show(r))
+            t_end = time.time()
+        elif how == "silent":
+            beating["on"] = False
+            log(f"[{how}] controller stops heartbeating now")
+            t_end = time.time()
+        else:
+            if os.environ.get("E2E_AUTO_CHORD"):
+                # Synthetic key events: RegisterHotKey honours them, and it removes "was it
+                # really pressed?" from the question.
+                u = ctypes.windll.user32
+                keys = [0x11, 0x12, 0x10, 0x7B]  # Ctrl, Alt, Shift, F12
+                log("[chord] pressing Ctrl+Alt+Shift+F12 (synthetic)")
+                for k in keys:
+                    u.keybd_event(k, 0, 0, 0)
+                    await asyncio.sleep(0.05)
+                for k in reversed(keys):
+                    u.keybd_event(k, 0, 2, 0)
+                    await asyncio.sleep(0.05)
+                t_end = time.time()
+            else:
+                prompt("[chord] NOW press Ctrl+Alt+Shift+F12 (the Stop chord) once.")
+        await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how == "chord" else 10)
+        took = (time.time() - t_end) if t_end else None
+        log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
+        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop"}[how]
+        verdicts[f"{how}: reason {want}"] = status["stopped"] == want
+        beating["on"] = False
+        hbtask.cancel()
+        await asyncio.sleep(1.5)
+        # Stopped means stopped: later moves are refused.
+        before = cursor()
+        for _ in range(5):
+            await send("move", {"u": 0.05, "v": 0.05}, False)
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(0.4)
+        after = cursor()
+        verdicts[f"{how}: cursor did not follow after stop"] = abs(after[0] - 76) > 20 or abs(after[1] - 43) > 20
+        log(f"[{how}] after stop cursor {before} -> {after}")
+        st = share_state()
+        log(f"[{how}] share state after the grant ended: {st}")
+        return st
+
+    only = [x for x in os.environ.get("E2E_SCENARIOS", "keys,refusals,nocap,owner,silent,chord").split(",") if x]
+    if "keys" in only:
+        await scenario("keys")
+    if "refusals" in only:
+        await scenario("refusals")
+    if "nocap" in only:
+        await scenario("nocap")
+    if "owner" in only:
+        st = await scenario("owner")
+        verdicts["owner: the share survives the grant ending"] = st == "ready"
+    if "silent" in only:
+        st = await scenario("silent")
+        verdicts["silent: the share survives the grant ending"] = st == "ready"
+    if "chord" in only:
+        st = await scenario("chord")
+        await asyncio.sleep(3)
+        st = share_state()
+        verdicts["chord: the owner's Stop ends the share too"] = st != "ready"
+        log(f"[chord] share state 3 s later: {st}")
+
+    print("==== VERDICTS ====", flush=True)
+    for k, v in verdicts.items():
+        print(("PASS  " if v else "FAIL  ") + k, flush=True)
+    print("ALL PASS" if all(verdicts.values()) else "SOME FAILED", flush=True)
+    app.terminate()
+
+
+asyncio.run(main())

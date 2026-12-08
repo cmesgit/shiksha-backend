@@ -1,0 +1,37 @@
+{
+  "approval_expires_at": "2026-11-30T18:28:00.731431+00:00",
+  "capabilities": [
+    "pointer.move"
+  ],
+  "capture_generation": null,
+  "consent_nonce": "dejES_0Cil6bi_9IV1Ia7l3Miy33IhrK-N06o2UgkZQ",
+  "controller": {
+    "display_name": "rc6student",
+    "user_id": "960dcc3a-4a27-4531-a451-47daed04c0b1"
+  },
+  "device": {
+    "id": "78450a0a-ad56-4baa-aab2-85d80bf17c91",
+    "name": "Student2 desk"
+  },
+  "epoch": null,
+  "expires_at": null,
+  "id": "e1af0d33-ef80-4945-81ca-45e710c285cd",
+  "policy": {
+    "as_of": "2026-11-30T18:27:30.763221+00:00",
+    "broadcast": false,
+    "recording": "off"
+  },
+  "reason": null,
+  "request_expires_at": null,
+  "session": {
+    "id": "65d8051e-6dd8-4844-bb38-734f3cb0e39a",
+    "kind": "group"
+  },
+  "state": "approved",
+  "target": {
+    "display_name": "rc6student2",
+    "user_id": "eee6d677-7ae7-41f6-b98f-33983b178ea9"
+  },
+  "track_sid": null,
+  "version": 2
+}
