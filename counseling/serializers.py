@@ -89,7 +89,7 @@ class CounselorSelfSerializer(serializers.ModelSerializer):
         model = CounselorProfile
         fields = (
             "id", "display_name", "bio", "qualifications", "certifications",
-            "approach", "years_experience", "languages", "specializations",
+            "phone", "approach", "years_experience", "languages", "specializations",
             "specialization_ids", "session_duration_minutes",
             "status", "is_listed", "review_note", "avg_rating", "rating_count",
         )

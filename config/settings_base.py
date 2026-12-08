@@ -530,6 +530,10 @@ CELERY_BEAT_SCHEDULE["notifications-session-reminders"] = {
     "task": "notifications.send_session_reminders",
     "schedule": NOTIFY_REMINDER_SWEEP_MINUTES * 60,
 }
+CELERY_BEAT_SCHEDULE["counseling-expire-stale-requests"] = {
+    "task": "counseling.expire_stale_requests",
+    "schedule": NOTIFY_REMINDER_SWEEP_MINUTES * 60,
+}
 
 # Private unpublished manuscripts: persistent local volume, outside MEDIA_ROOT/CDN.
 RESEARCH_PRIVATE_ROOT = os.getenv("RESEARCH_PRIVATE_ROOT", str(BASE_DIR / "private_research"))

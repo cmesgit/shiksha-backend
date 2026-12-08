@@ -127,12 +127,28 @@ def match_counselors(learner_profile, limit=12):
 
 # ── Slots ───────────────────────────────────────────────────────────────
 
-def bookable_slots(counselor, days=14, now=None):
+# A booking that is waiting on the counsellor (PENDING) holds its time just
+# like a CONFIRMED one. Without this two families could request the same
+# slot, and approving the first silently turned the second into a 409 the
+# student never heard about.
+HOLDING_STATUSES = (Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED)
+
+# When bookings need approval, a request must leave the counsellor time to
+# answer. Requests still unanswered this close to the start are expired by
+# counseling.tasks.expire_stale_requests, so offering a slot inside the
+# window would sell a time that can only ever expire.
+REQUEST_EXPIRY_LEAD = timedelta(hours=1)
+REQUEST_MIN_LEAD = timedelta(hours=2)
+
+
+def bookable_slots(counselor, days=14, now=None, min_lead=None):
     """Materialise the weekly availability into concrete datetimes for the
     next `days` days, stepping by the counselor's session duration, minus
-    anything already booked (confirmed) and anything in the past.
-    Returns a list of aware datetimes (server timezone), sorted."""
+    anything already held (pending or confirmed) and anything earlier than
+    `now + min_lead`. Returns a list of aware datetimes (server timezone),
+    sorted."""
     now = now or timezone.now()
+    earliest = now + (min_lead or timedelta(0))
     step = timedelta(minutes=counselor.session_duration_minutes or 45)
 
     windows = list(counselor.availability.filter(is_active=True))
@@ -143,7 +159,7 @@ def bookable_slots(counselor, days=14, now=None):
     booked = list(
         Appointment.objects.filter(
             counselor=counselor,
-            status=Appointment.STATUS_CONFIRMED,
+            status__in=HOLDING_STATUSES,
             scheduled_at__gte=now - timedelta(hours=6),
             scheduled_at__lte=horizon_end,
         ).values_list("scheduled_at", "duration_minutes")
@@ -167,7 +183,7 @@ def bookable_slots(counselor, days=14, now=None):
             cursor = timezone.make_aware(datetime.combine(day, w.start_time), tz)
             window_end = timezone.make_aware(datetime.combine(day, w.end_time), tz)
             while cursor + step <= window_end:
-                if cursor > now and not clashes(cursor, cursor + step):
+                if cursor > earliest and not clashes(cursor, cursor + step):
                     slots.append(cursor)
                 cursor += step
     slots.sort()
@@ -175,16 +191,17 @@ def bookable_slots(counselor, days=14, now=None):
 
 
 def booking_conflict(counselor, scheduled_at, duration_minutes, exclude_id=None):
-    """True if a confirmed appointment overlaps [scheduled_at, +duration).
+    """True if a pending or confirmed appointment overlaps
+    [scheduled_at, +duration).
 
     exclude_id skips one appointment — used when re-checking a PENDING
-    request before approving it, so the request does not collide with
-    itself.
+    request before approving it, and when rescheduling, so the appointment
+    does not collide with itself.
     """
     end = scheduled_at + timedelta(minutes=duration_minutes)
     window = Appointment.objects.filter(
         counselor=counselor,
-        status=Appointment.STATUS_CONFIRMED,
+        status__in=HOLDING_STATUSES,
         scheduled_at__lt=end,
         scheduled_at__gt=scheduled_at - timedelta(hours=6),
     )
