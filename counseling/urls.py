@@ -23,6 +23,8 @@ from .views import (
     AdminApplicationsView, AdminApplicationActionView, AdminAppointmentsView,
     AppointmentReviewView, CounselorReviewsView, RescheduleAppointmentView,
     CounselorRequestActionView,
+    StudentJoinRoomView, CounselorJoinRoomView,
+    StudentMessagesView, CounselorMessagesView,
 )
 
 urlpatterns = [
@@ -44,6 +46,8 @@ urlpatterns = [
     path("appointments/<int:appointment_id>/assessment/submit/", SubmitAssessmentView.as_view()),
     path("reports/", MyReportsView.as_view()),
     path("appointments/<int:appointment_id>/reschedule/", RescheduleAppointmentView.as_view()),
+    path("appointments/<int:appointment_id>/join/", StudentJoinRoomView.as_view()),
+    path("appointments/<int:appointment_id>/messages/", StudentMessagesView.as_view()),
     path("appointments/<int:appointment_id>/review/", AppointmentReviewView.as_view()),
 
     # Counselor
@@ -59,6 +63,8 @@ urlpatterns = [
          CounselorRequestActionView.as_view()),
     path("counselor/appointments/<int:appointment_id>/meeting-link/", SetMeetingLinkView.as_view()),
     path("counselor/appointments/<int:appointment_id>/complete/", CompleteAppointmentView.as_view()),
+    path("counselor/appointments/<int:appointment_id>/join/", CounselorJoinRoomView.as_view()),
+    path("counselor/appointments/<int:appointment_id>/messages/", CounselorMessagesView.as_view()),
     path("counselor/appointments/<int:appointment_id>/student/", CounselorStudentView.as_view()),
     path("counselor/appointments/<int:appointment_id>/notes/", SessionNotesView.as_view()),
     path("counselor/appointments/<int:appointment_id>/report/", SessionReportView.as_view()),
