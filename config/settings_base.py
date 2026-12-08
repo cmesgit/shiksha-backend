@@ -408,6 +408,10 @@ FCM_DJANGO_SETTINGS = {
 }
 
 LIVEKIT_URL = os.getenv("LIVEKIT_URL")
+# Counsellor <-> learner messaging (counseling/messaging.py). Off until an
+# operator sets it; an env flag because global_settings migration numbers
+# are contested across branches.
+COUNSELLING_MESSAGING_ENABLED = os.getenv("COUNSELLING_MESSAGING_ENABLED", "").lower() in ("1", "true", "yes")
 LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET")
 BUNNY_LIBRARY_ID = os.getenv("BUNNY_LIBRARY_ID")

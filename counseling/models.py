@@ -562,3 +562,40 @@ def recalc_counselor_rating(counselor_id):
 # rather than a separate one. See guide_models.py for why it isn't in
 # `content` instead.
 from .guide_models import CareerGuide, GuideChapter, GuideSection, GuideReadingProgress  # noqa: E402,F401
+
+
+class CaseMessage(models.Model):
+    """A message between a counsellor and one learner (decision D2).
+
+    Case-scoped, not a DM: the thread is the (counsellor, learner profile)
+    PAIR, and it is only writable while they have a live booking — pending
+    or confirmed — or completed one in the last MESSAGING_AFTERCARE_DAYS.
+    Outside that it stays readable and refuses new posts. See
+    counseling/messaging.py for the rule.
+
+    Deliberately NOT built on the `chat` app: chat.Participant only knows
+    LEARNER/TEACHER identities, a pure counsellor has neither, and the
+    teacher app's chat route sits behind ProtectedTeacherRoute. Adding a
+    third identity kind there touches a dozen two-track call sites.
+    """
+
+    counselor = models.ForeignKey(
+        CounselorProfile, on_delete=models.CASCADE, related_name="case_messages")
+    learner_profile = models.ForeignKey(
+        "accounts.LearnerProfile", on_delete=models.CASCADE,
+        related_name="counseling_messages")
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+        related_name="+")
+    from_counselor = models.BooleanField()
+    body = models.TextField(max_length=2000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["counselor", "learner_profile", "created_at"])]
+
+    def __str__(self):
+        who = "counsellor" if self.from_counselor else "student"
+        return f"{self.counselor_id}/{self.learner_profile_id} {who}: {self.body[:40]}"

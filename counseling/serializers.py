@@ -217,6 +217,9 @@ class AppointmentSerializer(serializers.ModelSerializer):
     # the room is open.
     join_opens_at = serializers.SerializerMethodField()
     join_closes_at = serializers.SerializerMethodField()
+    # Whether the Message button exists at all (D2, env-flagged). Per-row so
+    # neither app needs a second request to decide.
+    messaging_enabled = serializers.SerializerMethodField()
 
     class Meta:
         model = Appointment
@@ -226,9 +229,13 @@ class AppointmentSerializer(serializers.ModelSerializer):
             "cancel_reason", "has_assessment", "assessment_submitted",
             "has_report", "review", "created_at",
             "join_opens_at", "join_closes_at",
-            "counselor_joined_at", "student_joined_at",
+            "counselor_joined_at", "student_joined_at", "messaging_enabled",
         )
         read_only_fields = ("counselor_joined_at", "student_joined_at")
+
+    def get_messaging_enabled(self, obj):
+        from .messaging import enabled
+        return enabled()
 
     def get_join_opens_at(self, obj):
         from .room import join_window

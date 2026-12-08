@@ -1792,3 +1792,114 @@ class CounselorJoinRoomView(APIView):
         payload = room.mint(appt, request.user, as_counselor=True)
         room.stamp_join(appt, as_counselor=True)
         return Response(payload)
+
+
+# =====================================================
+# Case-scoped messaging (decision D2) — see counseling/messaging.py
+# =====================================================
+
+def _message_rows(qs, viewer_is_counselor):
+    return [{
+        "id": m.id,
+        "body": m.body,
+        "created_at": m.created_at,
+        "mine": m.from_counselor == viewer_is_counselor,
+        "read_at": m.read_at,
+    } for m in qs]
+
+
+def _messages_response(request, appt, as_counselor):
+    from . import messaging
+    from .models import CaseMessage
+
+    if not messaging.enabled():
+        return Response({"detail": "Messaging isn't switched on yet."},
+                        status=status.HTTP_404_NOT_FOUND)
+    counselor, lp = appt.counselor, appt.learner_profile
+    qs = messaging.thread(counselor, lp)
+
+    if request.method == "GET":
+        # Reading marks the OTHER side's messages read — never your own.
+        qs.filter(from_counselor=not as_counselor, read_at__isnull=True).update(
+            read_at=timezone.now())
+        return Response({
+            "results": _message_rows(qs.select_related(None), as_counselor),
+            "closed_reason": messaging.closed_reason(counselor, lp),
+            "counterpart": lp.display_name if as_counselor else counselor.display_name,
+        })
+
+    body = (request.data.get("body") or "").strip()
+    if not body:
+        return Response({"detail": "Write something first."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    if len(body) > messaging.MAX_LEN:
+        return Response({"detail": f"Keep it under {messaging.MAX_LEN} characters."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    why = messaging.closed_reason(counselor, lp)
+    if why:
+        return Response({"detail": why}, status=status.HTTP_403_FORBIDDEN)
+    if messaging.rate_limited(request.user):
+        return Response({"detail": "You're sending messages too quickly — wait a minute."},
+                        status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+    msg = CaseMessage.objects.create(
+        counselor=counselor, learner_profile=lp, sender=request.user,
+        from_counselor=as_counselor, body=body)
+    preview = body if len(body) <= 120 else body[:117] + "…"
+    if as_counselor:
+        notify(
+            recipient=appt.booked_by, actor=request.user,
+            verb="counseling.message",
+            title=f"New message from {counselor.display_name}",
+            body=preview,
+            link_url=f"/counseling/appointments/{appt.id}",
+            payload={"appointment_id": appt.id, "action": "messages"},
+            audience_role="STUDENT", learner_profile=lp,
+        )
+    else:
+        notify(
+            recipient=counselor.user, actor=request.user,
+            verb="counseling.message",
+            title=f"New message from {lp.display_name}",
+            body=preview,
+            link_url=f"/counselor/appointments/{appt.id}",
+            payload={"appointment_id": appt.id, "action": "messages"},
+            audience_role="COUNSELOR",
+        )
+    return Response(_message_rows([msg], as_counselor)[0],
+                    status=status.HTTP_201_CREATED)
+
+
+class StudentMessagesView(APIView):
+    """GET/POST /api/counseling/appointments/<id>/messages/ — the thread with
+    this appointment's counsellor, for the learner it belongs to."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _appt(self, request, appointment_id):
+        appt = get_object_or_404(
+            Appointment.objects.select_related("counselor__user", "learner_profile",
+                                               "booked_by"),
+            pk=appointment_id,
+        )
+        return appt if _owns_appointment(request, appt) else None
+
+    def get(self, request, appointment_id):
+        appt = self._appt(request, appointment_id)
+        if appt is None:
+            return Response({"detail": "Not your appointment."}, status=status.HTTP_404_NOT_FOUND)
+        return _messages_response(request, appt, as_counselor=False)
+
+    post = get
+
+
+class CounselorMessagesView(APIView):
+    """GET/POST /api/counseling/counselor/appointments/<id>/messages/."""
+
+    permission_classes = [IsApprovedCounselor]
+
+    def get(self, request, appointment_id):
+        appt = _own_appointment(request, appointment_id)
+        return _messages_response(request, appt, as_counselor=True)
+
+    post = get
