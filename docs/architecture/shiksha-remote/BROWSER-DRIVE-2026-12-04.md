@@ -242,7 +242,7 @@ No input was injected in this run: the controller script sent heartbeats only.
 
 **Findings**
 
-1. 🟡 **The UI and the server disagree about the default.** The owner's UI computes
+1. ✅ **Fixed 2026-12-08** (shared `d9313eb`: positive "Let people in this meeting ask to control my computer" switch, off by default, a missing field counts as off). 🟡 **The UI and the server disagree about the default.** The owner's UI computes
    `allowRequests = myHostBinding?.allow_requests !== false`, i.e. "allowed unless told
    otherwise", but the server's snapshot reports `allow_requests: false` until the owner
    enables it. So after sharing, the box "Stop people asking to control my computer in
