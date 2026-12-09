@@ -61,6 +61,10 @@ def _document_file_path(instance, filename):
     return f"explore/documents/{instance.owner_id}/{filename}"
 
 
+def _document_thumbnail_path(instance, filename):
+    return f"explore/thumbnails/{instance.owner_id}/{filename}"
+
+
 def compute_file_hash(uploaded_file):
     """SHA-256 of an uploaded file's bytes, as lowercase hex.
 
@@ -112,6 +116,14 @@ class Document(models.Model):
     # field and for documents with no file at all; the uniqueness constraint
     # below excludes blanks so neither case blocks anything.
     file_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    # A small JPEG of the first page, shown on Explore cards. Derived data —
+    # documents/thumbnails.py renders it in the background after `file`
+    # changes. `thumbnail_source` is the `file.name` it was rendered from, so a
+    # replaced file is noticed and a file that cannot be rendered (a DOCX, a
+    # broken PDF) is not retried on every save. Blank thumbnail = the card
+    # keeps its coloured cover.
+    thumbnail = models.ImageField(upload_to=_document_thumbnail_path, blank=True, default="", max_length=255)
+    thumbnail_source = models.CharField(max_length=255, blank=True, default="")
     pages = models.PositiveIntegerField(default=0)
     view_count = models.PositiveIntegerField(default=0)
     download_count = models.PositiveIntegerField(default=0)

@@ -9,4 +9,5 @@ class DocumentsConfig(AppConfig):
     def ready(self):
         from . import checks  # noqa: F401
         from . import set_signals  # noqa: F401
+        from . import thumbnails  # noqa: F401  (registers the post_save hook)
         from . import verification_signals  # noqa: F401

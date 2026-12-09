@@ -144,3 +144,11 @@ def sync_teacher_reviewers():
     if confirmed:
         logger.info("verification: confirmed %s teacher subject(s)", confirmed)
     return {"confirmed": confirmed}
+
+
+@shared_task(name="documents.render_document_thumbnail", ignore_result=True)
+def render_document_thumbnail(doc_id):
+    """Explore card thumbnail for one document. See documents/thumbnails.py."""
+    from .thumbnails import generate_thumbnail
+
+    return generate_thumbnail(doc_id)
