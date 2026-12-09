@@ -1063,6 +1063,31 @@ class PracticeSet(models.Model):
         }
         return [by_id[i] for i in chosen if i in by_id]
 
+    def draw_questions(self):
+        """A FRESH random paper for one attempt — what Start serves.
+
+        Owner decision 2026-12-10: every attempt draws a new random
+        `question_count` from the whole eligible pool, so a retake is not the
+        same ten questions again. `seed` plays no part here.
+
+        Random is safe at this point (and only here) because the attempt
+        snapshots what it was served into PublicAttemptAnswer rows; submit
+        and review read only those, so a reload or a review can never see a
+        different paper. `pick_questions()` stays stable for the set-detail
+        endpoint, which is a preview, not a paper.
+        """
+        import random
+
+        ids = list(self.question_queryset().values_list("id", flat=True))
+        if not ids:
+            return []
+        chosen = random.sample(ids, min(self.question_count, len(ids)))
+        by_id = {
+            q.id: q for q in
+            Question.objects.filter(id__in=chosen).prefetch_related("choices")
+        }
+        return [by_id[i] for i in chosen if i in by_id]
+
     @property
     def available_count(self):
         """How many questions it can actually serve right now — which is not
