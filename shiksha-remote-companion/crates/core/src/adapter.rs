@@ -56,6 +56,12 @@ pub enum Release {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdapterError(pub &'static str);
 
+impl AdapterError {
+    /// Input was refused because an elevated (administrator) window is in front. The core
+    /// ends the grant as `elevated_window` rather than `adapter_failure`.
+    pub const ELEVATED_WINDOW: AdapterError = AdapterError("elevated_window");
+}
+
 pub trait InputAdapter {
     /// Whether the host can produce this physical key. A host reports its
     /// supported subset; an unsupported code pauses the grant.
@@ -91,6 +97,8 @@ pub struct FakeInputAdapter {
     pub unsupported_keys: Vec<String>,
     pub locally_held: Vec<String>,
     pub fail_inject: bool,
+    /// When set, injection fails with this error instead of the generic one.
+    pub fail_with: Option<AdapterError>,
 }
 
 impl FakeInputAdapter {
@@ -122,6 +130,9 @@ impl InputAdapter for FakeInputAdapter {
         !self.unsupported_keys.iter().any(|k| k == code)
     }
     fn inject(&mut self, event: &ValidatedEvent) -> Result<(), AdapterError> {
+        if let Some(e) = &self.fail_with {
+            return Err(e.clone());
+        }
         if self.fail_inject {
             return Err(AdapterError("fake_inject_failure"));
         }

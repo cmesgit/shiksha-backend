@@ -230,7 +230,41 @@ Options: (a) keep ending the grant, but map a blocked injection while an elevate
 window is in front to its own reason (e.g. `elevated_window`) with owner and
 controller wording; (b) treat it as a pause: hold injection, show the warning,
 resume when a normal window is in front. (a) is small and keeps the fail-safe;
-(b) is friendlier but adds a state to the gate. Not changed.
+(b) is friendlier but adds a state to the gate.
+
+**DONE 2026-12-09 — option (a).**
+- When input fails, the Windows adapter asks what is in front. If an elevated
+  window is in front, it returns `AdapterError::ELEVATED_WINDOW`, and the core
+  ends the grant as the new `StopReason::ElevatedWindow` (`elevated_window`).
+  Every other failure is still `adapter_failure`. It covers both refusal paths:
+  `SendInput` failing, and a move that "succeeds" while the cursor stays put
+  (`pointer_error`). An unsupported key is never blamed on the window.
+- The adapter now logs every injection failure with its code, so the code is no
+  longer lost.
+- The server is told `local_stop` (a condition on this machine, not the
+  controller's fault; `transport::share::server_reason`).
+- The owner's indicator shows "Remote control ended: an administrator window was
+  in front. Windows does not let remote input reach administrator windows." for
+  5 s before it closes.
+- Tests: core `gate.rs` 1, platform-windows `input.rs` 3, and transport's
+  every-reason mapping test.
+- **This is a core change** (a new `StopReason`, and `last_stop()` for the
+  indicator). It goes to the designated reviewer with the first-packet fix.
+
+Live, `E2E_SCENARIOS=admin`. The person clicks into the administrator
+PowerShell first: a normal process cannot bring an elevated window forward,
+because UIPI refuses `SetForegroundWindow` and `ShowWindow` for it. Result,
+ALL PASS 6/6:
+- The admin window was in front, and the grant stayed live while no input was
+  sent. The indicator warned: `evidence/admin-window-warning-2026-12-09.png`.
+- The first refused move ended control as `elevated_window` 0.31 s later, and
+  the cursor did not move. The app logged `input refused: an administrator
+  window is in front (pointer_error)`.
+- The server has the grant `revoked (local_stop)`.
+- The owner saw why: `evidence/admin-window-ended-2026-12-09.png`.
+
+So on this machine UIPI shows up as a move that `SendInput` accepts but that
+never lands, not as a `SendInput` error.
 
 ### 1.5 Accessibility of the native windows
 

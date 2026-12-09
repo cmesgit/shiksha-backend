@@ -60,6 +60,11 @@ const POLL: Duration = Duration::from_millis(200);
 const TICK: Duration = Duration::from_millis(100);
 const GUARD_POLL: Duration = Duration::from_millis(50);
 const FRONT_POLL: Duration = Duration::from_millis(500);
+/// How long the owner sees why control ended when an administrator window blocked it.
+const ELEVATED_NOTICE: Duration = Duration::from_secs(5);
+const ELEVATED_NOTICE_TEXT: &str =
+    "Remote control ended: an administrator window was in front.
+Windows does not let remote input reach administrator windows.";
 
 pub struct Coordinator {
     pub rt: Arc<Runtime>,
@@ -299,6 +304,14 @@ fn run_grant(c: &Arc<Coordinator>, trust: &Arc<TrustRoot>, guard: GrantGuard, gr
             route(fx, &c.slot, &c.revoke);
             break;
         }
+    }
+    // Control already ended (the gate is closed). If Windows refused the controller's input
+    // because an administrator window was in front, tell the owner why on the indicator they
+    // are already looking at, briefly, before it goes away.
+    if lock_driver(&c.driver).companion().last_stop() == Some(StopReason::ElevatedWindow) {
+        println!("Control ended: an administrator window was in front, and Windows does not let remote input reach it.");
+        guard.set_status_text(ELEVATED_NOTICE_TEXT.into());
+        thread::sleep(ELEVATED_NOTICE);
     }
     // `guard` drops here: the indicator and the input monitor go away.
 }

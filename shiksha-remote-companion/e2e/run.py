@@ -82,10 +82,17 @@ def bring_to_front(h):
     The tap is injected (not physical), so the companion does not read it as the owner."""
     u = ctypes.windll.user32
     u.keybd_event(0x12, 0, 0, 0)
-    ok = u.SetForegroundWindow(h)
+    u.SetForegroundWindow(h)
     u.keybd_event(0x12, 0, 2, 0)
     time.sleep(0.3)
-    return bool(ok) and u.GetForegroundWindow() == h
+    if u.GetForegroundWindow() != h:
+        # Windows refuses a background process the foreground now and then; minimising and
+        # restoring the window is honoured where SetForegroundWindow is not.
+        u.ShowWindow(h, 6)  # SW_MINIMIZE
+        time.sleep(0.2)
+        u.ShowWindow(h, 9)  # SW_RESTORE
+        time.sleep(0.4)
+    return u.GetForegroundWindow() == h
 
 
 def screenshot(path):
@@ -249,7 +256,12 @@ async def main():
         g = r.json()
         grant = g.get("grant", g)
         gid, ver = grant.get("id") or grant.get("grant_id"), grant["version"]
-        prompt(f"[{how}] CONTROL dialog will appear in a few seconds. Wait ~3 s, then click ALLOW, then HANDS OFF the mouse.")
+        if how == "admin":
+            prompt("[admin] FIRST click inside the Administrator PowerShell window (on its text, nowhere else). "
+                   "Then the CONTROL dialog appears: wait ~3 s, click ALLOW, then HANDS OFF.")
+            await asyncio.sleep(15)  # time to read the prompt and click the admin window
+        else:
+            prompt(f"[{how}] CONTROL dialog will appear in a few seconds. Wait ~3 s, then click ALLOW, then HANDS OFF the mouse.")
         r = await th(owner.post, f"/grants/{gid}/decision/", {"allow": True, "capabilities": gcaps, "expected_version": ver})
         log(f"[{how}] owner decision", show(r))
 
@@ -303,9 +315,10 @@ async def main():
             ex, ey = round(u * (sw - 1)), round(v * (sh - 1))
             return (x, y), (ex, ey), abs(x - ex) <= 2 and abs(y - ey) <= 2
 
-        pos, exp, ok = await move(0.25, 0.25)
-        log(f"[{how}] MOVE expected {exp} cursor {pos} {'PASS' if ok else 'FAIL'}")
-        verdicts[f"{how}: moved"] = ok
+        if how != "admin":
+            pos, exp, ok = await move(0.25, 0.25)
+            log(f"[{how}] MOVE expected {exp} cursor {pos} {'PASS' if ok else 'FAIL'}")
+            verdicts[f"{how}: moved"] = ok
 
         if how == "held":
             # Hold Right Shift by injection (harmless: it types nothing), as a controller
@@ -319,54 +332,37 @@ async def main():
             verdicts["held: Right Shift is down while the controller holds it"] = down
 
         if how == "admin":
-            # Bring the person's pre-opened administrator window to the front mid-grant. Windows
-            # drops injected input into it (UIPI); the indicator must say so, and must clear
-            # once a normal window is in front again.
-            h, title = find_window(ADMIN_TITLE)
-            log(f"[admin] administrator window: {title!r}")
-            verdicts["admin: an administrator window is open"] = h is not None
-            if h:
-                fg = bring_to_front(h)
-                log(f"[admin] brought it to the front: {fg}")
-                verdicts["admin: the administrator window is in front"] = fg
-                await asyncio.sleep(1.5)  # the app looks every 0.5 s
-                screenshot(os.path.join(WORK, "admin-front.png"))
-                log("[admin] screenshot work/admin-front.png (indicator should warn)")
-                await send("key", {"code": "KeyX", "down": True}, True)
-                await asyncio.sleep(0.08)
-                await send("key", {"code": "KeyX", "down": False}, True)
-                await asyncio.sleep(0.6)
-                verdicts["admin: the grant is still live with the admin window in front"] = status["stopped"] is None
-            # A normal window to the front again: our own key target.
-            target = os.path.join(WORK, "keytarget.txt")
-            for f in (target, target + ".quit"):
-                try:
-                    os.remove(f)
-                except OSError:
-                    pass
-            tp = subprocess.Popen([sys.executable, os.path.join(HERE, "keytarget.py"), target])
-            await asyncio.sleep(2.0)
-            kh, _ = find_window("e2e key target")
-            back = bool(kh) and bring_to_front(kh)
-            log(f"[admin] key target in front again: {back}")
-            await asyncio.sleep(1.5)
-            screenshot(os.path.join(WORK, "admin-back.png"))
-            log("[admin] screenshot work/admin-back.png (warning should be gone)")
-            await send("key", {"code": "KeyH", "down": True}, True)
-            await asyncio.sleep(0.08)
-            await send("key", {"code": "KeyH", "down": False}, True)
-            await asyncio.sleep(0.8)
-            try:
-                typed = open(target, encoding="utf8").read()
-            except OSError:
-                typed = None
-            log(f"[admin] the key target contains {typed!r}")
-            verdicts["admin: input reaches a normal window again ('h' typed)"] = typed == "h"
-            open(target + ".quit", "w").close()
-            try:
-                tp.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                tp.kill()
+            # WINDOWS_TODO 1.4. The person put their administrator window in front before allowing
+            # control (a normal process cannot bring an elevated window forward: UIPI blocks that
+            # too). With no input flowing, the indicator must warn. The controller's first input is
+            # dropped by Windows, and control must end as elevated_window -- not adapter_failure --
+            # with the reason shown to the owner.
+            u = ctypes.windll.user32
+            buf = ctypes.create_unicode_buffer(512)
+            u.GetWindowTextW(u.GetForegroundWindow(), buf, 512)
+            log(f"[admin] window in front: {buf.value!r}")
+            verdicts["admin: the administrator window is in front"] = ADMIN_TITLE in buf.value
+            await asyncio.sleep(1.5)  # the app looks every 0.5 s
+            await asyncio.to_thread(screenshot, os.path.join(WORK, "admin-warn.png"))
+            log("[admin] screenshot work/admin-warn.png (indicator should warn)")
+            verdicts["admin: the grant is still live while no input is sent"] = status["stopped"] is None
+            before = cursor()
+            t0 = time.time()
+            for _ in range(3):
+                await send("move", {"u": 0.7, "v": 0.7}, False)
+                await asyncio.sleep(0.1)
+            await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 5)
+            log(f"[admin] STOPPED reason={status['stopped']} after {time.time() - t0:.2f}s")
+            verdicts["admin: control ended elevated_window on the first refused input"] = status["stopped"] == "elevated_window"
+            verdicts["admin: the refused move did not land"] = cursor() == before
+            await asyncio.sleep(1.0)
+            await asyncio.to_thread(screenshot, os.path.join(WORK, "admin-notice.png"))
+            log("[admin] screenshot work/admin-notice.png (owner should see why)")
+            await asyncio.sleep(1.0)  # the revoke goes out on its own thread
+            g = (await th(ctrl.get, f"/grants/{gid}/")).json()
+            g = g.get("grant", g)
+            log(f"[admin] grant on the server: {g.get('state')} ({g.get('reason')}, ended_by {g.get('ended_by')})")
+            verdicts["admin: the server has the grant ended local_stop"] = g.get("reason") == "local_stop"
 
         if how in ("keys", "refusals", "nocap"):
             # Type into our own window, never the person's: a focused Tk box that logs its text.
@@ -442,12 +438,14 @@ async def main():
                 tp.kill()
 
         t_end = None
-        if how in ("owner", "keys", "refusals", "nocap", "admin"):
+        if how in ("owner", "keys", "refusals", "nocap"):
             cur = (await th(owner.get, f"/grants/{gid}/")).json()
             cur = cur.get("grant", cur)
             r = await th(owner.post, f"/grants/{gid}/terminate/", {"reason": "user_stop", "expected_version": cur.get("version")})
             log(f"[{how}] owner terminate", show(r))
             t_end = time.time()
+        elif how == "admin":
+            pass  # ended above, by the refused input
         elif how == "reconnect":
             # WINDOWS_TODO 1.2: the app's LiveKit signalling drops mid-grant (relay.py closes it
             # and refuses new attempts). The SDK must not carry authority across a reconnect.
@@ -537,14 +535,14 @@ async def main():
                 t_end = time.time()
             else:
                 prompt(f"[{how}] NOW press Ctrl+Alt+Shift+F12 (the Stop chord) once" + (" -- use the LEFT Shift key." if how == "held" else "."))
-        if how in ("reconnect", "api_outage"):
+        if how in ("reconnect", "api_outage", "admin"):
             pass  # judged above
         else:
           await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how in ("chord", "held") else 10)
           took = (time.time() - t_end) if t_end else None
           log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
-        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop", "held": "local_stop", "reconnect": "disconnected", "api_outage": "stale_lease", "admin": "server_inactive"}[how]
-        if how in ("reconnect", "api_outage"):
+        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop", "held": "local_stop", "reconnect": "disconnected", "api_outage": "stale_lease", "admin": "elevated_window"}[how]
+        if how in ("reconnect", "api_outage", "admin"):
             pass
         elif how == "held":
             await asyncio.sleep(0.3)

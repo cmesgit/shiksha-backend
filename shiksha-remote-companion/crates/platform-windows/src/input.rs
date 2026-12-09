@@ -220,6 +220,11 @@ pub trait InputSink {
     fn send(&mut self, inputs: &[Input]) -> Result<(), SendError>;
     /// The cursor's physical position, if it can be read.
     fn cursor(&self) -> Option<(i32, i32)>;
+    /// Is a window this process cannot send input to (an elevated, administrator window)
+    /// in front? Asked only after input failed, to say why.
+    fn elevated_in_front(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(windows)]
@@ -270,6 +275,10 @@ mod win {
                 });
             }
             Err(SendError::Partial)
+        }
+
+        fn elevated_in_front(&self) -> bool {
+            crate::elevation::front_window() == crate::elevation::Front::ElevatedAbove
         }
 
         fn cursor(&self) -> Option<(i32, i32)> {
@@ -357,6 +366,19 @@ impl<K: InputSink, H: HeldModifiers> WindowsInput<K, H> {
         })
     }
 
+    /// Say why input failed. Windows silently drops input aimed at an administrator window
+    /// (UIPI): `SendInput` may fail or the pointer may simply not move. When an elevated
+    /// window is in front, that is the reason, not a broken adapter. Logged either way: the
+    /// core keeps only the stop reason.
+    fn explain(&self, e: AdapterError) -> AdapterError {
+        if e.0 != "unsupported_key" && self.sink.elevated_in_front() {
+            eprintln!("input refused: an administrator window is in front ({})", e.0);
+            return AdapterError::ELEVATED_WINDOW;
+        }
+        eprintln!("input injection failed: {}", e.0);
+        e
+    }
+
     fn check_pointer(&self, want: (i64, i64)) -> Result<(), AdapterError> {
         if !self.verify_pointer {
             return Ok(());
@@ -387,7 +409,7 @@ impl<K: InputSink, H: HeldModifiers> InputAdapter for WindowsInput<K, H> {
     }
 
     fn inject(&mut self, event: &ValidatedEvent) -> Result<(), AdapterError> {
-        match event.action() {
+        let r = (|| match event.action() {
             Action::MoveTo { u, v } => {
                 let (px, abs) = self.target(*u, *v);
                 self.send(&[abs_move(abs.0, abs.1)])?;
@@ -422,7 +444,8 @@ impl<K: InputSink, H: HeldModifiers> InputAdapter for WindowsInput<K, H> {
                 let inputs = text_inputs(text);
                 self.send(&inputs)
             }
-        }
+        })();
+        r.map_err(|e| self.explain(e))
     }
 
     fn release(&mut self, what: &Release) -> Result<(), AdapterError> {
@@ -462,6 +485,7 @@ mod tests {
         calls: Vec<Vec<(u32, u32, u32, i32, i32, u32, u16, u16)>>, // type, flags, data, dx, dy, extra-ok, vk, scan
         fail_with: Option<SendError>,
         cursor: Option<(i32, i32)>,
+        elevated: bool,
     }
 
     #[derive(Clone, Default)]
@@ -491,6 +515,9 @@ mod tests {
         }
         fn cursor(&self) -> Option<(i32, i32)> {
             self.0.borrow().cursor
+        }
+        fn elevated_in_front(&self) -> bool {
+            self.0.borrow().elevated
         }
     }
 
@@ -673,6 +700,48 @@ mod tests {
                 Err(AdapterError(code))
             );
         }
+    }
+
+    #[test]
+    fn a_refusal_with_an_administrator_window_in_front_says_so() {
+        for e in [SendError::Blocked, SendError::Partial, SendError::Failed] {
+            let sink = FakeSink::default();
+            {
+                let mut s = sink.0.borrow_mut();
+                s.fail_with = Some(e);
+                s.elevated = true;
+            }
+            let mut a = adapter(sink);
+            assert_eq!(
+                a.inject(&ev(Action::Key { code: "KeyA".into(), down: true })),
+                Err(AdapterError::ELEVATED_WINDOW)
+            );
+        }
+    }
+
+    #[test]
+    fn a_pointer_that_did_not_move_under_an_administrator_window_says_so() {
+        // UIPI can also drop a move with SendInput reporting success: the cursor stays put.
+        let sink = FakeSink::default();
+        {
+            let mut s = sink.0.borrow_mut();
+            s.cursor = Some((0, 0));
+            s.elevated = true;
+        }
+        let mut a = adapter(sink);
+        a.set_verify_pointer(true);
+        assert_eq!(a.inject(&ev(Action::MoveTo { u: 0.5, v: 0.5 })), Err(AdapterError::ELEVATED_WINDOW));
+    }
+
+    #[test]
+    fn an_unsupported_key_is_never_blamed_on_the_window_in_front() {
+        let sink = FakeSink::default();
+        sink.0.borrow_mut().elevated = true;
+        let mut a = adapter(sink);
+        assert_eq!(
+            a.inject(&ev(Action::Key { code: "NoSuchKey".into(), down: true })),
+            Err(AdapterError("unsupported_key"))
+        );
     }
 
     #[test]

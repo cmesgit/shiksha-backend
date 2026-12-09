@@ -40,7 +40,10 @@ pub fn server_reason(r: StopReason) -> &'static str {
         | StopReason::LocalActivity
         | StopReason::EmergencyStopLost
         | StopReason::SessionLocked
-        | StopReason::AccountChanged => "local_stop",
+        | StopReason::AccountChanged
+        // A condition on this machine (an administrator window in front), not the
+        // controller's fault: it ends here, like the owner's own stop.
+        | StopReason::ElevatedWindow => "local_stop",
         // Authority or the link lapsed.
         StopReason::StaleLease
         | StopReason::ActivationExpired
@@ -319,7 +322,8 @@ mod tests {
             LocalStop, StaleLease, ActivationExpired, HeartbeatTimeout, SequenceGap, QueueOverflow, RateExceeded,
             Disconnected, SidChanged, CaptureChanged, SessionLocked, ServerInactive, OwnerPaused, ControllerReset,
             UnsupportedKey,
-            StaleInput, AdapterFailure, ProtocolViolation, AccountChanged, LocalActivity, EmergencyStopLost,
+            StaleInput, AdapterFailure, ElevatedWindow, ProtocolViolation, AccountChanged, LocalActivity,
+            EmergencyStopLost,
         ];
         for r in all {
             assert!(TERMINATE_REASONS.contains(&server_reason(r)), "{r:?} -> {}", server_reason(r));

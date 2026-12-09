@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use shiksha_companion_core::adapter::{Action, Call, FakeInputAdapter, Release};
+use shiksha_companion_core::adapter::{Action, AdapterError, Call, FakeInputAdapter, Release};
 use shiksha_companion_core::clock::{CountingEntropy, FakeClock, Mono, MonotonicClock};
 use shiksha_companion_core::companion::*;
 use shiksha_companion_core::ticket::{
@@ -1231,6 +1231,21 @@ fn a_failing_adapter_ends_the_grant() {
     r.co.adapter_mut().fail_inject = true;
     let out = r.send(key("KeyA", true));
     assert_eq!(stopped(&out), Some("adapter_failure"));
+    assert_eq!(r.co.last_stop(), Some(StopReason::AdapterFailure));
+}
+
+#[test]
+fn input_refused_by_an_administrator_window_ends_the_grant_with_its_own_reason() {
+    let mut r = Rig::open_all();
+    r.co.adapter_mut().fail_with = Some(AdapterError::ELEVATED_WINDOW);
+    let out = r.send(key("KeyA", true));
+    assert_eq!(stopped(&out), Some("elevated_window"));
+    assert!(!r.co.is_controlled(), "the gate is closed");
+    assert_eq!(r.co.last_stop(), Some(StopReason::ElevatedWindow));
+    assert!(
+        out.iter().any(|o| matches!(o, Outbound::RevokeToServer { reason: StopReason::ElevatedWindow, .. })),
+        "the server is told, with the same reason"
+    );
 }
 
 // ── Reset ─────────────────────────────────────────────────────────────────

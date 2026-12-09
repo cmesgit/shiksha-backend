@@ -25,7 +25,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use crate::adapter::{action_of, Action, InputAdapter, Release, ValidatedEvent};
+use crate::adapter::{action_of, Action, AdapterError, InputAdapter, Release, ValidatedEvent};
 use crate::clock::{b64url, Entropy, Mono, MonotonicClock};
 use crate::lease::{LeaseError, LeaseRequest, LeaseTracker};
 use crate::ticket::{
@@ -239,6 +239,10 @@ pub enum StopReason {
     UnsupportedKey,
     StaleInput,
     AdapterFailure,
+    /// The host refused input because a window this process cannot reach (an elevated,
+    /// administrator window) is in front. A local condition, not the controller's fault and
+    /// not a broken adapter; reported on its own so both sides can be told plainly.
+    ElevatedWindow,
     ProtocolViolation,
     AccountChanged,
     LocalActivity,
@@ -265,6 +269,7 @@ impl StopReason {
             StopReason::UnsupportedKey => "unsupported_key",
             StopReason::StaleInput => "stale_input",
             StopReason::AdapterFailure => "adapter_failure",
+            StopReason::ElevatedWindow => "elevated_window",
             StopReason::ProtocolViolation => "protocol_violation",
             StopReason::AccountChanged => "account_changed",
             StopReason::LocalActivity => "local_activity",
@@ -381,6 +386,8 @@ pub struct Companion<A: InputAdapter, C: MonotonicClock, E: Entropy> {
     /// paused on the server. This is bookkeeping only. It authorises nothing: a resume goes
     /// through `activate` like any grant, with a physical origin and a fresh ticket.
     held: Option<Held>,
+    /// Why the most recent grant ended, for the owner's own indicator. Bookkeeping only.
+    last_stop: Option<StopReason>,
     session_locked: bool,
     emergency_stop_ready: bool,
 }
@@ -414,6 +421,7 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             host: None,
             active: None,
             held: None,
+            last_stop: None,
             session_locked: false,
             // Closed by default: nothing activates until a real physical Stop has
             // been registered and reported.
@@ -446,6 +454,11 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
 
     pub fn is_controlled(&self) -> bool {
         self.active.is_some()
+    }
+
+    /// Why the most recent grant ended, if one has.
+    pub fn last_stop(&self) -> Option<StopReason> {
+        self.last_stop
     }
 
     // ── Local consent ────────────────────────────────────────────────────
@@ -736,6 +749,7 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
         let Some(mut a) = self.active.take() else {
             return Vec::new();
         };
+        self.last_stop = Some(reason);
         // 2. Discard queued input.
         a.queue.clear();
         // 3. Release owned states, sparing anything the local user is holding.
@@ -1137,8 +1151,13 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
                 }
             }
             let event = ValidatedEvent::new(q.action.clone());
-            if self.adapter.inject(&event).is_err() {
-                out.extend(self.end(StopReason::AdapterFailure));
+            if let Err(e) = self.adapter.inject(&event) {
+                let reason = if e == AdapterError::ELEVATED_WINDOW {
+                    StopReason::ElevatedWindow
+                } else {
+                    StopReason::AdapterFailure
+                };
+                out.extend(self.end(reason));
                 break;
             }
             let a = self.active.as_mut().expect("active");
