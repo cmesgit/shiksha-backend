@@ -79,6 +79,8 @@ from .reschedule_views import (
     StudentDeclineRescheduleView,
 )
 
+from .strikes_admin_views import AdminStrikeActionView, AdminStrikesView
+
 urlpatterns = [
     # ── Payment mode (free / manual_upi / razorpay) ──────────────────────────
     path("payment-config/", SkillPaymentConfigView.as_view()),
@@ -180,6 +182,9 @@ urlpatterns = [
 
     # ── Admin ─────────────────────────────────────────────────────────────────
     path("admin/sessions/",                                      AdminSessionListView.as_view()),
+    # Cancellation policy: strikes / late-cancellation marks (strikes_admin_views.py)
+    path("admin/strikes/",                                       AdminStrikesView.as_view()),
+    path("admin/strikes/<uuid:session_id>/",                     AdminStrikeActionView.as_view()),
     path("admin/experts/",                                       AdminExpertListView.as_view()),
     # Not a uuid, so it can't collide with <uuid:expert_id> below.
     path("admin/experts/list-teacher/",                          AdminExpertListTeacherView.as_view()),
