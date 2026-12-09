@@ -6,6 +6,7 @@ from . import live_files_views as lf_views
 from . import remote_control_views as rc_views
 from .collaboration import device_views
 from .collaboration import grant_views
+from .collaboration import transfer_views
 from .collaboration import host_binding_views
 from .collaboration import views as collab_views
 from .views import subject_teachers, subject_students, teacher_availability  # 👈 add this
@@ -318,6 +319,25 @@ urlpatterns = [
          name="collaboration-grant-terminate"),
     # Declared last: a bare <id>/ would otherwise swallow the action routes
     # above, since "decision" and the rest parse happily as <str:grant_id>.
+    # Private file transfer (RC-017). Action routes before the bare <id>/.
+    path("collaboration/v1/transfers/",
+         transfer_views.create_transfer,
+         name="collaboration-transfer-create"),
+    path("collaboration/v1/transfers/<str:transfer_id>/decision/",
+         transfer_views.decide_transfer,
+         name="collaboration-transfer-decision"),
+    path("collaboration/v1/transfers/<str:transfer_id>/start/",
+         transfer_views.start_transfer,
+         name="collaboration-transfer-start"),
+    path("collaboration/v1/transfers/<str:transfer_id>/receipt/",
+         transfer_views.transfer_receipt,
+         name="collaboration-transfer-receipt"),
+    path("collaboration/v1/transfers/<str:transfer_id>/cancel/",
+         transfer_views.cancel_transfer,
+         name="collaboration-transfer-cancel"),
+    path("collaboration/v1/transfers/<str:transfer_id>/",
+         transfer_views.read_transfer,
+         name="collaboration-transfer-read"),
     path("collaboration/v1/grants/<str:grant_id>/",
          grant_views.read_grant,
          name="collaboration-grant-read"),

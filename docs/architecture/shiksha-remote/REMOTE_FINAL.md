@@ -160,6 +160,8 @@ RC-025 (Wayland portal), RC-026 (COSMIC portal). Phase 6 drops from eight tasks
 to four — RC-020, RC-021, RC-022 and RC-027 (Flutter/mobile receive, which is
 not a desktop adapter and is unaffected).
 
+> **2026-12-09: RC-017 done** — [evidence/rc017-private-transfers.md](evidence/rc017-private-transfers.md).
+
 **Eleven tasks remain in total:** RC-016 · RC-017 · RC-018 · RC-019 · RC-020 ·
 RC-021 · RC-022 · RC-027 · RC-028 · RC-029 · RC-030. The *controller* still
 only needs a browser on any OS; this is solely about whose machine can be

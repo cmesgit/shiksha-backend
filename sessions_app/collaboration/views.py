@@ -290,7 +290,7 @@ def _terminate_grants_for_binding(record):
     a delete that cannot succeed. Grants that outlive their binding are
     caught again on the next lease renewal, which re-reads fresh presence.
     """
-    from . import grants
+    from . import grants, transfers
 
     binding_id = (record or {}).get("binding_id")
     if not binding_id:
@@ -299,6 +299,13 @@ def _terminate_grants_for_binding(record):
         grants.terminate_for_binding(binding_id, reason="disconnected")
     except Exception:  # noqa: BLE001
         logger.warning("could not cascade grant termination for binding %s",
+                       binding_id, exc_info=True)
+    # RC-017: a file attempt cannot outlive the connection it was offered or
+    # accepted on ("reconnect/browser refresh fails the attempt").
+    try:
+        transfers.fail_for_binding(binding_id, reason="disconnected")
+    except Exception:  # noqa: BLE001
+        logger.warning("could not cascade transfer failure for binding %s",
                        binding_id, exc_info=True)
     return None
 
@@ -511,31 +518,19 @@ def _own_grants(principal, record):
 
 
 def _own_transfers(principal, record):
-    """Transfers this principal is a party to, in this binding's room only.
-
-    ``FileTransfer.id`` is itself the UUID primary key — there is no
-    ``public_id`` on this model, unlike RemoteControlGrant.
-    """
+    """Transfers this principal is a party to, in this binding's room only,
+    in the same ``Transfer`` shape the transfer routes return (RC-017)."""
     from django.db.models import Q
 
     from sessions_app.models import FileTransfer
+
+    from .transfers import serialize
 
     rows = (
         FileTransfer.objects
         .filter(Q(sender_id=principal.user.id) | Q(recipient_id=principal.user.id))
         .filter(session_id=record.get("session_id"))
+        .select_related("sender", "recipient")
         .order_by("-created_at")[:50]
     )
-    return [
-        {
-            "id": str(t.id),
-            "version": t.version,
-            "state": t.state,
-            "mode": t.mode,
-            "name": t.name,
-            "mime": t.declared_mime,
-            "size_bytes": t.size_bytes,
-            "expires_at": t.expires_at.isoformat() if t.expires_at else None,
-        }
-        for t in rows
-    ]
+    return [serialize(t) for t in rows]

@@ -179,6 +179,16 @@ class GlobalSettings(models.Model):
             "would strand live grants instead of ending them."
         ),
     )
+    collaboration_transfers_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "Shiksha Remote: private file sending inside a meeting (RC-017). "
+            "Needs collaboration_bindings_enabled too. While off, nobody can "
+            "offer, accept or start a file; a send already under way can "
+            "still be cancelled and still gets its receipt recorded. Ships "
+            "OFF until the release gate."
+        ),
+    )
     live_chat_enabled = models.BooleanField(
         default=True, help_text="Master switch for in-room chat."
     )

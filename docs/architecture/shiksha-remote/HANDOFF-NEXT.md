@@ -7,6 +7,11 @@ and the traps. When this page and `git log` disagree, trust `git log`. Older det
 
 ## 0. 🔴 START HERE
 
+🔴 **2026-12-09: RC-017 is done** (private file transfer consent service; owner decisions:
+anyone→anyone in the room, risky types warned not blocked, 10 MiB realtime cap kept, Windows-safe
+names). Ships OFF behind `collaboration_transfers_enabled`. Next is RC-018, the browser half.
+Evidence: [evidence/rc017-private-transfers.md](evidence/rc017-private-transfers.md).
+
 🔴 **2026-12-09: RC-016's Linux half is done** — every role pairing and five fault rounds
 (kill switch, room deadline, controller drop, API outage, companion crash) against real Django +
 real LiveKit with webhooks. It found and fixed two server bugs (`3a5765df`, `d4a54908`) and

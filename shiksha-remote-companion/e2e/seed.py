@@ -26,6 +26,8 @@ PASSWORD = "E2e-pass-123"
 conf = GlobalSettings.load()
 conf.collaboration_bindings_enabled = True
 conf.collaboration_control_enabled = True
+# RC-017: private file sending (run_transfers.py).
+conf.collaboration_transfers_enabled = True
 conf.live_recording_enabled = False
 conf.save()
 

@@ -501,3 +501,133 @@ class ConsentStateMachineRaceTest(PostgresOnly):
                 status__in=RemoteControlGrant.DEVICE_RESERVING_STATUSES,
             ).count(),
             1)
+
+
+class TransferReservationRaceTest(PostgresOnly):
+    """RC-017's claim: concurrent ``start``s cannot overrun the slot caps.
+
+    ``transfers.start`` locks the room row, then both users in id order, and
+    only then counts what is already ``sending``. Without those locks two
+    starts each count the same "one in flight", both pass, and a person ends
+    up with three streams — on SQLite that is undetectable, so it is proven
+    here or nowhere.
+    """
+
+    def setUp(self):
+        super().setUp()
+        import json
+        import time as _time
+
+        from django.core.cache import cache
+        from global_settings.models import GlobalSettings
+
+        cache.clear()
+        conf = GlobalSettings.load()
+        conf.collaboration_bindings_enabled = True
+        conf.collaboration_transfers_enabled = True
+        conf.save(update_fields=["collaboration_bindings_enabled",
+                                 "collaboration_transfers_enabled"])
+
+        self.host = User.objects.create_user(
+            username="xrace_host", email="h@xrace.test", password="x")
+        self.room = GroupSession.objects.create(
+            host=self.host, topic="race", scheduled_date=timezone.now().date(),
+            scheduled_time=timezone.now().time(), duration_minutes=45,
+            status="live", session_type="instant",
+            short_code=uuid.uuid4().hex[:12], room_name=f"room-{uuid.uuid4().hex[:8]}",
+            room_started_at=timezone.now())
+        self.people = {}
+        for name in ("s", "r1", "r2", "r3"):
+            user = User.objects.create_user(
+                username=f"xrace_{name}", email=f"{name}@xrace.test", password="x")
+            binding = str(uuid.uuid4())
+            cache.set(f"collab:binding:{binding}", json.dumps({
+                "binding_id": binding, "user_id": str(user.id), "auth_sid": "sid",
+                "context": "learner", "profile_id": None, "session_kind": "group",
+                "session_id": str(self.room.id), "room_name": self.room.room_name,
+                "identity": f"{user.id}_{self.room.id}", "participant_sid": f"PA_{name}",
+                "capabilities": [], "created_at": _time.time(),
+                "heartbeat_at": _time.time()}), timeout=600)
+            self.people[name] = (user, binding)
+
+    def _principal(self, name):
+        from sessions_app.collaboration.policy import Principal
+
+        return Principal(user=self.people[name][0], auth_sid="sid",
+                         context="learner", profile_id=None)
+
+    def _accepted(self, sender, recipient):
+        from sessions_app.collaboration import transfers
+
+        t = transfers.offer(principal=self._principal(sender),
+                            sender_binding_id=self.people[sender][1],
+                            recipient_binding_id=self.people[recipient][1],
+                            name="a.pdf", size_bytes=10, mime="", sha256="a" * 64,
+                            mode="realtime")
+        return transfers.decide(t.id, principal=self._principal(recipient),
+                                accept=True, expected_version=t.version)
+
+    def test_two_starts_against_ones_last_slot_produce_one_winner(self):
+        from sessions_app.collaboration import transfers
+        from sessions_app.models import FileTransfer
+
+        first = self._accepted("s", "r1")
+        transfers.start(first.id, principal=self._principal("s"),
+                        expected_version=first.version)
+        racers = [self._accepted("s", "r2"), self._accepted("s", "r3")]
+
+        def attempt(index, barrier):
+            barrier.wait()
+            t = racers[index]
+            return transfers.start(t.id, principal=self._principal("s"),
+                                   expected_version=t.version)
+
+        results, errors = run_in_parallel(attempt)
+        winners = [r for r in results if r is not None]
+        losers = [e for e in errors if e is not None]
+        self.assertEqual(len(winners), 1, errors)
+        self.assertEqual(len(losers), 1, results)
+        self.assertEqual(getattr(losers[0], "code", None), "busy", losers[0])
+        sender = self.people["s"][0]
+        self.assertEqual(FileTransfer.objects.filter(
+            sender=sender, state="sending").count(), 2)
+
+    def test_the_same_transfer_started_twice_at_once_starts_once(self):
+        from sessions_app.collaboration import transfers
+
+        t = self._accepted("s", "r1")
+
+        def attempt(index, barrier):
+            barrier.wait()
+            return transfers.start(t.id, principal=self._principal("s"),
+                                   expected_version=t.version)
+
+        results, errors = run_in_parallel(attempt)
+        self.assertEqual(sum(r is not None for r in results), 1, errors)
+        loser = next(e for e in errors if e is not None)
+        self.assertIn(getattr(loser, "code", None), {"version_conflict", "invalid_state"})
+
+    def test_cancel_racing_a_verified_receipt_has_one_outcome(self):
+        """Cancelled-at-99% against the receipt: exactly one of them lands,
+        and the row agrees with whichever did."""
+        from sessions_app.collaboration import transfers
+        from sessions_app.models import FileTransfer
+
+        t = self._accepted("s", "r1")
+        t, _ = transfers.start(t.id, principal=self._principal("s"),
+                               expected_version=t.version)
+
+        def attempt(index, barrier):
+            barrier.wait()
+            if index == 0:
+                return transfers.cancel(t.id, principal=self._principal("s"),
+                                        reason="user_cancel").state
+            return transfers.receipt(t.id, principal=self._principal("r1"),
+                                     expected_version=t.version, bytes_received=10,
+                                     sha256="a" * 64, result="verified").state
+
+        results, errors = run_in_parallel(attempt)
+        landed = [r for r in results if r is not None]
+        self.assertEqual(len(landed), 1, (results, errors))
+        self.assertEqual(sum(e is not None for e in errors), 1, errors)
+        self.assertEqual(FileTransfer.objects.get(id=t.id).state, landed[0])

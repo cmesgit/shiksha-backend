@@ -709,6 +709,7 @@ def decide(public_id, *, principal, allow, capabilities, expected_version):
         raise GrantError("busy", "Another control session is active on that "
                                  "device.", status=409)
 
+    _stop_file_streams_after_commit(grant)
     return _apply(
         grant, APPROVED, reason="", event_type="grant.approved",
         actor_user=principal.user, now=now,
@@ -720,6 +721,30 @@ def decide(public_id, *, principal, allow, capabilities, expected_version):
             "request_expires_at": None,
         },
     )
+
+
+def _stop_file_streams_after_commit(grant):
+    """RC-017: file bytes and control input share one reliable data channel.
+
+    Once control is approved, and again when it activates, any realtime file
+    stream between these two people is cancelled (``transfers.start`` refuses
+    new ones while the grant lives). Twice because a ``start`` can commit in
+    the instant between an approval and its cleanup; the activation, at least
+    a consent dwell later, catches it. After commit only: a rolled-back
+    approval must not have cancelled anyone's file. Never raises — a file
+    cleanup failure must not cost a control transition.
+    """
+    session_id, users = grant.session_id, [grant.controller_id, grant.target_id]
+
+    def _stop():
+        from . import transfers
+        try:
+            transfers.cancel_for_control(session_id, users)
+        except Exception:  # noqa: BLE001
+            logger.warning("could not cancel file streams for grant %s",
+                           grant.public_id, exc_info=True)
+
+    transaction.on_commit(_stop)
 
 
 @_sweeps_expiry
@@ -819,6 +844,7 @@ def activate(public_id, *, device, consent_nonce, expected_version,
     # min(now + 10 min, room hard end).
     expires_at = grant.expires_at if resuming else _hard_expiry(grant, now)
 
+    _stop_file_streams_after_commit(grant)
     return _apply(
         grant, ACTIVE, reason="", event_type="grant.activated",
         actor_device=device, now=now,
