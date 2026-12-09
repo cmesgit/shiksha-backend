@@ -4,7 +4,7 @@ from django.contrib import admin
 from .guide_models import CareerGuide, GuideChapter, GuideSection
 from .models import (
     CaseMessage,
-    Appointment, AssessmentResponse, AssessmentTemplate, AvailabilitySlot,
+    Appointment, AssessmentResponse, AssessmentTemplate, AvailabilitySlot, CounselorTimeOff,
     CounselingIntake, CounselorProfile, SessionNote, SessionReport,
     Specialization,
 )
@@ -25,6 +25,7 @@ class AppointmentAdmin(admin.ModelAdmin):
 
 admin.site.register(Specialization)
 admin.site.register(AvailabilitySlot)
+admin.site.register(CounselorTimeOff)
 admin.site.register(CounselingIntake)
 admin.site.register(AssessmentTemplate)
 admin.site.register(AssessmentResponse)
