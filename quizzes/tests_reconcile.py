@@ -396,3 +396,20 @@ class ThrottleIdentityTest(TestCase):
         b = Request(rf.get("/", HTTP_X_FORWARDED_FOR="9.9.9.9, 203.0.113.9"))
         self.assertEqual(t.get_ident(a), "203.0.113.9")
         self.assertEqual(t.get_ident(a), t.get_ident(b))
+
+
+class ResultReportsPenaltyTest(_Phase4Base):
+    def test_mock_result_carries_rate_and_deduction(self):
+        quiz = self._quiz(questions=2)
+        Quiz.objects.filter(id=quiz.id).update(
+            quiz_type=Quiz.TYPE_MOCK, negative_marks_per_wrong=0.25,
+            time_limit_minutes=30)
+        att = self._submit(quiz, [(self.qs[0], self.qs[0].right),
+                                  (self.qs[1], self.qs[1].wrong)])
+        r = self._student().get(f"/api/quizzes/{quiz.id}/result/",
+                                {"attempt": str(att.id)})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn("negative_marks_per_wrong", r.data, sorted(r.data))
+        self.assertEqual(r.data["negative_marks_per_wrong"], 0.25)
+        self.assertEqual(r.data["wrong_count"], 1)
+        self.assertEqual(r.data["penalty_deducted"], 0.25)
