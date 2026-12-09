@@ -50,8 +50,7 @@ SKILL_TOKEN_TTL = timedelta(hours=2)
 # (livestream/views.py:367) and `lapse_unheld_sessions`'s own LAPSE_GRACE of
 # 2h (skills/tasks.py:43), so a session the sweep is about to mark LAPSED is
 # not still handing out tokens in the meantime.
-SKILL_JOIN_LEAD = timedelta(minutes=15)
-SKILL_JOIN_GRACE = timedelta(hours=2)
+from .session_display import SKILL_JOIN_GRACE, SKILL_JOIN_LEAD, joinable, session_topic  # noqa: E402
 
 
 class SkillJoinThrottle(SimpleRateThrottle):
@@ -432,7 +431,7 @@ def _session_card(s, teacher_view=False):
         "scheduled_for": s.scheduled_for,
         "started_at":    s.started_at,
         "live":          is_live,
-        "joinable":      is_confirmed,
+        "joinable":      joinable(s),
         "duration_mins": s.duration_mins,
         "no_show":       s.no_show,
         # Reschedule handshake (WORKFLOW.md §3) — needed so the awaiting-
@@ -440,6 +439,7 @@ def _session_card(s, teacher_view=False):
         "proposed_scheduled_for": s.proposed_scheduled_for,
         "reschedule_reason":      s.reschedule_reason,
         "note":          s.note,
+        "topic":         session_topic(s.note),
         "teacher_note":  s.teacher_note if teacher_view else None,  # private, never to the student
         "meeting_url":   s.meeting_url,
         "payment_status":s.payment_status,
