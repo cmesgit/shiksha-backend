@@ -282,8 +282,28 @@ meaningfully refuse.
   not a .NET UI Automation dump: without the client-side providers that dump
   shows the standard Win32 buttons as "Pane" and not focusable, which is
   wrong.
-- **Not run:** the status and pairing windows under Narrator; high DPI and a
-  per-monitor DPI change (needs the person to change display scaling).
+- **Pairing dialog, Narrator — PASS.** It read the title, the account, the
+  phrase and both buttons. An earlier "it didn't read" was Narrator not running
+  at that moment: a rerun with Narrator confirmed on read everything. Both the
+  pairing and consent dialogs take the foreground when opened (checked with
+  `GetForegroundWindow`).
+- **Status window, Narrator — PARTIAL, gap recorded.** With Narrator's mouse
+  mode on (Caps Lock + Num Lock), hovering reads its text and "Stop". Clicking
+  Stop works.
+  **It is not announced when it appears**, because it is deliberately
+  `WS_EX_NOACTIVATE`: it never takes focus from the owner's work. So a
+  screen-reader owner is not told that control has begun. They were told
+  moments earlier by the consent dialog, which Narrator reads, including the
+  Stop chord.
+  Possible fix: raise a UI Automation notification (or a polite live-region
+  change) when the indicator opens, and when its text changes (the
+  administrator-window warning, "control ended"), without taking focus.
+  Not built.
+- **Not run:** display scaling. The person skipped it. The windows were only
+  ever seen at this machine's 125% (120 DPI), where they lay out correctly.
+  Note: the code sizes from `GetDpiForSystem`, which changes only after a
+  sign-out. A scale change without one is the "per-monitor DPI change while
+  open" case that `window.rs` already lists as not handled.
 
 ### 1.6 Two displays
 
