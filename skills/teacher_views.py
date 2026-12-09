@@ -43,9 +43,16 @@ def _get_expert(user):
     # signup: auto-provision a (blank, UNLISTED) profile for anyone who holds
     # the skill / guest-expert track, so the dashboard + editor always load and
     # the completeness gate can take over. A faculty-only teacher gets none.
+    #
+    # get_or_create, not create: the mobile Skill Dev Home fires several
+    # requests at once on first load, so two of them can both miss the lookup
+    # above. With a plain create() every loser hit the OneToOne UNIQUE
+    # constraint and returned 500. get_or_create creates inside a savepoint
+    # and, on IntegrityError, re-fetches the row the winner just inserted.
     tp = getattr(user, "teacher_profile", None)
     if tp and tp.holds_track(tp.TRACK_SKILL):
-        return ExpertProfile.objects.create(teacher_profile=tp)
+        ep, _ = ExpertProfile.objects.get_or_create(teacher_profile=tp)
+        return ep
     raise PermissionDenied("No expert profile found for this account.")
 
 
