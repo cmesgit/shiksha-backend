@@ -23,6 +23,15 @@ Two modes, one round each:
 cookie jar, so they cannot be two different signed-in people. The peer is the
 proven RC-017 implementation; the browser is the code under test.
 
+RC-019 adds two durable (large-file) modes:
+
+* `durable-receive` — the browser offers a file over 10 MB; the peer accepts,
+  waits for the browser's upload, the server's hash and scan, then downloads
+  it and checks every byte. Proves the browser's part-upload path.
+* `durable-send` — the peer offers, uploads in parts to the URLs the server
+  hands out (with no cookie, as a browser must), and completes; the browser
+  should then show a virus-checked file with a Download button.
+
 It answers `bind-who` on `shiksha.collab.bind.v1` exactly as
 `realtime-event-contracts.md` requires: to the asker only, with its own id.
 """
@@ -31,6 +40,8 @@ import hashlib
 import json
 import os
 import time
+
+import requests
 
 from livekit import api as lkapi, rtc
 
@@ -159,7 +170,11 @@ async def main():
     beat = asyncio.create_task(peer.keepalive(stop))
 
     try:
-        if MODE == "receive":
+        if MODE == "durable-receive":
+            await durable_receive(peer, state)
+        elif MODE == "durable-send":
+            await durable_send(peer, state, browser_identity)
+        elif MODE == "receive":
             log("waiting for the browser to offer a file…")
             # The browser asks US for a binding first; that ask is the
             # handshake's other half and has to arrive before any offer can.
@@ -281,6 +296,132 @@ async def main():
     print("\n" + ("ALL CHECKS PASSED (%d)" % len(checks) if not bad
                   else "FAILED: " + "; ".join(bad)), flush=True)
     raise SystemExit(1 if bad else 0)
+
+
+# ── RC-019: durable (large) files ─────────────────────────────────────────
+
+
+def _snapshot_transfer(peer, pred):
+    snap = peer.b.get(f"/snapshot/?binding_id={peer.binding}")
+    if snap.status_code != 200:
+        return None
+    for t in snap.json().get("transfers", []):
+        if pred(t):
+            return t
+    return None
+
+
+async def _until_state(peer, tid, states, secs):
+    def poll():
+        r = peer.b.get(f"/transfers/{tid}/")
+        return r.json() if r.status_code == 200 and r.json()["state"] in states else None
+    return await wait_for(poll, secs)
+
+
+async def durable_receive(peer, state):
+    log("waiting for the browser to offer a LARGE file…")
+    asked = await wait_for(lambda: state["asks"] > 0, WAIT)
+    check(asked, "the browser asked for this peer's binding, privately", state["asks"])
+    t = await wait_for(lambda: _snapshot_transfer(
+        peer, lambda x: x["state"] == "offered" and x["recipient"]["user_id"] == PEER["id"]), WAIT)
+    check(t, "an offer from the browser reached the recipient's snapshot")
+    if not t:
+        return
+    check(t["mode"] == "durable", "a file over 10 MB was offered as durable", t["mode"])
+    check(t["size_bytes"] > 10 * 1024 * 1024, "it really is over the realtime cap", t["size_bytes"])
+    check(not any(k in t for k in ("storage_key", "upload_id")),
+          "the offer carries no storage secrets")
+    log(f"offer: {t['name']} {t['size_bytes']}B — accepting")
+    d = await th(peer.b.post, f"/transfers/{t['id']}/decision/",
+                 {"accept": True, "expected_version": t["version"]})
+    check(d.status_code == 200, "accepted", show(d))
+
+    up = await _until_state(peer, t["id"], ("uploading", "scanning", "ready", "failed",
+                                            "cancelled"), 60)
+    check(up and up["state"] != "failed", "the browser started the upload after Accept",
+          up and up["state"])
+    fin = await _until_state(peer, t["id"], ("ready", "failed", "cancelled", "expired"), WAIT)
+    check(fin and fin["state"] == "ready", "uploaded, hashed and scanned clean by the server",
+          fin and (fin["state"], fin.get("reason")))
+    if not fin or fin["state"] != "ready":
+        return
+    check(fin["scan_state"] == "clean" and fin["download_available"],
+          "the recipient's record says it can be downloaded")
+    check(not state["streams"], "no LiveKit byte stream was used for a durable file",
+          state["streams"])
+
+    r = await th(peer.b.get, f"/transfers/{t['id']}/download/")
+    body = r.content
+    check(r.status_code == 200, "the recipient downloaded it", r.status_code)
+    check(len(body) == t["size_bytes"], "every byte came back", f"{len(body)}/{t['size_bytes']}")
+    check(hashlib.sha256(body).hexdigest() == t["sha256"],
+          "the downloaded bytes hash to the digest the browser offered")
+    check(r.headers.get("Content-Disposition", "").startswith("attachment;")
+          and r.headers.get("X-Content-Type-Options") == "nosniff",
+          "served as an attachment with nosniff")
+
+
+async def durable_send(peer, state, browser_identity):
+    seen = await wait_for(lambda: browser_identity in peer.room.remote_participants, 60)
+    check(seen, "the browser is visible to the peer as a participant")
+    if not seen:
+        return
+    bid = None
+    for _ in range(5):
+        await peer.room.local_participant.publish_data(
+            json.dumps({"v": 1, "t": "bind-who"}).encode(), reliable=True,
+            topic=BIND_TOPIC, destination_identities=[browser_identity])
+        bid = await wait_for(lambda: state["browser_binding"], 6)
+        if bid:
+            break
+    check(bid, "the browser answered the handshake")
+    if not bid:
+        return
+    data = os.urandom(SIZE)
+    o = await th(peer.b.post, "/transfers/", {
+        "sender_binding_id": peer.binding, "recipient_binding_id": bid,
+        "name": NAME, "size_bytes": len(data), "mime": "application/pdf",
+        "sha256": hashlib.sha256(data).hexdigest(), "mode": "durable"})
+    check(o.status_code == 201, "a durable offer was created against the browser", show(o))
+    if o.status_code != 201:
+        return
+    t = o.json()
+    json.dump({"transfer_id": t["id"], "sha256": t["sha256"], "size": len(data)},
+              open(os.path.join(WORK, "peer-durable-offer.json"), "w"))
+    log(f"offered {t['id']} ({len(data)}B); waiting for the browser to accept…")
+    acc = await _until_state(peer, t["id"], ("accepted", "rejected", "expired"), WAIT)
+    check(acc and acc["state"] == "accepted", "the browser accepted", acc and acc["state"])
+    if not acc or acc["state"] != "accepted":
+        return
+    st = await th(peer.b.post, f"/transfers/{t['id']}/start/", {"expected_version": acc["version"]})
+    check(st.status_code == 200, "start opened the upload", show(st))
+    if st.status_code != 200:
+        return
+    part = st.json()["part_size_bytes"]
+    n = max(1, -(-len(data) // part))
+    pu = await th(peer.b.post, f"/transfers/{t['id']}/upload-parts/",
+                  {"part_numbers": list(range(1, n + 1))})
+    check(pu.status_code == 200, "part URLs issued", show(pu))
+    etags = []
+    for p in pu.json()["parts"]:
+        i = p["number"]
+        # No cookie, no CSRF: the URL is the whole authority, as for a bucket.
+        chunk = data[(i - 1) * part: i * part]
+        r = await th(lambda u=p["url"], c=chunk: requests.put(
+            u, data=c, headers={"Content-Type": "application/octet-stream"}, timeout=60))
+        check(r.status_code == 200, f"part {i} uploaded with no cookie", r.status_code)
+        etags.append({"number": i, "etag": r.headers["ETag"].strip('"')})
+    cur = (await th(peer.b.get, f"/transfers/{t['id']}/")).json()
+    c = await th(peer.b.post, f"/transfers/{t['id']}/upload-complete/",
+                 {"parts": etags, "expected_version": cur["version"]})
+    check(c.status_code == 200, "upload completed into quarantine", show(c))
+    fin = await _until_state(peer, t["id"], ("ready", "failed"), WAIT)
+    check(fin and fin["state"] == "ready", "the server scanned it clean",
+          fin and (fin["state"], fin.get("reason")))
+    log("READY — the browser should now show a virus-checked file with Download. "
+        f"Waiting up to {WAIT}s for it to be downloaded or discarded…")
+    end = await _until_state(peer, t["id"], ("received", "cancelled", "expired"), WAIT)
+    log(f"final state as the sender sees it: {end and end['state']}")
 
 
 if __name__ == "__main__":
