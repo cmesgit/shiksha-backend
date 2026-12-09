@@ -329,3 +329,70 @@ class UpdateCommentTests(TestCase):
         data = auth_client(self.author).get(f"/api/forum/threads/{self.post.id}/").json()
         self.assertEqual(data["answers"][0]["content"], "edited answer")
         self.assertEqual(data["comments"][0]["content"], "edited comment")
+
+
+class UpdateThreadGateTests(TestCase):
+    """Editing a thread passes the same gates as creating one, plus lock and
+    removal, so an edit can't be used to slip past moderation."""
+
+    def setUp(self):
+        self.author = User.objects.create(
+            email="ut-au@t.com", username="ut-au", is_verified=True)
+        self.other = User.objects.create(
+            email="ut-ot@t.com", username="ut-ot", is_verified=True)
+        self.staff = User.objects.create(
+            email="ut-st@t.com", username="ut-st", is_verified=True, is_staff=True)
+        self.post = ForumPost.objects.create(
+            author=self.author, title="Original title", content="original body",
+            kind=ForumPost.KIND_QUESTION)
+
+    def _put(self, user, title="Edited title", body="edited body"):
+        return auth_client(user).put(
+            f"/api/forum/threads/{self.post.id}/",
+            data=json.dumps({"title": title, "body": body, "tags": []}),
+            content_type="application/json")
+
+    def _unchanged(self):
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.title, "Original title")
+        self.assertEqual(self.post.content, "original body")
+
+    def test_owner_can_edit(self):
+        r = self._put(self.author)
+        self.assertEqual(r.status_code, 200)
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.title, "Edited title")
+        self.assertEqual(self.post.content, "edited body")
+
+    def test_non_owner_cannot_edit(self):
+        self.assertEqual(self._put(self.other).status_code, 403)
+        self._unchanged()
+
+    def test_flagged_body_refused_and_original_kept(self):
+        r = self._put(self.author, body="selling the leaked paper, dm me")
+        self.assertEqual(r.status_code, 400)
+        self._unchanged()
+
+    def test_flagged_title_refused_and_original_kept(self):
+        r = self._put(self.author, title="leaked question paper here")
+        self.assertEqual(r.status_code, 400)
+        self._unchanged()
+
+    def test_banned_author_cannot_edit(self):
+        ForumProfile.objects.update_or_create(
+            user=self.author, defaults={"is_banned": True})
+        self.assertEqual(self._put(self.author).status_code, 403)
+        self._unchanged()
+
+    def test_locked_thread_refuses_author(self):
+        ForumPost.objects.filter(pk=self.post.pk).update(is_locked=True)
+        self.assertEqual(self._put(self.author).status_code, 403)
+        self._unchanged()
+
+    def test_locked_thread_still_editable_by_staff(self):
+        ForumPost.objects.filter(pk=self.post.pk).update(is_locked=True)
+        self.assertEqual(self._put(self.staff).status_code, 200)
+
+    def test_removed_thread_cannot_be_edited_back(self):
+        ForumPost.objects.filter(pk=self.post.pk).update(is_removed=True)
+        self.assertEqual(self._put(self.author).status_code, 404)
