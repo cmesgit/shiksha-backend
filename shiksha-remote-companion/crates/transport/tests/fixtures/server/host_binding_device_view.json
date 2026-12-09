@@ -1,0 +1,21 @@
+{
+  "allow_requests": false,
+  "capture": null,
+  "device": {
+    "id": "2fb93ec2-24aa-41cd-851e-541521a20f8f",
+    "name": "Student desk"
+  },
+  "id": "2beb90f8-6fcf-45a7-a048-052b28fa20b4",
+  "identity": null,
+  "owner": {
+    "display_name": "rc6student",
+    "user_id": "7171e9ca-9aaf-4851-918e-a1bccb7bc829"
+  },
+  "reason": null,
+  "room_label": "Topic",
+  "session": {
+    "id": "2cf7c503-d8bc-455b-8aca-966b542abacb",
+    "kind": "group"
+  },
+  "state": "awaiting_local_share"
+}

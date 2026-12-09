@@ -80,6 +80,15 @@ POLICY = {
     "counseling.meeting_link": {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": REQUIRED},
     "counseling.report":       {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": OPT_OUT},
     "counseling.assessment":   {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": OPT_OUT},
+    # A request (approval on) is not a booking: no booking_confirmed SMS.
+    "counseling.requested":        {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "counseling.booking_approved": {"category": "bookings", "email": REQUIRED, "sms": REQUIRED, "push": REQUIRED, "sms_template": "booking_confirmed"},
+    "counseling.booking_declined": {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "counseling.expired":          {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "counseling.rescheduled":      {"category": "bookings", "email": REQUIRED, "sms": REQUIRED, "push": REQUIRED, "sms_template": "booking_rescheduled"},
+    "counseling.completed":        {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": OPT_OUT},
+    "counseling.no_show":          {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": OPT_OUT},
+    "counseling.message":          {"category": "social",   "email": OFF,      "sms": OFF,      "push": OPT_OUT},
     "counseling.reminder_24h": {"category": "reminders", "email": OPT_OUT, "sms": OFF,      "push": REQUIRED},
     "counseling.reminder_1h":  {"category": "reminders", "email": OPT_OUT, "sms": REQUIRED, "push": REQUIRED, "sms_template": "session_reminder"},
     # counselor onboarding (account-level, email only)

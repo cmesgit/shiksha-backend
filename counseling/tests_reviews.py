@@ -168,7 +168,17 @@ class SessionReviewTests(ReviewTestBase):
 class RescheduleTests(ReviewTestBase):
     def setUp(self):
         self.client.force_authenticate(self.student)
-        self.future = timezone.now() + timedelta(days=3)
+        # Reschedule now applies the same availability rule as booking, so
+        # the counsellor needs open windows, and the times must sit inside
+        # one local day (a 45-min session from 23:50 spans two dates).
+        from datetime import time
+        from counseling.models import AvailabilitySlot
+        for wd in range(7):
+            AvailabilitySlot.objects.create(counselor=self.counselor, weekday=wd,
+                                            start_time=time(0, 0), end_time=time(23, 59))
+        self.future = timezone.localtime(
+            timezone.now() + timedelta(days=3)).replace(
+                hour=11, minute=0, second=0, microsecond=0)
 
     def test_reschedule_moves_the_session_and_reports_the_old_time(self):
         appt = self.make_appt(status=Appointment.STATUS_CONFIRMED, when=self.future)

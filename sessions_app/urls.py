@@ -4,7 +4,11 @@ from . import group_session_views as gs_views
 from . import instant_guest_views as guest_views
 from . import live_files_views as lf_views
 from . import remote_control_views as rc_views
-from .views import subject_teachers, subject_students  # 👈 add this
+from .collaboration import device_views
+from .collaboration import grant_views
+from .collaboration import host_binding_views
+from .collaboration import views as collab_views
+from .views import subject_teachers, subject_students, teacher_availability  # 👈 add this
 
 urlpatterns = [
     # --- Student ---
@@ -60,6 +64,8 @@ urlpatterns = [
 
     # ✅ ADD THIS HERE (clean)
     path("subjects/<uuid:subject_id>/teachers/", subject_teachers),
+    path("teacher/availability/", teacher_availability,
+         name="private-session-teacher-availability"),
     path("subjects/<uuid:subject_id>/students/", subject_students),
 
     # =========================================================
@@ -184,4 +190,135 @@ urlpatterns = [
     path("group-sessions/<uuid:session_id>/review/",
          gs_views.submit_group_session_review,
          name="group-session-review"),
+
+    # =========================================================
+    # Shiksha Remote — collaboration control plane (RC-006).
+    #
+    # Prefix fixed by docs/architecture/shiksha-remote/api-contracts.md:
+    # "/api/sessions/collaboration/v1/". Purely additive — no existing route,
+    # join URL or model changes, and a binding is registration AFTER the
+    # existing join, never a second login.
+    #
+    # 🔴 Every route below answers 404 while
+    # GlobalSettings.collaboration_bindings_enabled is False, which is its
+    # default. That is NOT live_remote_access_enabled, which defaults True
+    # and gates the dormant legacy path in remote_control_views.py.
+    #
+    # The socket itself is wired in sessions_app/routing.py, which
+    # config/asgi.py already includes — so RC-006b needed no asgi change.
+    # =========================================================
+    path("collaboration/v1/csrf/",
+         collab_views.csrf_bootstrap,
+         name="collaboration-csrf"),
+    path("collaboration/v1/bindings/",
+         collab_views.create_binding,
+         name="collaboration-binding-create"),
+    path("collaboration/v1/bindings/<str:binding_id>/heartbeat/",
+         collab_views.heartbeat_binding,
+         name="collaboration-binding-heartbeat"),
+    path("collaboration/v1/bindings/<str:binding_id>/",
+         collab_views.delete_binding,
+         name="collaboration-binding-delete"),
+    path("collaboration/v1/snapshot/",
+         collab_views.snapshot,
+         name="collaboration-snapshot"),
+    path("collaboration/v1/ws-ticket/",
+         collab_views.ws_ticket,
+         name="collaboration-ws-ticket"),
+
+    # Pairing (RC-007a). Two authentication planes:
+    #   pairings/ and pairings/<id>/{poll,finalize}/ are DEVICE routes —
+    #   DPoP / pairing-secret only, never a user cookie (api-contracts.md).
+    #   pairings/confirm/ is the one browser route, and it deliberately
+    #   cannot complete a pairing on its own (threat T02).
+    path("collaboration/v1/pairings/",
+         device_views.create_pairing,
+         name="collaboration-pairing-create"),
+    path("collaboration/v1/pairings/confirm/",
+         device_views.confirm_pairing,
+         name="collaboration-pairing-confirm"),
+    path("collaboration/v1/pairings/<str:pairing_id>/poll/",
+         device_views.poll_pairing,
+         name="collaboration-pairing-poll"),
+    path("collaboration/v1/pairings/<str:pairing_id>/finalize/",
+         device_views.finalize_pairing,
+         name="collaboration-pairing-finalize"),
+
+    # Credential life (RC-007b). device-token/ and device-heartbeat/ are
+    # DEVICE routes; devices/ and devices/<id>/ are browser routes scoped to
+    # the owning account — there is no global device discovery.
+    path("collaboration/v1/device-token/",
+         device_views.device_token,
+         name="collaboration-device-token"),
+    path("collaboration/v1/devices/",
+         device_views.list_devices,
+         name="collaboration-device-list"),
+    path("collaboration/v1/devices/<str:device_id>/",
+         device_views.unlink_device,
+         name="collaboration-device-unlink"),
+    path("collaboration/v1/device-heartbeat/",
+         device_views.device_heartbeat,
+         name="collaboration-device-heartbeat"),
+
+    # Host bindings (RC-009a) — one paired device sharing one display in one
+    # room. The owner's browser creates and can stop one; only the DEVICE
+    # can share, declare ready or heartbeat, which is how "no browser API
+    # can cause unattended capture" is enforced rather than merely stated.
+    # Action routes before the bare <id>/, same reason as the grants block.
+    path("collaboration/v1/host-bindings/",
+         host_binding_views.create_host_binding,
+         name="collaboration-host-binding-create"),
+    path("collaboration/v1/host-bindings/<str:host_binding_id>/share/",
+         host_binding_views.share_display,
+         name="collaboration-host-binding-share"),
+    path("collaboration/v1/host-bindings/<str:host_binding_id>/ready/",
+         host_binding_views.mark_ready,
+         name="collaboration-host-binding-ready"),
+    path("collaboration/v1/host-bindings/<str:host_binding_id>/heartbeat/",
+         host_binding_views.heartbeat,
+         name="collaboration-host-binding-heartbeat"),
+    path("collaboration/v1/host-bindings/<str:host_binding_id>/preferences/",
+         host_binding_views.preferences,
+         name="collaboration-host-binding-preferences"),
+    path("collaboration/v1/host-bindings/<str:host_binding_id>/",
+         host_binding_views.host_binding_detail,
+         name="collaboration-host-binding-detail"),
+
+    # Control grants (RC-008 part 2d). Two authentication planes on one
+    # resource: browser routes take cookie + CSRF + exact Origin, device
+    # routes take a device token + DPoP proof and consult no cookie. The
+    # three shared routes dispatch on the credential actually presented, so
+    # a caller cannot choose which plane validates it.
+    #
+    # 🔴 These answer 404 unless BOTH collaboration_bindings_enabled and
+    # collaboration_control_enabled are on; both ship False.
+    path("collaboration/v1/grants/",
+         grant_views.create_grant,
+         name="collaboration-grant-create"),
+    path("collaboration/v1/grants/<str:grant_id>/decision/",
+         grant_views.decide_grant,
+         name="collaboration-grant-decision"),
+    path("collaboration/v1/grants/<str:grant_id>/activate/",
+         grant_views.activate_grant,
+         name="collaboration-grant-activate"),
+    path("collaboration/v1/grants/<str:grant_id>/resume/",
+         grant_views.resume_grant,
+         name="collaboration-grant-resume"),
+    path("collaboration/v1/grants/<str:grant_id>/resume-intent/",
+         grant_views.resume_intent,
+         name="collaboration-grant-resume-intent"),
+    path("collaboration/v1/grants/<str:grant_id>/lease/",
+         grant_views.renew_lease,
+         name="collaboration-grant-lease"),
+    path("collaboration/v1/grants/<str:grant_id>/pause/",
+         grant_views.pause_grant,
+         name="collaboration-grant-pause"),
+    path("collaboration/v1/grants/<str:grant_id>/terminate/",
+         grant_views.terminate_grant,
+         name="collaboration-grant-terminate"),
+    # Declared last: a bare <id>/ would otherwise swallow the action routes
+    # above, since "decision" and the rest parse happily as <str:grant_id>.
+    path("collaboration/v1/grants/<str:grant_id>/",
+         grant_views.read_grant,
+         name="collaboration-grant-read"),
 ]

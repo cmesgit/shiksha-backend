@@ -1,0 +1,21 @@
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# Linux is a development and CI target only — the product ships on Windows.
+#
+# libwebrtc's Linux build reaches xdg-desktop-portal over D-Bus for screen
+# capture, so it needs GLib/GIO at link time. `webrtc-sys`'s build script does
+# not emit those flags, so without this every binary that links libwebrtc fails
+# with `undefined symbol: g_dbus_proxy_new_for_bus` and a few dozen friends.
+#
+# 🔴 This only bites at LINK time. `cargo check` passes clean without it, so
+# "it compiles on Linux" is not evidence the harness will run — use
+# `cargo test --workspace`.
+#
+# Needs libglib2.0-dev (pkg-config --libs gio-2.0 should print these three).
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-C", "link-arg=-lgio-2.0",
+    "-C", "link-arg=-lgobject-2.0",
+    "-C", "link-arg=-lglib-2.0",
+]

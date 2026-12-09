@@ -1,0 +1,205 @@
+# Windows TODO — what only a Windows machine can finish
+
+# 🔴 RESUME — THE OPEN JOB (read this first, written 2026-12-05)
+
+**One job is left on Shiksha Remote's Pause/Resume, and only a Windows machine with a person at
+it can finish it.** Everything else is built, pushed and proven. Do not rebuild any of it.
+
+**State:** Pause is *held* and Resume works end to end on **Linux** with scripted consent —
+`E2E_SCENARIO=resume python e2e/run_linux.py` (40 checks; see `RESUME-DESIGN.md`). The browser
+buttons are **hidden** (`PAUSE_SUPPORTED = false`) because the real **native consent dialog** has
+never been driven through a pause → resume on Windows, and the change touches the input-safety path.
+
+**DONE 2026-12-08 — Pause/Resume is ON.** `PAUSE_SUPPORTED = true` is committed in `cmesgit/shared` `astra-shared-canonical` (`879aa08`) and the three apps (frontend `efcfb60b` on `Dev`, student `3d11f8e` on `Dev`, teacher `0b869c0` on `feat/counsellor-console-v2`); app tests (25/25 each under `node --test src/collaboration/`) and builds pass. Steps 4 and 5 below are complete. **UPDATE 2026-12-08 — all 10 rows now pass (row 8 in its lapsed-hold form: `grant …: not ready (NotHeld)`, no dialog; see the evidence file). The 2026-12-07 note below says 9 of 10 and "row 8 open"; that is superseded.** **UPDATE 2026-12-07 — Windows run done, one row still open.** Step 2 (review) and step 3 were
+executed on a real Windows PC with the real native dialogs: **9 of 10 rows pass** (pause, moves ignored
+while paused, Stop chord, Resume dialog, early/dismissed answer, new epoch, 60 s expiry, real input
+during a pause, real mouse ends an active grant). **Row 8 — restart the companion, then Resume, no
+dialog — is NOT proven end to end** (the restarted companion was not sharing, so the guard in
+`control.rs` was probably never reached; the native dialogs then stopped appearing). Evidence:
+[evidence/resume-windows-2026-12-07.md](evidence/resume-windows-2026-12-07.md). `PAUSE_SUPPORTED`
+stays **false**; steps 4 and 5 are not done. To finish: on a Windows session where the dialogs appear,
+with the companion **sharing**, pause and click Resume about 54 s later (the companion's 55 s hold has
+lapsed, the server's 60 s has not) — expect `grant …: not ready (NotHeld)` in the companion's stderr
+and no dialog. Test discipline: no typing or mouse during an active grant (your own keypress ends it
+as `local_activity`).
+
+**The complete step-by-step guide is [WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md) — follow
+that; the list below is only the summary.**
+
+**Do these, in order. Do not skip 2.**
+
+1. **Get current.** Backend branch `docs/shiksha-remote-plan-on-dev` at (or after) `58858e3`;
+   canonical `shared/` branch `astra-shared-canonical` at (or after) `eb5bab4`;
+   `node shared/sync.mjs --check` must pass. `git log` beats this page.
+2. **Human review** of the core change (a Linux mutation sweep is already done: 24 of 31 killed,
+   the survivors explained or fixed — see `RESUME-DESIGN.md`; do not redo it, review the *code*): `shiksha-remote-companion/crates/core/src/companion.rs`
+   (`hold_pause`, `teardown`, `held_grant`, the `PhysicalActivity` arm of `on_transport`) and
+   `crates/app/src/{control,coordinator}.rs`. Run a **mutation sweep with `run_in_background`**,
+   never under a foreground timeout (CLAUDE.md says why). Questions the reviewer must answer:
+   can a held pause ever inject input? can a resume skip the native dialog? does a hold survive
+   anything that should end it (list in `RESUME-DESIGN.md`)?
+3. **Drive the real dialog on Windows** (`TESTING-ON-WINDOWS.md` for the stack). With the real
+   companion: share → controller requests → owner approves → native dialog → active, then:
+   * Pause from the owner's page. Expect: cursor stops, grant is `paused` on the server (**not**
+     `failed`), controller sees `owner_paused`, Stop still works.
+   * Ask to resume. Expect: the **native dialog appears again, identical to first approval**.
+   * Answer it **early** and **dismiss** it: grant must end cleanly as `local_stop` and the owner's
+     page must say why. Then answer **after the 3 s dwell**: control resumes under a **new epoch**
+     and the controller's input lands again.
+   * Let a pause sit past ~55 s: the companion must drop it and the server must end it `expired`.
+   * Press the Stop chord during a pause: it must end for good.
+   * **Restart the companion while a pause is held**, then ask to resume: **no dialog may open**
+     (the companion is not holding that pause). This is the only coverage of the guard's call site
+     in `crates/app/src/control.rs` — a mutation sweep showed nothing on Linux exercises it.
+4. **Only if 2 and 3 pass:** set `PAUSE_SUPPORTED = true` in
+   `shared/src/components/live/assistance/ControlStatusBar.jsx` (canonical — **never** edit an
+   app's generated copy), make "Resume" say a confirmation will appear on the owner's computer,
+   `node shared/sync.mjs`, run the three apps' collaboration tests, commit and push `shared/`
+   (branch `astra-shared-canonical` only, never `main`) and each app.
+5. **Record it:** tick this block, update `REMOTE_FINAL.md` §3 and CLAUDE.md, push.
+
+**Known, unrelated:** `run_linux.py` fails ~1 run in 4 with `reliable sequence gap: got N,
+expected 1` before any pause. It is older than Resume and does not mean Resume is broken.
+
+---
+
+
+Companion piece to [REMOTE_FINAL.md](REMOTE_FINAL.md). Everything here needs
+real Windows hardware; everything that didn't is already done.
+
+Status 2026-12-01: the Linux side is finished — RC-011 and RC-015 are now
+wired into **both** classrooms (`shiksha-frontend` and
+`shiksha-teacher-dashboard`), all apps build, all suites green.
+
+---
+
+## 0. First, the one non-Windows thing worth doing on Windows anyway
+
+**Drive RC-015 in a browser.** It is the only claim in this feature that has
+never been exercised live — everything else is test- or hardware-proven.
+
+You do not need a second machine:
+
+```powershell
+# terminal 1
+livekit-server --dev --node-ip 127.0.0.1
+# terminal 2  (backend, see TESTING-ON-WINDOWS.md for flags)
+python manage.py runserver 0.0.0.0:8000
+# terminal 3
+cd shiksha-remote-companion
+python e2e\run_linux.py          # yes, it runs on Windows too
+# terminal 4
+cd shiksha-frontend && npm run dev
+```
+
+Join the room as the controller, click the shared screen once to engage, and
+check that the harness's `INJECTED` count rises and the cursor lands where you
+clicked. Then do the same with the real companion instead of the harness.
+
+**Expected failure modes that are NOT bugs:** nothing renders unless BOTH
+feature gates are on; every request is refused if `live_recording_enabled` is
+True; control ends the instant anyone touches the owner's real mouse.
+
+---
+
+## 1. Ranked Windows work
+
+### 1.1 🔴 Human Stop-chord press during a live grant
+
+**Why first: it is the emergency exit.** Only ever proven with synthetic keys.
+A real human press did not register in two attempts and was never investigated.
+
+Start a grant, press the chord by hand, and confirm the gate closes, held keys
+and buttons are released, and the server is told to revoke. If it does not
+register, find out why — a Stop that works only when a script presses it is not
+a Stop.
+
+### 1.2 App reconnecting mid-grant
+
+SDK reconnect **must end authority**. Untested live. Kill the network for a few
+seconds mid-grant and confirm control does not silently resume on reconnect.
+
+### 1.3 `room_label` is untrusted text on the consent prompt
+
+The only attacker-influenceable string on the native dialog — the whole safety
+surface. `GroupSession.topic` is set by the room's host, who need not be the
+device owner, and it is now shown at `host_bindings.py:174` →
+`pending_summary`. Render it quoted and escaped, never as if it were our own
+copy. Written up in
+`evidence/capture-rebind-under-active-grant.md` ("Related, same review").
+
+### 1.4 Elevated (administrator) window in front
+
+The warning exists; its positive path is untested. Open an elevated window
+during a grant and confirm the warning appears and injection behaves as
+documented.
+
+### 1.5 Accessibility of the native windows
+
+Keyboard-only and screen-reader use of the consent, status and pairing windows.
+High DPI and per-monitor DPI changes. The consent dialog is the one screen that
+absolutely must be usable by everyone — a student who cannot read it cannot
+meaningfully refuse.
+
+### 1.6 Two displays
+
+Only the primary display is shared. `AppInput::retarget` exists; no selection
+UI. Decide whether multi-display ships at all before building it.
+
+### 1.7 Cursor in the captured video; CPU/encoder cost over a class length
+
+Nobody has looked. Worth one 40-minute session with Task Manager open.
+
+### 1.8 RC-028 — shipping
+
+Signed installer, code-signing certificate, auto-update trust, TPM-held key,
+cleanup helper shipped and signed with the app. Procurement as much as
+engineering; start it early because it gates everything else.
+
+---
+
+## 2. Known traps on Windows
+
+* **Smart App Control blocks unsigned local builds** (os error 4551), and
+  turning it off is **one-way** — Microsoft's only documented way back is a
+  clean reinstall. Prefer a disposable VM if that matters on your machine.
+* **Launch the app visible.** A hidden window hides its first dialog, and the
+  run just looks hung.
+* **Answer dialogs within ~30 s** and only after the ~3 s dwell — they expire,
+  and an expired dialog is not a bug.
+* **Do not touch the owner's mouse or keyboard after consent.** A real move
+  beyond 8 px ends control by design.
+* Repo files are CRLF in a Windows working copy and LF in the repository
+  (autocrlf).
+* Never kill processes by a broad filter — an early e2e run took down the
+  Django server that way.
+
+---
+
+## 3. Platform decisions already made
+
+| Platform | Status |
+|---|---|
+| Windows (student's machine) | **the only supported owner platform** |
+| macOS | **OUT** — RC-023 struck |
+| Linux students | **OUT** — RC-024 / RC-025 / RC-026 struck |
+| Chromebook | **OUT** |
+
+**Settled 2026-12-01: Windows is the only supported owner platform, and no
+further desktop adapters will be built.** Four tasks struck; eleven remain
+(RC-016…RC-022, RC-027…RC-030). Nothing in this file is now waiting on a
+platform decision.
+
+The *controller* only needs a browser, on any OS. These decisions are about
+whose machine can be controlled.
+
+---
+
+## 4. What is already proven on hardware
+
+Do not re-test these unless something changes: pairing, share, assistance
+request, owner approval, native consent, activation, lease renewal, pointer
+moves landing on the real cursor, keyboard typing, and every way a grant can
+end (owner terminate, silent controller, Stop chord via synthetic keys). Key
+refusals — unsupported key, prohibited chord, missing capability — are proven
+too.
