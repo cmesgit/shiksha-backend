@@ -17,7 +17,8 @@ from livekit import api as lkapi, rtc  # noqa: E402
 WORK = os.environ.get("E2E_WORK", os.path.join(HERE, "work"))  # seed.json in, app.log out
 APP = os.environ.get("E2E_APP", os.path.join(HERE, "..", "target", "debug", "shiksha-companion.exe"))
 API_BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000") + "/api/sessions/collaboration/v1"
-TRUST = os.environ["E2E_TRUST_KEY"]  # from `manage.py print_control_public_key`
+TRUST = os.environ["E2E_TRUST_KEY"]
+CUT = os.environ.get("E2E_RELAY_CUT", os.path.join(WORK, "relay.cut"))  # relay.py's cut file  # from `manage.py print_control_public_key`
 LK_URL, LK_KEY, LK_SECRET = "ws://127.0.0.1:7880", "devkey", "secret"
 APPLOG = os.path.join(WORK, "app.log")
 T_STATUS, T_INPUT, T_MOTION = "shiksha.rc.status.v1", "shiksha.rc.input.v1", "shiksha.rc.motion.v1"
@@ -332,6 +333,40 @@ async def main():
             r = await th(owner.post, f"/grants/{gid}/terminate/", {"reason": "user_stop", "expected_version": cur.get("version")})
             log(f"[{how}] owner terminate", show(r))
             t_end = time.time()
+        elif how == "reconnect":
+            # WINDOWS_TODO 1.2: the app's LiveKit signalling drops mid-grant (relay.py closes it
+            # and refuses new attempts). The SDK must not carry authority across a reconnect.
+            open(CUT, "w").close()
+            log(f"[{how}] CUT the app's LiveKit signalling")
+            t_end = time.time()
+
+            def g_now():
+                g = (ctrl.get(f"/grants/{gid}/")).json()
+                return g.get("grant", g)
+
+            def ended():
+                g = g_now()
+                return g if g.get("state") not in ("active", "ready", "approved", "paused") else None
+            # The server must hear within seconds. The controller's `stopped` packet is advisory
+            # and cannot cross a reconnecting room, so it is not what this round waits for.
+            try:
+                g_end = await wait_until("the server to end the grant during the outage", ended, 15)
+                took = time.time() - t_end
+                log(f"[{how}] server ended the grant {took:.1f}s after the cut: {g_end.get('state')} ({g_end.get('reason')})")
+                verdicts["reconnect: the server ended the grant within 15 s of the cut"] = True
+                verdicts["reconnect: reason disconnected"] = g_end.get("reason") == "disconnected"
+            except RuntimeError:
+                log(f"[{how}] the server still has the grant {g_now().get('state')} 15 s after the cut")
+                verdicts["reconnect: the server ended the grant within 15 s of the cut"] = False
+            # Still cut: moves now must not land.
+            for _ in range(5):
+                await send("move", {"u": 0.6, "v": 0.6}, False)
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(0.5)
+            at = cursor()
+            ex = (round(0.6 * (sw - 1)), round(0.6 * (sh - 1)))
+            log(f"[{how}] during the outage: sent moves to {ex}, cursor at {at}")
+            verdicts["reconnect: moves sent during the outage did not land"] = abs(at[0] - ex[0]) > 20 or abs(at[1] - ex[1]) > 20
         elif how == "silent":
             beating["on"] = False
             log(f"[{how}] controller stops heartbeating now")
@@ -352,11 +387,16 @@ async def main():
                 t_end = time.time()
             else:
                 prompt("[chord] NOW press Ctrl+Alt+Shift+F12 (the Stop chord) once.")
-        await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how == "chord" else 10)
-        took = (time.time() - t_end) if t_end else None
-        log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
-        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop"}[how]
-        if how == "chord" and not os.environ.get("E2E_AUTO_CHORD"):
+        if how == "reconnect":
+            pass  # judged above, from the server and the cursor
+        else:
+          await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how == "chord" else 10)
+          took = (time.time() - t_end) if t_end else None
+          log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
+        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop", "reconnect": "disconnected"}[how]
+        if how == "reconnect":
+            pass
+        elif how == "chord" and not os.environ.get("E2E_AUTO_CHORD"):
             # A person presses Ctrl, Alt and Shift by hand before F12, and a real key press
             # during a grant ends it as local_activity by design, a few ms before the chord
             # completes. Either reason means the gate closed; whether the CHORD itself
@@ -364,6 +404,16 @@ async def main():
             verdicts["chord (human): the grant ended local_activity or local_stop"] = status["stopped"] in ("local_activity", "local_stop")
         else:
             verdicts[f"{how}: reason {want}"] = status["stopped"] == want
+        if how == "reconnect":
+            # Let the SDK reconnect, keep heartbeating as a live controller would, and only then
+            # try to move: this is the moment a carried-over authority would show.
+            os.remove(CUT)
+            log(f"[{how}] RESTORED the app's LiveKit signalling; waiting for the SDK to reconnect")
+            await asyncio.sleep(10.0)
+            g2 = (await th(ctrl.get, f"/grants/{gid}/")).json()
+            g2 = g2.get("grant", g2)
+            log(f"[{how}] grant on the server after the reconnect: {g2.get('state')} ({g2.get('end_reason') or g2.get('reason')})")
+            verdicts["reconnect: the grant is not active on the server afterwards"] = g2.get("state") not in ("active", "ready", "approved", "paused")
         beating["on"] = False
         hbtask.cancel()
         await asyncio.sleep(1.5)
@@ -393,6 +443,9 @@ async def main():
     if "silent" in only:
         st = await scenario("silent")
         verdicts["silent: the share survives the grant ending"] = st == "ready"
+    if "reconnect" in only:
+        st = await scenario("reconnect")
+        log(f"[reconnect] share state: {st}")
     if "chord" in only:
         st = await scenario("chord")
         await asyncio.sleep(3)

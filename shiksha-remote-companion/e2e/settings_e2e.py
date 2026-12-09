@@ -52,7 +52,10 @@ CSRF_COOKIE_DOMAIN = None
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
 
-LIVEKIT_URL = "ws://127.0.0.1:7880"
+# What the backend hands the app (and uses for its own roster calls). The `reconnect` round
+# points it at relay.py so the app's signalling can be cut; the simulated browsers in run.py
+# connect to LiveKit directly either way.
+LIVEKIT_URL = os.environ.get("E2E_LIVEKIT_URL", "ws://127.0.0.1:7880")
 LIVEKIT_API_KEY = "devkey"
 LIVEKIT_API_SECRET = "secret"
 

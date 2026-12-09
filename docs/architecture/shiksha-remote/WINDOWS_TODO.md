@@ -137,6 +137,34 @@ share closed, app logged `share ended: Stopped`.
 SDK reconnect **must end authority**. Untested live. Kill the network for a few
 seconds mid-grant and confirm control does not silently resume on reconnect.
 
+**DONE 2026-12-09 (Windows, a person clicking the dialogs) — and it found a bug, now fixed.**
+`e2e/relay.py` sits between the app and LiveKit (the backend's `LIVEKIT_URL`, via
+`E2E_LIVEKIT_URL=ws://127.0.0.1:7890`) and can cut **only the app's signalling WebSocket**
+(`GET /rtc…`); the backend's own LiveKit API calls and the simulated browsers are untouched.
+`E2E_SCENARIOS=reconnect python e2e/run.py` cuts it after a pointer move lands, then restores it.
+
+* **First run (before the fix):** the core closed the gate on `Reconnecting`, and authority did
+  not carry over the reconnect (afterwards: grant `failed (disconnected)`, cursor did not follow).
+  **But the server kept the grant `active` for the whole ~32 s outage.** Cause: the room task's
+  `dispatch` (`crates/livekit/src/lib.rs`) awaited each status packet *before* handing revokes to
+  the revoker, and `publish_data` waits for the data channel while the SDK reconnects — so the
+  revoke (plain HTTPS, not the room) sat behind an undeliverable `stopped` packet, and the whole
+  room task was stuck with it. Unbounded if the room never came back.
+* **Fix:** `dispatch_with` sends revokes first, then status packets each bounded by
+  `STATUS_SEND_TIMEOUT` (2 s), dropping the rest after the first failure or timeout. Four unit
+  tests, one of which fails under the old order.
+* **Rerun after the fix: ALL PASS (6/6)** — moved; **server ended the grant 0.5 s after the
+  cut**, `failed (disconnected)`; moves sent during the outage did not land (cursor stayed at
+  (384, 216), target (921, 518)); still not active after the reconnect; cursor did not follow
+  afterwards. The share itself stayed `ready`, as it should for a grant ending.
+
+**Limits:** only signalling was cut; media and data ran over UDP directly and were not, so this
+is a partial outage, not a pulled cable. The controller's `stopped` packet cannot cross a
+reconnecting room and is now dropped after 2 s, so the controller learns the end from the
+server. "Moves did not land" is weaker than it looks: the challenge nonces also stopped
+arriving, so the core may have refused them as stale even with the gate open — the server
+ending the grant within 0.5 s, from the core's own revoke, is the stronger evidence.
+
 ### 1.3 `room_label` is untrusted text on the consent prompt
 
 **DONE in code 2026-12-09** (Windows machine, unit-tested; the rendered native window was not

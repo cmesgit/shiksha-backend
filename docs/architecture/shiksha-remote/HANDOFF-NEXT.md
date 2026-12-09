@@ -146,7 +146,7 @@ Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: 
 
 | Item | Notes |
 |---|---|
-| App reconnecting mid-grant | SDK reconnect must end authority; untested live. |
+| App reconnecting mid-grant | ✅ 2026-12-09 (signalling cut via `e2e/relay.py`): authority ends and does not return; found and fixed revokes waiting behind undeliverable status packets (server ended the grant 0.5 s after the cut, was ~32 s). Full network loss (media too) not simulated. See WINDOWS_TODO §1.2. |
 | Two displays | Only the primary display is shared; selection UI not written (`AppInput::retarget` exists). |
 | Human Stop-chord press during a live grant | ✅ 2026-12-09: registers (share ended `Stopped`); the grant itself ends `local_activity` first, from the modifier keys. See WINDOWS_TODO §1.1. |
 | Accessibility passes | Keyboard-only and screen-reader use of consent/status/pairing windows; high DPI and per-monitor DPI changes. |

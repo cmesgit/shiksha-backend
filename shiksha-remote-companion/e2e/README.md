@@ -38,6 +38,10 @@ $env:E2E_TRUST_KEY = "<trust-key from above>"
 python -u $e2e\run.py
 ```
 
+**`reconnect` round (not in the default set):** start `python e2e\relay.py --listen 7890 --target
+7880 --cut e2e\work\relay.cut` and run daphne with `E2E_LIVEKIT_URL=ws://127.0.0.1:7890`, then
+`E2E_SCENARIOS=reconnect`. It cuts only the app's LiveKit signalling mid-grant and restores it.
+
 The script prints `>>>>>> PROMPT:` before each dialog. Pairing is skipped when the account
 already has a paired device. Restart daphne after any backend change (it holds old code).
 

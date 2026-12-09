@@ -29,7 +29,9 @@ pub use livekit::Room as LiveRoom;
 pub use livekit::RoomEvent as LiveRoomEvent;
 pub mod share;
 
+use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use livekit::id::ParticipantIdentity;
 use livekit::{DataPacket, Room, RoomError, RoomEvent, RoomOptions};
@@ -187,19 +189,42 @@ where
     }
 }
 
+/// Longest one status packet may hold up the room task.
+///
+/// While the SDK is reconnecting, `publish_data` waits for the data channel. A live run on
+/// Windows (2026-12-09, WINDOWS_TODO §1.2) cut the companion's signalling for ~32 s: the
+/// core closed the gate on `Reconnecting` at once, but the `stopped` packet then waited for
+/// the whole outage, so this task was stuck and the server kept the grant `active` until
+/// the reconnect.
+pub const STATUS_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+
 async fn dispatch(room: &Room, fx: Effects, on_revoke: &OnRevoke) -> usize {
-    let mut failures = 0;
-    for p in fx.packets {
-        // Best-effort: status is advisory. The gate was closed before any
-        // `stopped` was produced, so a failed send never leaves input open.
-        if publish(room, p).await.is_err() {
-            failures += 1;
-        }
-    }
+    dispatch_with(fx, on_revoke, STATUS_SEND_TIMEOUT, |p| publish(room, p)).await
+}
+
+/// Revokes first, then status packets, each bounded by `limit`; after the first send that
+/// fails or times out the rest are dropped, since the channel is evidently not there.
+/// Returns how many packets were not sent.
+async fn dispatch_with<F, Fut>(fx: Effects, on_revoke: &OnRevoke, limit: Duration, mut send: F) -> usize
+where
+    F: FnMut(Packet) -> Fut,
+    Fut: Future<Output = Result<(), PublishError>>,
+{
+    // The server must hear first: a revoke goes over HTTPS, not this room, so it must never
+    // wait behind a status packet the room cannot deliver.
     for (grant, reason) in fx.revokes {
         on_revoke(grant, reason);
     }
-    failures
+    // Best-effort: status is advisory. The gate was closed before any `stopped` was
+    // produced, so a failed or late send never leaves input open.
+    let total = fx.packets.len();
+    for (sent, p) in fx.packets.into_iter().enumerate() {
+        match tokio::time::timeout(limit, send(p)).await {
+            Ok(Ok(())) => {}
+            _ => return total - sent,
+        }
+    }
+    0
 }
 
 /// Pump SDK events into the driver and publish what it asks for, until the room
@@ -270,5 +295,77 @@ pub struct ChannelSink(pub tokio::sync::mpsc::Sender<Effects>);
 impl shiksha_companion_transport::runtime::EffectSink for ChannelSink {
     fn emit(&self, fx: Effects) {
         let _ = self.0.try_send(fx);
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn fx(packets: usize) -> Effects {
+        Effects {
+            packets: (0..packets).map(|i| Packet { to_identity: "ctrl".into(), topic: "t", payload: vec![i as u8] }).collect(),
+            revokes: vec![("g1".into(), StopReason::Disconnected)],
+            dropped: 0,
+        }
+    }
+
+    fn recorder() -> (OnRevoke, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        (Box::new(move |g, _| s.lock().unwrap().push(g)), seen)
+    }
+
+    #[tokio::test]
+    async fn the_revoke_does_not_wait_for_a_status_packet_the_room_cannot_send() {
+        let (on_revoke, seen) = recorder();
+        let order = Arc::new(Mutex::new(Vec::<&str>::new()));
+        let o = order.clone();
+        let seen2 = seen.clone();
+        let failed = dispatch_with(fx(1), &on_revoke, Duration::from_millis(50), move |_| {
+            // A reconnecting room: the send never completes. The revoke must already be out.
+            o.lock().unwrap().push(if seen2.lock().unwrap().is_empty() { "send-before-revoke" } else { "send-after-revoke" });
+            std::future::pending::<Result<(), PublishError>>()
+        })
+        .await;
+        assert_eq!(*seen.lock().unwrap(), vec!["g1".to_string()]);
+        assert_eq!(*order.lock().unwrap(), vec!["send-after-revoke"]);
+        assert_eq!(failed, 1);
+    }
+
+    #[tokio::test]
+    async fn a_stuck_send_gives_up_within_the_limit_and_drops_the_rest() {
+        let (on_revoke, _) = recorder();
+        let tries = Arc::new(AtomicUsize::new(0));
+        let t = tries.clone();
+        let started = std::time::Instant::now();
+        let failed = dispatch_with(fx(3), &on_revoke, Duration::from_millis(50), move |_| {
+            t.fetch_add(1, Ordering::SeqCst);
+            std::future::pending::<Result<(), PublishError>>()
+        })
+        .await;
+        assert_eq!((failed, tries.load(Ordering::SeqCst)), (3, 1), "one wait, not one per packet");
+        assert!(started.elapsed() < Duration::from_millis(1_000));
+    }
+
+    #[tokio::test]
+    async fn a_refused_send_also_drops_the_rest() {
+        let (on_revoke, _) = recorder();
+        let failed = dispatch_with(fx(2), &on_revoke, Duration::from_secs(5), |_| async { Err(PublishError::EmptyDestination) }).await;
+        assert_eq!(failed, 2);
+    }
+
+    #[tokio::test]
+    async fn when_the_room_is_fine_everything_is_sent() {
+        let (on_revoke, seen) = recorder();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let s = sent.clone();
+        let failed = dispatch_with(fx(3), &on_revoke, Duration::from_secs(5), move |_| {
+            s.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        })
+        .await;
+        assert_eq!((failed, sent.load(Ordering::SeqCst), seen.lock().unwrap().len()), (0, 3, 1));
     }
 }
