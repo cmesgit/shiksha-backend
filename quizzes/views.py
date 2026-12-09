@@ -4429,7 +4429,9 @@ class PublicAttemptStartView(APIView):
         practice_set = get_object_or_404(
             PracticeSet.objects.select_related("subject_tag"),
             slug=slug, status=PracticeSet.STATUS_PUBLISHED)
-        questions = practice_set.pick_questions()
+        # A fresh random draw per attempt (see draw_questions). The snapshot
+        # below is what makes that safe.
+        questions = practice_set.draw_questions()
         if not questions:
             # A published set over a subject nobody has curated yet. Better a
             # readable refusal than an attempt with a zero-question paper.
