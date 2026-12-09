@@ -41,3 +41,19 @@ libwebrtc's Linux build already reaches `xdg-desktop-portal` for capture
    (needs a GNOME session to test; not installed here).
 2. `uinput`-based control (works here; weaker consent; not portable).
 3. Wait for COSMIC to implement `RemoteDesktop`.
+
+## DECIDED 2026-12-09 (owner): option 1, view-only on COSMIC
+
+No Linux companion was built for it: the room's own **Share screen** already
+goes through COSMIC's ScreenCast portal, which is exactly what a view-only
+companion would have used. The change was the wording: `AssistanceMenu`
+(canonical in `shared/`, commit `9f00840`; app PRs frontend#93 / teacher#69 /
+student#107) no longer offers "Set up remote assistance" on Linux, Mac or
+phones; it says remote control is Windows-only for now and points at Share
+screen. Linux users can still request control of a Windows host. Platform
+detection is wording only; "unknown" keeps the setup button.
+
+Verified in a real browser on this laptop (note shown, setup hidden, Share
+screen present). **Not driven:** an actual capture through the COSMIC
+picker (needs a person to choose the screen). Full control on GNOME/KDE via
+`RemoteDesktop` (RC-025) remains future work.
