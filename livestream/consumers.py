@@ -198,14 +198,21 @@ class LiveSessionConsumer(AsyncWebsocketConsumer):
             status=Enrollment.STATUS_ACTIVE,
         ).exists():
             return False
-        if session.batch_id is None:
-            return True   # course-wide session
-        from enrollments.services import active_batch_id
+        from enrollments.services import active_batch_id, has_active_subscription
         from accounts.models import LearnerProfile
 
         profile = LearnerProfile.objects.filter(pk=profile_id).first()
         if profile is None:
             return False
+        # Enrollment.status lags a lapsed/revoked subscription until the
+        # nightly sweep; the REST join already checks the live Subscription,
+        # so the socket (chat history, live chat, session_update) must too.
+        if not has_active_subscription(
+            user=user, course=session.course, learner_profile=profile,
+        ):
+            return False
+        if session.batch_id is None:
+            return True   # course-wide session
         return session.batch_id == active_batch_id(
             learner_profile=profile, course_id=session.course_id,
         )
@@ -339,10 +346,20 @@ class CourseSessionConsumer(AsyncWebsocketConsumer):
         account (self.user), not the active profile/context, so it resolves
         correctly no matter which profile the teacher is currently browsing
         as."""
+        # Enrolment status lags a lapsed/revoked subscription until the
+        # nightly sweep, so it must be backed by a live Subscription too.
+        # Account-scoped (strict=False) like the rest of this consumer: the
+        # course feed carries schedule updates, not class content, and has
+        # no active-profile context to scope by.
         if Enrollment.objects.filter(
             user=self.user, course_id=self.course_id, status="ACTIVE"
         ).exists():
-            return True
+            from enrollments.models import Subscription
+            if Subscription.objects.filter(
+                user=self.user, course_id=self.course_id,
+                status=Subscription.STATUS_ACTIVE, expires_at__gt=timezone.now(),
+            ).exists():
+                return True
 
         from courses.models import TeachingAssignment
         return TeachingAssignment.objects.filter(
