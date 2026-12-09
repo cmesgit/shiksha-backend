@@ -191,6 +191,19 @@ def heartbeat_binding(request, binding_id):
     if claimed_sid != record.get("participant_sid"):
         # "SID change 409" — the tab reconnected to LiveKit under a new SID,
         # so this binding describes a connection that no longer exists.
+        #
+        # 🔴 So it is closed here, not merely refused. Refusing alone left the
+        # record usable until its TTL: found by RC-016's `ctrl_drop` round, where
+        # the old binding — already told "register a new binding" — still opened a
+        # fresh control request, and that ghost then blocked the reconnected tab's
+        # real request as `request_pending`. remote-control-protocol.md §states:
+        # a SID change takes approved/active/paused grants to `failed`
+        # (`disconnected`); the cascade is the same one page-leave runs.
+        try:
+            binding_store.delete(binding_id)
+        except binding_store.StoreUnavailable:
+            pass
+        _terminate_grants_for_binding(record)
         raise PolicyError(
             "participant_sid_changed",
             "Your room connection changed. Register a new binding.",
