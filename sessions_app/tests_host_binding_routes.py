@@ -4,7 +4,7 @@ The property worth testing over HTTP rather than in the service layer is
 **who may advance a binding**. The owner's browser creates one and can stop
 it; only the paired device can share, declare ready or heartbeat.
 
-🔴 `test_a_browser_cannot_start_a_capture` is the one to keep. "No browser
+Note: `test_a_browser_cannot_start_a_capture` is the one to keep. "No browser
 API can cause unattended capture" is a sentence in the contract; this is
 the thing that makes it true. If `share` ever becomes reachable with a
 cookie, this feature has a remote screen-capture hole and every other test
@@ -137,7 +137,7 @@ class CreationTests(HostBindingRouteBase):
 class PlaneSeparationTests(HostBindingRouteBase):
 
     def test_a_browser_cannot_start_a_capture(self):
-        """🔴 The one that matters.
+        """Note: The one that matters.
 
         If `share` ever accepts a cookie, this feature has a remote
         screen-capture hole — and every other test in this file would still
@@ -188,7 +188,7 @@ class DevicePlaneTests(HostBindingRouteBase):
         self.assertEqual(res.json()["code"], "local_confirm_required")
 
     def test_an_over_long_sid_is_refused_at_ready_not_at_activation(self):
-        """🔴 These two land in max_length=128 columns on the grant.
+        """Note: These two land in max_length=128 columns on the grant.
 
         Unbounded, a 200-character track_sid was 200 OK here and an unhandled
         DataError 500 from `activate/` on Postgres — a crash two requests away

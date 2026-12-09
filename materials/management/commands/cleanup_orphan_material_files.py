@@ -4,7 +4,7 @@
 # (Also create empty __init__.py files at materials/management/ and
 #  materials/management/commands/ if they don't exist yet.)
 #
-# WHY THIS EXISTS
+# Why this exists
 # ───────────────
 # The two-step upload flow (POST /files/upload/ → attach via file_ids) leaves
 # a MaterialFile row with material=NULL whenever a teacher uploads a file but

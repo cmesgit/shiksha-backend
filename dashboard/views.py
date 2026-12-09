@@ -1,7 +1,7 @@
 """
 dashboard/views.py  ·  FULL REPLACEMENT — context + profile isolated
 ─────────────────────────────────────────────────────────────────────
-WHAT WAS WRONG
+What was wrong
   The old view decided "student vs teacher" with
       is_student = account has ANY active Enrollment
   On a one-email / many-personalities account that is always wrong:
@@ -11,7 +11,7 @@ WHAT WAS WRONG
   learner_profile=…) and silently ignored the ?course_id= the student
   frontend has been sending all along.
 
-WHAT THIS VERSION DOES
+What this version does
   • Branches on the JWT claims the auth flow already issues:
         context        →  "learner" | "teacher" | "account"
         active_profile →  LearnerProfile id   (learner context)
@@ -216,12 +216,12 @@ def _learner_assignments(chapter_ids, teacher_prefetch, batch_q, submitted_ids):
 
     Two things this used to get wrong, both reported from production:
 
-    1. NO BATCH FILTER. It scoped on chapter only, so a subject with a
+    1. No batch filter. It scoped on chapter only, so a subject with a
        Morning and an Evening batch showed BOTH batches' assignments on the
        dashboard — while the Assignments tab, which goes through
        CourseAssignmentsView, correctly showed one. Same widget, two
        different answers.
-    2. SUBMITTED WORK NEVER DROPPED OFF. Nothing here consulted
+    2. Submitted work never dropped off. Nothing here consulted
        AssignmentSubmission, so an assignment the learner had already turned
        in sat on the dashboard forever. Quizzes behave correctly, which is
        what made it obvious something was wrong here.
@@ -272,7 +272,7 @@ def _learner_quizzes(subject_ids, batch_q, submitted_ids):
     # Same batch leak as assignments had — Quiz.batch was equally unfiltered
     # here. Not user-reported yet only because this widget shows no due date.
     #
-    # COMPLETED QUIZZES NEVER DROPPED OFF. This filtered on is_published +
+    # Completed quizzes never dropped off. This filtered on is_published +
     # batch and never consulted QuizAttempt, so a student who had submitted
     # all six quizzes still saw "Quizzes available: 6" and six fresh cards,
     # permanently. _learner_assignments' docstring above claimed quizzes
@@ -341,7 +341,7 @@ def _learner_private_sessions(user, now):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _teacher_live_sessions(user, today_start, excluded, week_only):
-    # Scope by the teacher's ACTIVE TEACHING ASSIGNMENTS, not created_by.
+    # Scope by the teacher's active teaching assignments, not created_by.
     # /teacher/live-sessions (livestream/views.py:214) has always scoped this
     # way, so the two screens disagreed about which classes exist: a class
     # scheduled by an admin or a co-teacher appeared in the Live Sessions list

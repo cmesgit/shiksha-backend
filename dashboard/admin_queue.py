@@ -7,7 +7,7 @@ Mounted in dashboard/ for the same reason the academy rollup is: it belongs to
 no single app. This one spans accounts, counseling, enrollments, quizzes,
 scholarship, chat, skills, courses, content and documents — ten apps.
 
-WHY THIS EXISTS RATHER THAN THE FRONTEND SUMMING EXISTING ENDPOINTS
+Why this exists rather than the frontend summing existing endpoints
 ───────────────────────────────────────────────────────────────────
 That is what `Admin-dashboard` does today, and it is wrong in three ways that
 are invisible until you look:
@@ -24,7 +24,7 @@ are invisible until you look:
 Every count below is a `.count()` on an explicit filter. None of them loads
 rows.
 
-AUTHORISATION IS NOT UNIFORM ACROSS THESE APPS — see `_RESEARCH_KINDS`.
+Authorisation is not uniform across these apps — see `_RESEARCH_KINDS`.
 
 Each count runs in its own try/except, defaulting to 0, following
 `AdminStatsView` (`accounts/views.py:1494-1525`): one unmigrated app must not
@@ -65,7 +65,7 @@ _RESEARCH_KINDS = {"research_paper", "research_case", "research_reviewer"}
 #                 2026-11-13; it used to be the worst of the excluded set, as
 #                 a second Approve emailed the applicant twice.
 #
-# ⚠ DELIBERATELY EXCLUDED, each for a specific reason — do not "finish the
+# Note: DELIBERATELY EXCLUDED, each for a specific reason — do not "finish the
 # set" without fixing the endpoint first:
 #
 #   research_*    ResearchReviewerAdminView is a TOGGLE by design (the same
@@ -158,7 +158,7 @@ def _admissions():
 
 def _questions():
     from quizzes.models import Question
-    # ⚠ quiz__isnull=False is MANDATORY. bank_state defaults to SUGGESTED and
+    # Note: quiz__isnull=False is MANDATORY. bank_state defaults to SUGGESTED and
     # Question.quiz went nullable with the public Quiz Hub, so without this
     # every admin-authored and bulk-imported standalone question joins the
     # teachers' review queue (quizzes/views.py:3314-3325).
@@ -215,7 +215,7 @@ def _recordings_failed():
 
 def _ad_payments():
     from skills.subscription_models import ExpertAdSubscription
-    # ⚠ SUBMITTED only, NOT the view's default of [SUBMITTED, PENDING].
+    # Note: SUBMITTED only, NOT the view's default of [SUBMITTED, PENDING].
     # PENDING means "created, awaiting payment proof" — waiting on the EXPERT.
     # It is also the model default, and rejecting pushes a row back into it
     # (skills/subscription_views.py:208), so PENDING grows forever and is
@@ -278,7 +278,7 @@ def _research_reviewers():
 # timestamp or None — the screen shows "how long it has been waiting", and a
 # kind with no timestamp field says nothing rather than inventing one.
 #
-# ⚠ Every one of these slices BEFORE evaluating and select_related()s what it
+# Note: Every one of these slices BEFORE evaluating and select_related()s what it
 # reads. A preview that fires one query per row would make the home screen
 # slower than the four badge calls it replaced.
 
@@ -292,7 +292,7 @@ def _rows_teachers(limit):
     qs = (TeacherProfile.objects
           .filter(academy_status=TeacherProfile.TRACK_PENDING)
           .select_related("user")[:limit])
-    # ⚠ The action endpoint is keyed on the TeacherProfile pk (an int), NOT
+    # Note: The action endpoint is keyed on the TeacherProfile pk (an int), NOT
     # the User pk (a UUID) — accounts/views.py:1683 and
     # accounts/serializers.py:774-780 both say so explicitly, because the
     # serializer emits both `id` and `user_id`.
@@ -307,7 +307,7 @@ def _rows_counsellors(limit):
     qs = (CounselorProfile.objects
           .filter(status=CounselorProfile.STATUS_PENDING)
           .select_related("user")[:limit])
-    # ⚠ `id` is the CounselorProfile pk, which is what
+    # Note: `id` is the CounselorProfile pk, which is what
     # /counseling/admin/applications/<id>/action/ takes — NOT the User pk.
     # Unlike the teacher endpoint there is no UUID/int mismatch to save a
     # mix-up here, so a wrong id would action a real but different applicant.

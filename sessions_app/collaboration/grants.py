@@ -14,26 +14,26 @@ whose central claim — *simultaneous grants, one winner* — is the thing the
 harness exists to prove. Crypto on top of an unproven machine would be the
 wrong order.
 
-Four properties are load-bearing, and all four are easy to lose in a later
+Four properties are essential, and all four are easy to lose in a later
 refactor:
 
-🔴 **The device row is locked before the grant row, always.** Two orders
+Note: **The device row is locked before the grant row, always.** Two orders
 deadlock. ``_lock_grant`` peeks at ``device_id`` without a lock, takes the
 device, and only then takes the grant — so every path through this module
 acquires the two in the same order as ``request_control``'s insert.
 
-🔴 **Expiry is applied lazily, under the lock, before every transition.**
+Note: **Expiry is applied lazily, under the lock, before every transition.**
 Nothing may infer "this is expired" from a clock comparison in an index or a
 serializer. ``database-specification.md`` is explicit that the partial unique
 index carries no ``NOW()``: a deadline that has passed is not a state until
 some transaction has written it down. A late cleanup job must change nothing.
 
-🔴 **Audit is written in the same transaction as the transition; the
+Note: **Audit is written in the same transaction as the transition; the
 notification is published only after commit.** A rolled-back transition that
 had already told a browser "you have control" is the worst failure this
 feature can produce.
 
-🔴 **``expected_version`` is mandatory on every actor-driven transition,
+Note: **``expected_version`` is mandatory on every actor-driven transition,
 except a stop.** The contract says of terminate: *"if version stale still
 revoke current resource after auth (stop wins)"*. Stop beats consistency;
 nothing else does.
@@ -473,7 +473,7 @@ def _sweep_device(device):
 def _sweeps_expiry(fn):
     """Run the expiry sweep *before* the decorated transaction opens.
 
-    🔴 **This is not a tidiness wrapper; it fixes a real defect.** The
+    Note: **This is not a tidiness wrapper; it fixes a real defect.** The
     obvious implementation calls ``expire_if_due`` inside the same atomic
     block as the work. But most callers that find an elapsed grant then
     *refuse* — 410 expired, 409 busy — and a refusal rolls the transaction
@@ -488,7 +488,7 @@ def _sweeps_expiry(fn):
     the post-condition rather than just the exception — the expiry raised the
     right 410 and still left the wrong row behind.
 
-    🔴 Consequence for callers: these functions must **not** be invoked
+    Note: Consequence for callers: these functions must **not** be invoked
     inside an outer ``atomic`` block, or the sweep rejoins that transaction
     and the defect returns. ``terminate_for_binding`` and
     ``terminate_for_device`` are written accordingly.
@@ -660,7 +660,7 @@ def _request_control_locked(*, principal, session, device, target_user, caps,
 def decide(public_id, *, principal, allow, capabilities, expected_version):
     """``requested -> approved|declined``, decided by the target's browser.
 
-    🔴 **A browser decision never mints native authority.** Approving locks
+    Note: **A browser decision never mints native authority.** Approving locks
     the device and reserves the one-live-grant slot, and that is all: the
     companion still has to show a physical consent dialog and call
     ``activate``. The protocol says it twice — *"approved is not a permission
@@ -847,7 +847,7 @@ def activate(public_id, *, device, consent_nonce, expected_version,
 def _capture_binding(grant, generation):
     """The live capture this activation is for, read from the host binding itself.
 
-    🔴 The activation ticket must describe the capture the owner is actually sharing, or the
+    Note: The activation ticket must describe the capture the owner is actually sharing, or the
     companion cannot tell whether a ticket is for *its* capture: it compares the track, the
     display and its own identity and refuses on any difference. Before this, nothing ever
     wrote those onto the grant, so every real ticket carried `null`/empty values and every
@@ -988,7 +988,7 @@ def terminate(public_id, *, reason, expected_version=None, actor_user=None,
               actor_device=None, moderator=False):
     """Any nonterminal state -> ``revoked`` / ``completed`` / ``failed``.
 
-    🔴 **Stop wins.** A stale ``expected_version`` is *not* a refusal here —
+    Note: **Stop wins.** A stale ``expected_version`` is *not* a refusal here —
     the contract says so explicitly: *"if version stale still revoke current
     resource after auth (stop wins)"*. Authorization is still checked; only
     the optimistic-concurrency check is waived, because the alternative is a
@@ -1016,7 +1016,7 @@ def terminate(public_id, *, reason, expected_version=None, actor_user=None,
 
     target = _REASON_TO_STATE[reason]
     if grant.status not in TRANSITIONS[target]:
-        # 🔴 The protocol reserves `failed` for approved/active/paused —
+        # Note: The protocol reserves `failed` for approved/active/paused —
         # "disconnect, SID change, capture loss, crash or protocol
         # violation" are all things that happen to a grant that had already
         # been approved. A grant still at `requested` when its capture

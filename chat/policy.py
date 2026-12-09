@@ -30,7 +30,7 @@ Three related, independent decisions live here:
      chat/views.py's StartDirectView as a check-then-create, the same shape
      CourseRoomView already uses with can_join_course_room.
 
-  3. POSTING INTO AN EXISTING CONVERSATION — can_post(conversation, kind,
+  3. Posting into an existing conversation — can_post(conversation, kind,
      obj). A structural gate — frozen conversation, read-only broadcast —
      wired into services.post_message_checked() BEFORE moderation and
      blocking. This is NOT a membership check (the Participant row already

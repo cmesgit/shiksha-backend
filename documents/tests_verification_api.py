@@ -76,7 +76,7 @@ class VerificationApiTestCase(TestCase):
 class FeatureGateTest(VerificationApiTestCase):
     """While the flag is off there must be nothing here at all.
 
-    ⚠ 404, not 403. A 403 confirms the endpoint exists to anyone who probes
+    Note: 404, not 403. A 403 confirms the endpoint exists to anyone who probes
     for it, which is information about an unreleased feature. The flag is a
     real gate, not a UI preference.
     """
@@ -226,7 +226,7 @@ class ReviewApiTest(VerificationApiTestCase):
 
 class SpecializationApiTest(VerificationApiTestCase):
     def test_requesting_a_subject_creates_a_pending_row_not_a_grant(self):
-        """⚠ THE POINT. If this confirmed on creation, anyone could make
+        """Note: THE POINT. If this confirmed on creation, anyone could make
         themselves a specialist in anything by typing it into a box."""
         res = _client(_user("spec1")).post(
             f"{BASE}/specializations/",
@@ -271,7 +271,7 @@ class SpecializationApiTest(VerificationApiTestCase):
 
 class MyUploadsApiTest(VerificationApiTestCase):
     def test_the_uploader_sees_the_real_state_and_the_note(self):
-        """⚠ The PUBLIC sees "Unverified" for a set with changes requested —
+        """Note: The PUBLIC sees "Unverified" for a set with changes requested —
         that is the design's rule. The UPLOADER has to see the truth, or the
         My uploads tab cannot tell them what to fix."""
         doc = self._set("Physics")
@@ -306,7 +306,7 @@ class AdminApiTest(VerificationApiTestCase):
                 f"{BASE}/admin/settings/").status_code, 404)
 
     def test_is_staff_alone_is_not_enough(self):
-        """⚠ THE POINT. Content editors carry is_staff so they can use the
+        """Note: THE POINT. Content editors carry is_staff so they can use the
         Django admin for CMS work. Letting that double as the verification
         admin bar would hand every editor the switch that decides what the
         whole library counts as checked."""
@@ -322,7 +322,7 @@ class AdminApiTest(VerificationApiTestCase):
         self.assertEqual(VerificationSettings.load().confirmations_needed, 5)
 
     def test_the_summary_is_derived_from_the_settings(self):
-        """⚠ THE POINT of computing it server-side. A hardcoded copy keeps
+        """Note: THE POINT of computing it server-side. A hardcoded copy keeps
         saying "7 days" after someone sets it to 3, and an admin reading the
         box they were given to understand their own configuration would be
         misled by it."""
@@ -368,7 +368,7 @@ class AdminApiTest(VerificationApiTestCase):
             _client(requester).get(f"{BASE}/queue/").json()["count"], 0)
 
     def test_resuming_forgives_the_missed_invites(self):
-        """⚠ Without this the reviewer is paused again by the very next
+        """Note: Without this the reviewer is paused again by the very next
         expiry and the admin's Resume button looks broken."""
         spec = SubjectSpecialization.objects.create(
             user=_user("admres"), subject="Physics",
@@ -416,7 +416,7 @@ class AdminApiTest(VerificationApiTestCase):
         self.assertEqual(len(row["change_requests"]), 2)
 
     def test_restoring_a_hidden_set_actually_unhides_it(self):
-        """⚠ A restore that left the change requests counting would be undone
+        """Note: A restore that left the change requests counting would be undone
         by the next recount — the set would go straight back to hidden and the
         button would look like it did nothing."""
         doc = self._set("Physics")
@@ -488,7 +488,7 @@ class LibraryVisibilityTest(VerificationApiTestCase):
         return [d["title"] for d in res.json()["results"]]
 
     def test_the_badge_reaches_the_card(self):
-        """⚠ The hand-rolled-dict trap. The model has carried
+        """Note: The hand-rolled-dict trap. The model has carried
         verification_status since Phase 2; until it was named in
         DocumentCardSerializer.Meta.fields no screen could see it."""
         self._set("Physics", title="Badged")
@@ -498,7 +498,7 @@ class LibraryVisibilityTest(VerificationApiTestCase):
         self.assertEqual(card["verification"]["label"], "0 of 3 confirmations")
 
     def test_the_badge_is_absent_while_the_flag_is_off(self):
-        """⚠ None, NOT "unverified". Those are different claims: one says
+        """Note: None, NOT "unverified". Those are different claims: one says
         nothing has checked this, the other says checking does not exist here
         yet. Shipping an amber pill onto every document in the library the day
         before launch would be the second dressed as the first."""
@@ -545,7 +545,7 @@ class LibraryVisibilityTest(VerificationApiTestCase):
         self.assertNotIn("Hidden one", self._titles())
 
     def test_but_its_owner_can_still_see_it(self):
-        """⚠ THE POINT. An upload that silently vanishes gives its owner no
+        """Note: THE POINT. An upload that silently vanishes gives its owner no
         route to the reviewer's note explaining how to fix it."""
         doc = self._set("Physics", title="Hidden mine")
         for i in range(2):
@@ -687,7 +687,7 @@ class SetUploadTest(VerificationApiTestCase):
             Document.objects.get(pk=res.json()["id"]).files.count(), 1)
 
     def test_a_disguised_file_is_refused_by_name(self):
-        """⚠ "This file's content doesn't match its extension" is useless
+        """Note: "This file's content doesn't match its extension" is useless
         when eleven files were submitted at once."""
         res = _client(self.owner).post(self.URL, {
             "title": "Sneaky",
@@ -752,7 +752,7 @@ class SetUploadTest(VerificationApiTestCase):
 
 
 class EngineWiringTest(VerificationApiTestCase):
-    """⚠ THE POINT OF THIS CLASS.
+    """Note: The point of this class.
 
     `invite_reviewers`, `expire_stale_invites`, `sync_teacher_specializations`
     and `bump_version` were all written, unit-tested and **never called**. Six
@@ -815,7 +815,7 @@ class EngineWiringTest(VerificationApiTestCase):
         self.assertEqual(VerificationInvite.objects.count(), 0)
 
     def test_an_upload_still_succeeds_if_matching_blows_up(self):
-        """⚠ Nobody should lose an upload because the matching query raised."""
+        """Note: Nobody should lose an upload because the matching query raised."""
         from unittest.mock import patch
         self._specialist("wire6", "Physics")
         with patch("documents.verification.invite_reviewers",
@@ -857,7 +857,7 @@ class EngineWiringTest(VerificationApiTestCase):
         self.assertEqual(send_verification_reminders()["reminded"], 0)
 
     def test_marking_notifications_read_does_not_forge_a_reminder(self):
-        """⚠ THE POINT. "Mark all as read" used to stamp `reminder_sent_at`,
+        """Note: THE POINT. "Mark all as read" used to stamp `reminder_sent_at`,
         which the queue row renders as "· reminder sent". Clicking it made the
         UI claim a reminder had been sent that never was — and suppressed the
         real one the sweep would have sent."""
@@ -890,7 +890,7 @@ class EngineWiringTest(VerificationApiTestCase):
                 source=SpecializationSource.TEACHER).exists())
 
     def test_an_assignment_with_no_teacher_confirms_nobody(self):
-        """⚠ TeachingAssignment.teacher is SET_NULL and prod carries ACTIVE
+        """Note: TeachingAssignment.teacher is SET_NULL and prod carries ACTIVE
         PRIMARY rows with nobody in them."""
         from courses.models import Course, Subject, TeachingAssignment
         course = Course.objects.create(title="Class 9", slug="class-9-wire")
@@ -918,7 +918,7 @@ class EngineWiringTest(VerificationApiTestCase):
 
 
 class NewVersionTest(VerificationApiTestCase):
-    """⚠ `bump_version()` was reachable only from the admin restore action.
+    """Note: `bump_version()` was reachable only from the admin restore action.
     The member-facing "Upload a new version" button navigated to the generic
     upload form, which created a SECOND, SEPARATE document — leaving the
     rejected set frozen forever with nobody able to act on it."""
@@ -1019,7 +1019,7 @@ class BrowsePanelTest(VerificationApiTestCase):
             self.assertIn(expected, names)
 
     def test_counts_are_of_documents_not_of_tag_rows(self):
-        """⚠ THE POINT. A set tagged under two branches of the SAME subject
+        """Note: THE POINT. A set tagged under two branches of the SAME subject
         is one document. Counting tag rows would show it twice on a chip
         people use to decide whether a branch is worth opening."""
         doc = Document.objects.create(owner=self.owner, title="Two branches")
@@ -1053,7 +1053,7 @@ class BrowsePanelTest(VerificationApiTestCase):
         return next(f for f in groups if f["field"] == name)["count"]
 
     def test_a_chip_counts_only_what_the_search_would_return(self):
-        """⚠ THE POINT. The chip counts used to come from /facets/, which is
+        """Note: THE POINT. The chip counts used to come from /facets/, which is
         fetched once with no parameters, so they described the whole library
         no matter what was searched. Searching "physics" with one Physics hit
         still advertised "Engineering 1", and clicking that chip landed on
@@ -1074,7 +1074,7 @@ class BrowsePanelTest(VerificationApiTestCase):
         self.assertEqual(rows["count"], 0)
 
     def test_a_chip_count_ignores_the_field_selection_itself(self):
-        """⚠ Scoping by the field filter too would collapse every OTHER chip
+        """Note: Scoping by the field filter too would collapse every OTHER chip
         to zero the moment one was picked, so you could never see where else
         your search lands or switch to it — a one-way door. The selection is
         the thing being chosen, so it is excluded; the other filters are not.
@@ -1098,7 +1098,7 @@ class BrowsePanelTest(VerificationApiTestCase):
         self.assertEqual(eng["count"], 1)
 
     def test_either_tag_path_finds_a_multi_tagged_set(self):
-        """⚠ The whole reason tags are a table. A set tagged under Civil
+        """Note: The whole reason tags are a table. A set tagged under Civil
         Engineering AND Sociology must appear under both."""
         self._set("Civil Engineering", "Sociology", title="Dams")
         for field in ("Engineering", "Social Sciences"):

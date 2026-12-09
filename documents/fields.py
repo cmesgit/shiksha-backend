@@ -10,7 +10,7 @@ static map. A field is not something an uploader invents — there are a handful
 of them and they order the browse panel. Subjects and branches *are* invented
 by uploaders, with no approval, and those keep coming from live data.
 
-⚠ The design's own browse panel showed six fields (Engineering, Social
+Note: The design's own browse panel showed six fields (Engineering, Social
 Sciences, Sciences, Humanities, Commerce, Exam Prep), but that was its sample
 data, drawn from eight sample documents. The real catalogue has 39 subjects and
 three of them fit none of the six. Rather than file Nursing under "Sciences" or
@@ -48,7 +48,7 @@ FIELD_ORDER = [
 # dropping it out of the field row.
 #
 # Two placements are fixed by the design itself, not chosen here: the design's
-# browse panel listed Computer Science under "SUBJECT IN ENGINEERING", and its
+# browse panel listed Computer Science under "subject in engineering", and its
 # sample tag path read "Social Sciences › Sociology › Rural sociology".
 SUBJECT_FIELDS = {
     # Engineering

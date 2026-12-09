@@ -86,7 +86,7 @@ def session_ref_for(session):
     this keeps the pre-grant path reading the same shape from the same
     source of truth.
 
-    🔴 Derived from the instance, never asserted by the caller. A gate that
+    Note: Derived from the instance, never asserted by the caller. A gate that
     is *told* its room's kind can be told the wrong one — and OD-03 refuses
     based on exactly that value. An unrecognised type yields ``kind: None``,
     which `session_policy` reads as broadcast and therefore blocks, matching

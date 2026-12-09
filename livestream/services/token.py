@@ -89,7 +89,7 @@ def generate_livekit_token(
                        getattr(learner_profile, "id", None))
     )
 
-    # ✅ display name
+    # Display name
     if display_name is None:
         profile = getattr(user, "profile", None)
         if profile and getattr(profile, "full_name", None):
@@ -99,7 +99,7 @@ def generate_livekit_token(
 
     token.with_name(display_name)
 
-    # ✅ metadata (role info)
+    # Metadata (role info)
     token.with_metadata(json.dumps({
         "role": ("spectator" if spectator
                  else "presenter" if is_teacher else "viewer"),
@@ -107,16 +107,16 @@ def generate_livekit_token(
         "user_id": str(user.id),
     }, default=str))
 
-    # ✅ TTL
+    # TTL
     token.with_ttl(timedelta(hours=2))
 
-    # ✅ room
+    # room
     room_name = getattr(session, "room_name", None)
     if not room_name:
         raise ValueError("Session has no room_name")
 
     if spectator:
-        # 👁 SPECTATOR (admin quality monitoring) — subscribe only.
+        # SPECTATOR (admin quality monitoring) — subscribe only.
         #
         # The first grant in this codebase with can_publish=False. Every other
         # shape can publish at least a microphone, so an admin dropped into a
@@ -137,7 +137,7 @@ def generate_livekit_token(
             hidden=True,
         )
     elif is_teacher:
-        # 🎤 PRESENTER (creator only)
+        # PRESENTER (creator only)
         grants = VideoGrants(
             room_join=True,
             room=room_name,
@@ -146,7 +146,7 @@ def generate_livekit_token(
             can_subscribe=True,
         )
     else:
-        # 👀 VIEWER (students + other teachers)
+        # VIEWER (students + other teachers)
         #
         # can_publish=True is for the MICROPHONE only — can_publish_sources
         # below means a student cannot publish video at all, whatever the
@@ -161,10 +161,10 @@ def generate_livekit_token(
         grants = VideoGrants(
             room_join=True,
             room=room_name,
-            can_publish=True,         # ✅ mic allowed (see above)
-            can_publish_data=True,    # ✅ allows raise hand + chat
+            can_publish=True,         # mic allowed (see above)
+            can_publish_data=True,    # allows raise hand + chat
             can_subscribe=True,
-            can_publish_sources=["microphone"],  # 🎤 mic only, no camera/screen
+            can_publish_sources=["microphone"],  # mic only, no camera/screen
         )
 
     token.with_grants(grants)

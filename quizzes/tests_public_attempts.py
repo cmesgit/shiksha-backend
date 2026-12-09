@@ -129,7 +129,7 @@ class BlankAnswerTest(AttemptTestCase):
 
 
 class ReviewIsGatedTest(AttemptTestCase):
-    """⚠ The review carries the answer key."""
+    """Note: The review carries the answer key."""
 
     def test_the_review_409s_before_submission(self):
         attempt_id, _ = self.start()
@@ -163,7 +163,7 @@ class ReviewIsGatedTest(AttemptTestCase):
 
 
 class OwnershipTest(AttemptTestCase):
-    """⚠ Auth here is cookie-JWT (accounts.authentication.CookieJWTAuthentication),
+    """Note: Auth here is cookie-JWT (accounts.authentication.CookieJWTAuthentication),
     NOT Django sessions — `force_login` leaves request.user anonymous and the
     attempt silently records account=None, which makes these tests pass for
     the wrong reason. Use APIClient.force_authenticate, as quizzes/tests.py
@@ -220,7 +220,7 @@ class OwnershipTest(AttemptTestCase):
 
 
 class SnapshotTest(AttemptTestCase):
-    """⚠ Why starting an attempt is a POST."""
+    """Note: Why starting an attempt is a POST."""
 
     def test_the_review_shows_the_questions_served_not_the_sets_current_ones(self):
         attempt_id, started = self.start()

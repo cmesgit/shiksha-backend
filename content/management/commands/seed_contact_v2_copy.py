@@ -5,7 +5,7 @@
 #
 # Moves the `contact_hero` CMS section onto the redesigned /contact copy.
 #
-# WHY THIS EXISTS
+# Why this exists
 #
 # The redesigned Contact page (design handoff "ShikshaContact.html") is wired to
 # the same `contact_hero` block and `contact_card` list items the page it

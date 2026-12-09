@@ -197,7 +197,7 @@ class ContentStudioFeatureFlagTest(TestCase):
 class PublicQuizHubFeatureFlagTest(TestCase):
     """design_handoff_public_quiz_hub — the flag, after Phase 9.
 
-    ⚠ THIS CONTRACT INVERTED IN PHASE 9. Through Phases 0–8 the flag shipped
+    Note: This contract inverted in phase 9. Through Phases 0–8 the flag shipped
     OFF and this class asserted that, so a half-built hub could not reach a
     visitor mid-rebuild. The hub has now shipped, migration 0012 flips the
     default to True, and the flag's job changed from launch gate to KILL
@@ -263,7 +263,7 @@ class PublicQuizHubFeatureFlagTest(TestCase):
         self.assertTrue(flags["public_quiz_hub_enabled"])
 
     def test_the_phase_9_migration_flips_a_row_that_already_exists(self):
-        """⚠ THE POINT OF THIS TEST. Changing a model default only affects
+        """Note: The point of this test. Changing a model default only affects
         rows CREATED afterwards, and GlobalSettings is a singleton whose row
         already exists on dev and prod holding False. Without the data step in
         migration 0012, "the default is now True" would be true of a fresh
@@ -300,7 +300,7 @@ class LiveTickerFeatureFlagTest(TestCase):
     slots checks it, and the rollout phase flips the default. Pinned here so a
     later phase cannot quietly ship a half-built ticker on by default.
 
-    ⚠ This is the FIRST flag to be published both authenticated (feature_flags
+    Note: This is the FIRST flag to be published both authenticated (feature_flags
     on /accounts/me/) and anonymous (/api/public-config/). It has to be: the
     Auth · login and Auth · signup slots render before anyone has logged in.
     Both halves are asserted below, because dropping either one is a silent
@@ -316,7 +316,7 @@ class LiveTickerFeatureFlagTest(TestCase):
         return c
 
     def test_is_on_by_default_since_phase_9(self):
-        """⚠ THIS CONTRACT INVERTED IN PHASE 9 (migration 0015). Through
+        """Note: This contract inverted in phase 9 (migration 0015). Through
         Phases 0–8 the flag shipped OFF as a launch gate; now all eight slots
         have shipped and it is a KILL SWITCH. Turning it off renders no
         ticker anywhere and leaves the navbar strip exactly as it was."""
@@ -370,7 +370,7 @@ class LiveTickerFeatureFlagTest(TestCase):
         self.assertTrue(flags["live_ticker_enabled"])
 
     def test_the_phase_9_migration_flips_a_row_that_already_exists(self):
-        """⚠ THE POINT. Changing a model default only affects rows CREATED
+        """Note: THE POINT. Changing a model default only affects rows CREATED
         afterwards, and GlobalSettings is a singleton whose row already exists
         on dev and prod holding False. Without the data step in 0015, "the
         default is now True" would be true of a fresh database and of nothing
@@ -387,7 +387,7 @@ class LiveTickerFeatureFlagTest(TestCase):
         self.assertTrue(GlobalSettings.objects.get(pk=1).live_ticker_enabled)
 
     def test_an_anonymous_visitor_can_read_it(self):
-        """⚠ THE POINT OF THIS TEST. feature_flags requires a login, and two of
+        """Note: The point of this test. feature_flags requires a login, and two of
         the eight slots are the login and signup screens themselves. If this
         flag were authenticated-only, those two slots would be ungated for
         every visitor who can actually see them — the gate would appear to work
@@ -484,7 +484,7 @@ class AdmissionAbroadFlagTest(TestCase):
         return APIClient()
 
     def test_it_ships_off(self):
-        """⚠ Ships OFF deliberately. The screen's data is cited and dated, but
+        """Note: Ships OFF deliberately. The screen's data is cited and dated, but
         the study-abroad content around it is not finished — the country
         guides still need a human pass and the source names live immigration
         instruments with no date stamp. Defaulting ON would publish that."""
@@ -542,7 +542,7 @@ class ExploreVerificationFeatureFlagTest(TestCase):
     verification surface and endpoint checks it. Pinned here so a later phase
     cannot quietly ship a half-built review queue on by default.
 
-    ⚠ Published BOTH authenticated (feature_flags on /accounts/me/) and
+    Note: Published BOTH authenticated (feature_flags on /accounts/me/) and
     anonymous (/api/public-config/), and both halves are asserted below,
     because dropping either one fails on exactly one audience and looks fine
     on the other. The Explore library is browsable by guests, who see the
@@ -614,7 +614,7 @@ class ExploreVerificationFeatureFlagTest(TestCase):
         self.assertFalse(flags["explore_verification_enabled"])
 
     def test_an_anonymous_visitor_can_read_it(self):
-        """⚠ THE POINT OF THIS TEST. feature_flags requires a login, but the
+        """Note: The point of this test. feature_flags requires a login, but the
         Explore library is public and the badge is on every card a guest sees.
         Authenticated-only delivery would gate the signed-in surfaces, pass
         every test written against them, and leave the badge ungated for

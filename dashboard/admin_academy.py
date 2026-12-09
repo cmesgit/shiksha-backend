@@ -1,6 +1,6 @@
 """The admin console's view of academy content, and the pickers to add to it.
 
-WHY THIS EXISTS
+Why this exists
   Everything a student is given in the academy — study material, assignments,
   quizzes, recordings — could only ever be created from the teacher dashboard,
   by a teacher who holds an active TeachingAssignment on the subject. An admin
@@ -18,7 +18,7 @@ WHY THIS EXISTS
   academy content, and the option tree needed to file a new piece of it under
   a real teacher.
 
-THE OWNERSHIP RULE — an admin files content UNDER A TEACHER, never under
+The ownership rule — an admin files content UNDER A TEACHER, never under
 themselves
   Academy content is reached through teaching staff on every screen that
   displays it: a teacher's lists scope by TeachingAssignment, and the edit and
@@ -37,7 +37,7 @@ themselves
   subject's staffing, so the console can say "assign a teacher first" instead
   of offering a form that can only 400.
 
-WHAT IS NOT HERE
+What is not here
   Quizzes and recordings are readable in the list but not creatable from the
   console.
 

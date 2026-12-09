@@ -7,7 +7,7 @@ Three fields. No role, no teacher_type, no profiles[]. Everyone who registers
 is a learner; teaching is a capability added later from inside the product
 (see design_handoff_account_model/BUILD_GUIDE.md, Phase 2).
 
-WHY THIS EXISTS ALONGSIDE SignupView
+Why this exists alongside SignupView
 ────────────────────────────────────
 `SignupSerializer` carries eight branching cases, and six of them exist only
 because signup can be re-entered by an account that already exists — they

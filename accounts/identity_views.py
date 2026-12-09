@@ -4,7 +4,7 @@ accounts/identity_views.py  ·  Adding a teacher identity from inside the app
     GET  /api/accounts/identities/teacher/   → what this account holds / can add
     POST /api/accounts/identities/teacher/   { track, expert_profile?, faculty_profile? }
 
-WHY THIS REPLACES SIGNUP CASES 3–6
+Why this replaces signup cases 3–6
 ──────────────────────────────────
 `SignupSerializer` handles "an existing account wants another identity" by
 re-entering signup and re-proving the account password as ownership proof.
@@ -16,7 +16,7 @@ password to collect. The person is signed in, on a screen inside the product,
 choosing to start teaching. That is the whole difference, and it deletes the
 branches.
 
-REUSING THE PROVISIONING HELPERS
+Reusing the provisioning helpers
 ────────────────────────────────
 `_setup_teacher` / `_add_teacher_track` and the `_provision_expert` /
 `_provision_faculty` pair they call are methods on `SignupSerializer`, but
@@ -26,7 +26,7 @@ duplicating roughly 150 lines of ExpertProfile/faculty-field provisioning is
 exactly how signup and add-identity would drift apart. When Phase 8 retires
 the serializer, these helpers move here rather than being deleted.
 
-WHAT IS STILL ASYMMETRIC, AND SHOULD BE
+What is still asymmetric, and should be
 ───────────────────────────────────────
 Skill applications auto-approve; academy applications land PENDING for admin
 review. That is employment versus a marketplace listing and is intentional.

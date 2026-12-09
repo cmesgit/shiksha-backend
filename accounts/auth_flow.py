@@ -434,7 +434,7 @@ def issue_login_session(user, request):
     link (`VerifyEmailView`) so the two cannot drift on the selection rule,
     the `sid`, or the response body.
 
-    LAND WHERE YOU LEFT OFF (Phase 5)
+    Land where you left off (Phase 5)
     ─────────────────────────────────
     This used to send anyone with a teacher identity to the profile picker,
     even an account with ONE learner profile and ONE approved track — because
@@ -622,7 +622,7 @@ class TeacherContextView(APIView):
     bomb"), and its `auth_api.dart` now omits the field entirely unless the
     server has already answered `bad_pin`.
 
-    ⚠ The two web dashboards were in the SAME position and nobody had
+    Note: The two web dashboards were in the SAME position and nobody had
     noticed — the warning named only the phone. `shiksha-student-dashboard`
     and `shiksha-teacher-dashboard` both posted `{password, track}` from
     `AuthContext.enterTeacherMode` with no `bad_pin` branch, so the first

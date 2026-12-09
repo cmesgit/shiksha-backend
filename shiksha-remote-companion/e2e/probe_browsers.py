@@ -95,7 +95,7 @@ async def main():
     hb = await th(owner.post, f"/bindings/{ob_id}/heartbeat/", {"participant_sid": o_sid})
     check(hb.status_code in (200, 204), "owner binding heartbeat accepted", show(hb))
 
-    # 🔴 The negative that makes the positives mean something: a SID the caller
+    # Note: The negative that makes the positives mean something: a SID the caller
     # does not actually hold must be refused, or the check above proves nothing.
     bad = await th(ctrl.post, "/bindings/", {"session": ref, "participant_sid": "PA_invented"})
     check(bad.status_code >= 400, "an invented participant_sid is refused", show(bad))

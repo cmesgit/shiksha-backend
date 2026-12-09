@@ -1,6 +1,6 @@
 """AdminApplicationActionView — the approve/reject/suspend/relist guard.
 
-WHAT BROKE, AND WHY THESE TESTS EXIST
+What broke, and why these tests exist
 -------------------------------------
 The view used to do a bare `get_object_or_404(...)` with no status filter and
 no row lock, then apply whatever action it was handed. Three live consequences:
@@ -22,7 +22,7 @@ guard is deliberately PER ACTION, not a blanket "must be pending" — `relist`
 on an already-approved profile is legitimate, so a blanket rule would have
 broken it. The table is `AdminApplicationActionView.LEGAL_FROM`.
 
-⚠ ON WHAT THESE TESTS CAN AND CANNOT PROVE
+Note: On what these tests can and cannot prove
 These drive the double-click SEQUENTIALLY, which is what the guard is for and
 what the bug report described. They do NOT prove the row lock, because the
 test settings run on SQLite where `select_for_update()` is a documented no-op.

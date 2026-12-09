@@ -50,7 +50,7 @@
 #   would put a different picture on the catalog and leave the two surfaces
 #   disagreeing again — the exact thing this command exists to end.
 #
-# ⚠ `Course.thumbnail` is a ProcessedImageField (ResizeToFill 1200x675, WEBP).
+# Note: `Course.thumbnail` is a ProcessedImageField (ResizeToFill 1200x675, WEBP).
 # The processing runs in the field's `pre_save`, which only fires for an
 # UNCOMMITTED file — i.e. when you ASSIGN to the attribute and then save the
 # model. Calling `course.thumbnail.save(...)` writes the raw bytes straight to

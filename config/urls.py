@@ -54,7 +54,7 @@ urlpatterns = [
     path("api/notifications/", include("notifications.urls")),
     # Push device registration — POST /api/push/devices/ with
     # {registration_id, type: "android"|"ios"}. `FCMDeviceAuthorizedViewSet`
-    # (as opposed to FCMDeviceViewSet) is the load-bearing choice: it forces
+    # (as opposed to FCMDeviceViewSet) is the key choice: it forces
     # IsAuthenticated and binds the row to request.user, so a device can only
     # ever be registered against the caller's own account. The unauthorized
     # variant would let anyone attach a token to any user id and receive that

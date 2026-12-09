@@ -5,7 +5,7 @@ open one(s). LiveSessionAttendance is kept in sync as a rollup (first join,
 last leave, total watch seconds) so existing readers keep working while
 reconnect history stays fully recoverable in the interval rows.
 
-⚠️ SCOPED PER LEARNER PROFILE, not per account.
+Note: Scoped per learner profile, not per account.
 
 One email is one account holding many LearnerProfiles — a parent and their
 children. Everything here used to key on `user` alone, so two siblings

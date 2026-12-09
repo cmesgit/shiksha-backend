@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/chat/views.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/chat/views.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/chat/views.py
 """
 chat/views.py — REST endpoints for the Communication Center.

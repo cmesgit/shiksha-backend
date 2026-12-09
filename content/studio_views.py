@@ -380,12 +380,12 @@ class StudioSearchView(APIView):
 
 # ── Competitive exam readiness ────────────────────────────────────
 #
-# ⚠ An exam is a COURSE, not a board. Two representations exist:
+# Note: An exam is a COURSE, not a board. Two representations exist:
 # `Course.kind="COACHING"` + a CourseCategory whose group is "competitive"
 # (real), and `Board.board_type=COMPETITIVE` (zero rows, dead capability).
 # This builds on the first.
 #
-# ⚠ The competitive check is `content.admin_serializers._is_competitive`,
+# Note: The competitive check is `content.admin_serializers._is_competitive`,
 # reused rather than reimplemented. It tests BOTH signals because they can
 # disagree — `create_competitive_courses` skips the category link with a
 # warning when categories were never seeded, yielding a COACHING course with
@@ -484,7 +484,7 @@ class ExamReadinessView(APIView):
             material_count = materials_by_course.get(course.id, 0)
             quiz_count = quizzes_by_course.get(course.id, 0)
 
-            # ⚠ A DRAFT or ARCHIVED course is not in the navbar, whatever its
+            # Note: A DRAFT or ARCHIVED course is not in the navbar, whatever its
             # kind says. Prod carries two such rows ("hy", a stray "NEET"), and
             # counting them as live made the screen claim nine exams were
             # published when seven were. Reporting it beats deleting the rows:
@@ -503,7 +503,7 @@ class ExamReadinessView(APIView):
             # Derived server-side, never stored: a stored flag would drift the
             # moment someone added a subject through the course editor.
             #
-            # ⚠ "Published but empty" and "Coming soon" are DIFFERENT THINGS and
+            # Note: "Published but empty" and "Coming soon" are DIFFERENT THINGS and
             # this used to conflate them:
             #
             #     state = "live" if subjects and material else "coming_soon"
@@ -623,7 +623,7 @@ class ExamReadinessView(APIView):
 # (CourseCategory → Course → CourseDetail → ShowcaseCourse) lived on four
 # screens across two sections of the dashboard, in no stated order.
 #
-# ⚠ Three things make an exam that looks created but is invisible, and all
+# Note: Three things make an exam that looks created but is invisible, and all
 # three are silent. They are why this is one transactional endpoint rather
 # than a note in the docs telling someone to visit four screens:
 #
@@ -893,13 +893,13 @@ class ExamCreateView(APIView):
 
 # ── Labels: tags and course categories on one screen ──────────────
 #
-# ⚠ The SCREEN is merged, not the tables. `content.ContentTag` and
+# Note: The SCREEN is merged, not the tables. `content.ContentTag` and
 # `courses.CourseCategory` stay separate models, for two independent reasons:
 # merging them would touch the public blog filters, the navbar and the catalog
 # for a cosmetic win, and they live in different Django apps, so no single
 # migration owns both.
 #
-# ⚠ `CourseCategory.group` is load-bearing. The `competitive` group is what
+# Note: `CourseCategory.group` is essential. The `competitive` group is what
 # puts the seven competitive exams in the navbar and on /courses. Merging or
 # deleting one silently un-lists every exam, so both operations guard on it.
 
@@ -1107,7 +1107,7 @@ class LabelMergeView(APIView):
                 affair.tags.remove(source)
                 moved += 1
         else:
-            # ⚠ Merging across groups would move a course out of the group its
+            # Note: Merging across groups would move a course out of the group its
             # discovery depends on — most sharply for `competitive`, which is
             # what lists the seven exams at all.
             if source.group != target.group:
@@ -1432,7 +1432,7 @@ class MediaListView(APIView):
     point of the screen: before this, nobody could tell where a picture was
     used, or whether deleting it would blank a live page.
 
-    ⚠ This does NOT replace ``admin/editor-images``. That route still resolves
+    Note: This does NOT replace ``admin/editor-images``. That route still resolves
     and the blog block editor still uploads through it — they are two views
     over one ``ContentImage`` table, not two libraries.
     """
@@ -1982,7 +1982,7 @@ class PagePublishView(APIView):
 # ─────────────────────────────────────────────────────────────────────
 # Navbar mega-menu curation (courses.NavMenuLink)
 #
-# ⚠ REPLACE, PER COLUMN. A group with no active rows keeps the derived
+# Note: Replace, per column. A group with no active rows keeps the derived
 # menu; one row and the admin owns that column. See the model docstring.
 # ─────────────────────────────────────────────────────────────────────
 
@@ -2014,7 +2014,7 @@ def _derived_nav_preview():
     offer to start from it, rather than presenting an empty column whose
     only options are "leave alone" or "invent from scratch".
 
-    ⚠ Must call `derive_nav_categories()` directly, NOT read the public
+    Note: Must call `derive_nav_categories()` directly, NOT read the public
     endpoint's response. Once a column is curated, the public response's
     `tabs`/`sections` key holds the CURATED content, not the derived
     content — reading it back here would show an admin their own curation

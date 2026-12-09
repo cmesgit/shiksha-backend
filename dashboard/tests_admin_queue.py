@@ -103,7 +103,7 @@ class AdminQueueResearchRoleTest(TestCase):
 
 
 class QuestionQueueFilterTest(TestCase):
-    """⚠ THE POINT OF THIS TEST. bank_state defaults to SUGGESTED and
+    """Note: The point of this test. bank_state defaults to SUGGESTED and
     Question.quiz went nullable with the public Quiz Hub. A count without
     quiz__isnull=False reports every standalone and bulk-imported question as
     a teacher suggestion awaiting review."""
@@ -122,7 +122,7 @@ class QuestionQueueFilterTest(TestCase):
 
 
 class AdPaymentQueueFilterTest(TestCase):
-    """⚠ PENDING is the model default and the state rejected rows are pushed
+    """Note: PENDING is the model default and the state rejected rows are pushed
     back into, so it accumulates forever and is waiting on the EXPERT. Only
     SUBMITTED is admin work."""
 
@@ -161,7 +161,7 @@ class AdPaymentQueueFilterTest(TestCase):
 
 
 class ContentQueueFilterTest(TestCase):
-    """⚠ Only REVIEW waits on an admin. PUBLISHED with a future publish_at is
+    """Note: Only REVIEW waits on an admin. PUBLISHED with a future publish_at is
     the scheduling mechanism (content/models.py:79-81), not a stuck row, and
     DRAFT waits on its author."""
 
@@ -192,14 +192,14 @@ class ContentQueueFilterTest(TestCase):
         base = _content_in_review()
         # Announcement extends StatusedContentModel, not PublishableModel: its
         # text field is `message`, it has no publish_at, and its status
-        # DEFAULTS TO PUBLISHED — so a REVIEW announcement is a deliberate act.
+        # Defaults to published — so a REVIEW announcement is a deliberate act.
         Announcement.objects.create(
             message="Notice", status=PublishStatus.REVIEW)
         self.assertEqual(_content_in_review(), base + 1)
 
 
 class ScholarshipFlagFilterTest(TestCase):
-    """⚠ "Open" is review_status == "" — an EMPTY STRING. review_status is
+    """Note: "Open" is review_status == "" — an EMPTY STRING. review_status is
     blank=True with choices only cleared/voided, so a __isnull=True filter
     returns zero for ever and the tile silently never fires."""
 
@@ -257,7 +257,7 @@ class CounterResilienceTest(TestCase):
 class RowBuilderTest(TestCase):
     """Every kind's preview rows, exercised against a REAL row.
 
-    ⚠ THE POINT OF THIS TEST. A row builder that reads a field name that does
+    Note: The point of this test. A row builder that reads a field name that does
     not exist cannot fail until there IS something in its queue — so on a
     quiet dev database all fifteen look fine, and the first one breaks on
     production the day someone applies. `_rows()` swallows the exception and
@@ -311,7 +311,7 @@ class RowBuilderTest(TestCase):
         self._check(_rows_counsellors, expect_title="Anil Bhosale")
 
     def test_content_rows_span_models_and_use_each_title_field(self):
-        """⚠ The eight reviewable CMS models do NOT share a title field —
+        """Note: The eight reviewable CMS models do NOT share a title field —
         Announcement has `message`, the home blocks have `heading`. Reading
         `.title` off all of them yields a page of "Untitled"."""
         from content.models import Announcement, BlogPost, PublishStatus
@@ -397,7 +397,7 @@ class RowPreviewContractTest(TestCase):
 class InlineActionCapabilityTest(TestCase):
     """Which kinds advertise an inline Approve/Decline.
 
-    ⚠ THE RULE IS NOT "which ones have an endpoint" — nearly all of them do.
+    Note: The rule is not "which ones have an endpoint" — nearly all of them do.
     It is "does the SERVER refuse a second click". An inline list is where two
     admins are most likely to action the same row seconds apart, so the
     endpoint has to be the thing that says no.
@@ -435,7 +435,7 @@ class InlineActionCapabilityTest(TestCase):
         refusal itself is asserted in
         counseling/tests_admin_application_action.py.
 
-        ⚠ The id must be the CounselorProfile pk, not the User pk. Both are
+        Note: The id must be the CounselorProfile pk, not the User pk. Both are
         ints here, so a mix-up would silently action a different applicant
         rather than 404ing the way the teacher row's UUID does."""
         from counseling.models import CounselorProfile
@@ -448,7 +448,7 @@ class InlineActionCapabilityTest(TestCase):
         self.assertEqual(g["items"][0]["id"], str(cp.pk))
 
     def test_teacher_is_actionable_and_rows_carry_the_profile_pk(self):
-        """⚠ The action endpoint takes the TeacherProfile pk, not the User pk.
+        """Note: The action endpoint takes the TeacherProfile pk, not the User pk.
         The User pk is a UUID, so a mix-up 404s rather than actioning the
         wrong record — but the row must still carry the right one."""
         from accounts.models import TeacherProfile

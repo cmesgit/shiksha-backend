@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/materials/models.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/materials/models.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/materials/models.py
 #
 # WHAT CHANGED vs the previous version

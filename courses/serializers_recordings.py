@@ -78,7 +78,7 @@ class SessionRecordingUpdateSerializer(ChapterTagWriteMixin,
                                        serializers.ModelSerializer):
     """PATCH a recording's metadata. Modelled on TeacherAssignmentUpdateSerializer.
 
-    THE FIELD LIST BELOW IS THE SECURITY BOUNDARY. Before this existed there
+    The field list below is the security boundary. Before this existed there
     was no update endpoint at all, so a typo in a title was only fixable
     through Django admin — but the fix must not reintroduce the hole
     CreateRecordingView had, where a raw ModelSerializer let a caller write

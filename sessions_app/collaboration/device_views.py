@@ -15,7 +15,7 @@ bug this file exists to avoid:
   a companion is not a browser and has no Origin — and they must never
   consult `request.user`.
 
-🔴 **`device_endpoint` is not `collaboration_endpoint` with bits removed.**
+Note: **`device_endpoint` is not `collaboration_endpoint` with bits removed.**
 It is a separate boundary that keeps the feature flag, the error envelope
 and `Cache-Control: no-store`, and deliberately omits the browser checks. If
 you ever find yourself adding a cookie fallback to one of these, stop: that
@@ -64,7 +64,7 @@ def device_endpoint(view):
 def _pairing_secret(request):
     """The pairing secret, from Authorization only.
 
-    🔴 Never from the URL or the body. `api-contracts.md`: *"secret in
+    Note: Never from the URL or the body. `api-contracts.md`: *"secret in
     Authorization, not URL/body logs"* — a path segment lands in every proxy
     access log, and a body lands in request-logging middleware.
     """
@@ -82,7 +82,7 @@ def _recent_auth_at(request, principal):
     created by LoginView and `last_active_at` is bumped by every token
     rotation, so `created_at` is the only field that still means *login*.
 
-    ⚠️ **This measures "signed in within 10 minutes", not "re-entered a
+    Note: **This measures "signed in within 10 minutes", not "re-entered a
     password within 10 minutes".** The platform has no step-up re-auth
     prompt, so a true re-authentication cannot be demanded yet; RC-011 owns
     the UI that would. Recorded as a known weakening of the contract row
@@ -168,7 +168,7 @@ def create_pairing(request):
         app_version=(body.get("app_version") or "")[:32],
     )
 
-    # 🔴 The only time either value exists outside the companion's memory.
+    # Note: The only time either value exists outside the companion's memory.
     return ok({
         "pairing_id": str(pairing.id),
         "device_secret": secret,
@@ -187,7 +187,7 @@ def create_pairing(request):
 def confirm_pairing(request):
     """Step 2, from a signed-in browser. Names the account; grants nothing.
 
-    🔴 This route cannot complete a pairing, and that is the T02 property:
+    Note: This route cannot complete a pairing, and that is the T02 property:
     an attacker holding a stolen browser session can reach here and still
     gets no credentials, because the companion must separately confirm
     locally and redeem a secret this response never contains.
@@ -232,7 +232,7 @@ def confirm_pairing(request):
 def poll_pairing(request, pairing_id):
     """Step 2.5. The companion waits, holding the secret.
 
-    🔴 The account is revealed **only** to a caller whose secret matches —
+    Note: The account is revealed **only** to a caller whose secret matches —
     "revealing account only after matching secret/key". A guessed pairing id
     discloses nothing, because a wrong secret is an indistinguishable 404.
     """
@@ -268,7 +268,7 @@ def finalize_pairing(request, pairing_id):
     the *same* key that started the pairing, and `local_confirm: true`
     standing for a physical action on the machine being paired.
 
-    🔴 `local_confirm` is a claim the companion makes, not something the
+    Note: `local_confirm` is a claim the companion makes, not something the
     server can verify — that is stated plainly in the threat model rather
     than dressed up. Its value is that an attacker who has the secret but no
     code execution on the desktop cannot produce it.
@@ -317,12 +317,12 @@ def finalize_pairing(request, pairing_id):
 def device_token(request):
     """Rotate a device's credentials. The device key must prove possession.
 
-    🔴 No access token here, so the proof carries **no `ath`** — there is no
+    Note: No access token here, so the proof carries **no `ath`** — there is no
     token to bind it to. The refresh token in the body is the credential;
     the DPoP proof is what stops a stolen refresh token being usable on its
     own, which is the entire point of pairing them.
 
-    🔴 Presenting a **spent** refresh token revokes the device. See
+    Note: Presenting a **spent** refresh token revokes the device. See
     `devices.rotate_credentials` — reuse is read as theft, because a replay
     and a theft are indistinguishable from here and only one of them is
     safe to assume.
@@ -373,7 +373,7 @@ def list_devices(request):
             "name": d.name,
             "platform": d.platform,
             "app_version": d.app_version,
-            # 🔴 Liveness is the Redis record, never `last_seen_at` — the
+            # Note: Liveness is the Redis record, never `last_seen_at` — the
             # column is throttled to one write per 5 minutes and would
             # report a live device as offline for most of that window.
             "online": device_svc.is_online(d.id),
@@ -390,7 +390,7 @@ def list_devices(request):
 def unlink_device(request, device_id):
     """Unlink a device, terminating its grants **before** responding.
 
-    🔴 The contract says "204; revoke bindings/grants first", and the order
+    Note: The contract says "204; revoke bindings/grants first", and the order
     is the point: returning success while a grant is still live would tell
     the owner they had stopped something they had not.
 
@@ -426,14 +426,14 @@ def unlink_device(request, device_id):
 def device_heartbeat(request):
     """Liveness and version negotiation. The first consumer of a device credential.
 
-    🔴 "must never renew a control grant implicitly". A heartbeat never
+    Note: "must never renew a control grant implicitly". A heartbeat never
     extends or refreshes authority, and a test asserts a live grant's
     `expires_at` is untouched across one. Lease renewal is RC-008's explicit
     route and must stay that way: a heartbeat is sent unconditionally by a
     background loop, so letting it extend authority would mean authority that
     never lapses while the process runs.
 
-    ⚠ It is **not** side-effect-free, and this docstring used to claim it was.
+    Note: It is **not** side-effect-free, and this docstring used to claim it was.
     Since the host-binding discovery work it calls `pending_for_device`, which
     resolves the device's live binding through `get()` — and `get()` on a
     lapsed binding calls `fail()`, terminating any grants on it and releasing

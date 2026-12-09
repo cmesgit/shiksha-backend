@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/forum/views.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/forum/views.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/forum/views.py
 #
 # WHAT CHANGED vs the previous version

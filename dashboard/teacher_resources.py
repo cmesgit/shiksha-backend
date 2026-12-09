@@ -1,6 +1,6 @@
 """One flat list of everything a teacher has to look after.
 
-WHY THIS EXISTS
+Why this exists
   A teacher's content lives in four apps behind four endpoints with four
   differently-shaped payloads:
 

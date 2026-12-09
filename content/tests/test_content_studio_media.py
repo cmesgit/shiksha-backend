@@ -214,7 +214,7 @@ class BackfillMigrationTest(MediaTestCase):
         UUID primary keys, and `Announcement.image` did not exist until 0035.
         The invariant is the UNION, not any list alone.
 
-        ⚠ The order below follows `OWNED_IMAGE_FIELDS`, not migration
+        Note: The order below follows `OWNED_IMAGE_FIELDS`, not migration
         chronology: 0037 is spliced between 0023 and 0032 because the live list
         groups the `content` fields together ahead of the cross-app `courses`
         ones. Append a new field to the end of its group and add its backfill

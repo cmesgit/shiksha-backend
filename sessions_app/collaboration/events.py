@@ -7,22 +7,22 @@
 with ``type`` in ``grant.changed`` / ``device.changed`` /
 ``host_binding.changed`` / ``transfer.changed`` / ``session.ended``.
 
-Three properties of this module are load-bearing:
+Three properties of this module are essential:
 
-🔴 **An event is not authority.** It carries an id and a version and nothing
+Note: **An event is not authority.** It carries an id and a version and nothing
 else — no tokens, no filenames, no capability lists, no grant bodies. The
 client's only correct reaction is to refetch the authorized resource over
 REST, where the real authorization check lives. "No write to frontend state
 can open native gate." Anything that would make a payload *useful on its own*
 is a bug, not a convenience.
 
-🔴 **Addressing is per binding, or per account+context — never a room.** The
+Note: **Addressing is per binding, or per account+context — never a room.** The
 contract's words are "no input, tokens, filenames or grants in broad room
 groups", and the reason is that a room group contains people who are not
 party to the thing that changed. ``publish`` therefore refuses to send an
 event that names no recipient, rather than falling back to anything wider.
 
-🔴 **A bad event type raises rather than being delivered.** A typo'd type is
+Note: **A bad event type raises rather than being delivered.** A typo'd type is
 a client that silently ignores a notification forever, which presents as "the
 UI just doesn't update sometimes" — the worst possible failure for a feature
 whose entire job is revocation latency.

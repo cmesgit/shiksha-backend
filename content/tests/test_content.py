@@ -558,7 +558,7 @@ class CmsImageValidatorTests(TestCase):
             validate_cms_image(SimpleUploadedFile("x.png", b"not an image"))
         self.assertIn("could not be read", " ".join(cm.exception.messages))
 
-    # ── Stored files are skipped, and that is load-bearing ────────────────
+    # ── Stored files are skipped, and that matters ────────────────
 
     def test_an_already_stored_file_is_skipped_entirely(self):
         """The prod outage, stated as a test.

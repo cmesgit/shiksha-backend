@@ -2,8 +2,8 @@
 
 See `docs/architecture/shiksha-remote/tasks/phase-1/RC-006.md`.
 
-🔴 **Every client here is built with `enforce_csrf_checks=True`, and that is
-load-bearing.** Django's test client sets `request._dont_enforce_csrf_checks
+Note: **Every client here is built with `enforce_csrf_checks=True`, and that is
+essential.** Django's test client sets `request._dont_enforce_csrf_checks
 = True` by default, and `CsrfViewMiddleware.process_view` short-circuits on
 that flag — so with a default client the CSRF check this task exists to add
 *always passes*, and a test asserting "missing CSRF is rejected" passes
@@ -53,7 +53,7 @@ EVIL_ORIGIN = EVIL_PREFIX_ORIGIN
 BASE = "/api/sessions/collaboration/v1"
 
 
-# 🔴 CSRF_TRUSTED_ORIGINS must contain every collaboration origin.
+# Note: CSRF_TRUSTED_ORIGINS must contain every collaboration origin.
 # Django's own CsrfViewMiddleware does an Origin check of its own before our
 # token comparison ever runs, and rejects with "Origin checking failed - ...
 # does not match any trusted origins". So the collaboration allowlist has to
@@ -296,7 +296,7 @@ class ParticipantSidTest(CollaborationTestBase):
         self.assertEqual(res.status_code, 403, res.content)
 
     def test_livekit_unreachable_is_503_not_403(self):
-        """🔴 'We could not check' and 'your SID is wrong' are different
+        """Note: 'We could not check' and 'your SID is wrong' are different
         answers. Collapsing them tells a user their session is invalid when
         a dependency is simply down, and only one is worth retrying."""
         client = self.client_for(self.student)
@@ -312,7 +312,7 @@ class ParticipantSidTest(CollaborationTestBase):
         self.assertEqual(res.json()["code"], "dependency_unavailable")
 
     def test_the_room_roster_is_coalesced_not_queried_per_request(self):
-        """🔴 Capacity rule: at most one LiveKit query per ROOM per 2s. With
+        """Note: Capacity rule: at most one LiveKit query per ROOM per 2s. With
         a 2s heartbeat per participant, a per-request lookup would mean N
         round trips every 2s for an N-person room."""
         roster = self.roster(self.student, self.student2)
@@ -339,7 +339,7 @@ class OriginAndCsrfTest(CollaborationTestBase):
         self.assertEqual(res.json()["code"], "origin_forbidden")
 
     def test_a_lookalike_suffix_origin_is_refused(self):
-        """🔴 `evilapp.test.shikshacom.com` — this is the one that matters.
+        """Note: `evilapp.test.shikshacom.com` — this is the one that matters.
 
         It ENDS with the allowed host, so `origin.endswith(allowed)` accepts
         it, and an attacker only needs to register a subdomain-looking name.
@@ -377,7 +377,7 @@ class OriginAndCsrfTest(CollaborationTestBase):
         self.assertEqual(res.json()["code"], "csrf_failed")
 
     def test_allowlist_is_a_subset_of_csrf_trusted_origins(self):
-        """🔴 Guards the coupling documented at the top of this file.
+        """Note: Guards the coupling documented at the top of this file.
 
         Django's CsrfViewMiddleware runs its own Origin check against
         CSRF_TRUSTED_ORIGINS before our token comparison. An origin added to
@@ -491,7 +491,7 @@ class FeatureFlagTest(CollaborationTestBase):
                        HTTP_ORIGIN=ORIGIN).status_code, 404)
 
     def test_live_remote_access_enabled_does_not_turn_this_on(self):
-        """🔴 The legacy flag defaults True and gates a different, dormant
+        """Note: The legacy flag defaults True and gates a different, dormant
         feature. It must not be mistaken for this one's switch."""
         client, token = self.armed_client(self.student)
         self._disable(live_remote_access_enabled=True)
@@ -628,7 +628,7 @@ class HeartbeatTest(CollaborationTestBase):
         self.assertEqual(res.status_code, 404, res.content)
 
     def test_a_heartbeat_writes_nothing_to_the_database(self):
-        """🔴 Capacity-critical. PG max_connections (~75) is the box's wall
+        """Note: Capacity-critical. PG max_connections (~75) is the box's wall
         and ASGI leaks ~1 connection per request; a 2s-per-participant row
         write exhausts it at roughly 20 concurrent sessions. A heartbeat is a
         DB READ plus Redis — never an UPDATE."""
@@ -681,7 +681,7 @@ class ReleaseTest(CollaborationTestBase):
 
 
 class StoreOutageTest(CollaborationTestBase):
-    """🔴 Fail CLOSED — the inverse of every other cache helper in this repo.
+    """Note: Fail CLOSED — the inverse of every other cache helper in this repo.
 
     `accounts/revocation.py` and `chat/redis_utils.py` both document
     themselves as failing OPEN so an outage costs availability rather than

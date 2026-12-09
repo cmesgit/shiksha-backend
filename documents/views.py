@@ -107,7 +107,7 @@ def _verification_visible_q(user):
 def _base_documents(user, include_removed=False):
     """The single annotated base queryset for public listing/detail. Hides
     moderator-removed documents unless include_removed=True (moderator views)."""
-    # ⚠ `tags` and the owner's profile rows were missing here, and the card
+    # Note: `tags` and the owner's profile rows were missing here, and the card
     # serializer touches all of them, so a 10-card page cost 75 queries (130
     # with verification on). Per document, author_badge alone did five:
     # forum_profile, identities, teacher_profile and two for has_role.
@@ -151,7 +151,7 @@ def _field_tree_for(visible_qs):
     """`field › subject › branch` with a document count on every node,
     counted over `visible_qs`.
 
-    ⚠ Counts are of DISTINCT documents, not of tag rows. A set tagged under
+    Note: Counts are of DISTINCT documents, not of tag rows. A set tagged under
     two branches of the same subject would otherwise be counted twice in that
     subject — and the design puts these numbers on chips people use to decide
     whether a branch is worth opening.
@@ -160,7 +160,7 @@ def _field_tree_for(visible_qs):
     with nothing in it still renders with a zero rather than vanishing. The
     design shows counts "for every chip including zero".
 
-    ⚠ The CALLER decides the scope, and on Browse that is not the whole
+    Note: The CALLER decides the scope, and on Browse that is not the whole
     library. Counting the library while the results were filtered is what
     made every chip a trap: searching "physics" (1 hit) still advertised
     "Engineering 1", and clicking it landed on "0 documents found". A chip
@@ -415,7 +415,7 @@ def _already_counted(request, kind, document_id):
     """True when this viewer has already been counted for this document
     recently. Records the visit as a side effect when it has not.
 
-    ⚠ Both counters were AllowAny with no throttle and no dedup, so a plain
+    Note: Both counters were AllowAny with no throttle and no dedup, so a plain
     loop of anonymous POSTs moved them one-for-one — 30 posts measured as 30
     views. That is not just cosmetic: the default Browse sort is Trending,
     which orders by `view_count`, so anyone could promote their own upload to
@@ -445,7 +445,7 @@ def _already_counted(request, kind, document_id):
 def _desired_state(request, key):
     """The state the client is ASKING FOR, or None if it only said "toggle".
 
-    ⚠ Save / Like / Follow all POST a desired state (`{"saved": true}`) and
+    Note: Save / Like / Follow all POST a desired state (`{"saved": true}`) and
     all three used to discard the body and flip whatever the row currently
     was. That is only equivalent while the client's idea of the current state
     is right, and it is not: the store seeds from localStorage and never reads
@@ -687,7 +687,7 @@ class DocumentsView(APIView):
                     status=status.HTTP_409_CONFLICT,
                 )
 
-        # ⚠ Derive the type from the FILE, never from the client's claim.
+        # Note: Derive the type from the FILE, never from the client's claim.
         # Extra files already do this (see _attach_set_children), so the two
         # paths disagreed: the web uploader's extType() only knew the Office
         # extensions and returned "PDF" for everything else in a ~45-extension
@@ -721,7 +721,7 @@ class DocumentsView(APIView):
 
         _attach_set_children(doc, data, upload)
 
-        # ⚠ Invite AFTER the tag rows exist. Matching reads DocumentTopic, and
+        # Note: Invite AFTER the tag rows exist. Matching reads DocumentTopic, and
         # a post_save on Document would run before _attach_set_children and
         # find a set with no subjects — i.e. find nobody, every time.
         from .verification_signals import invite_for

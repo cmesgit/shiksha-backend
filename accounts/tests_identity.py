@@ -205,7 +205,7 @@ class AddSecondTrackTest(TestCase):
 class ExpertPhotoAtApplyTimeTest(TestCase):
     """A base64 profile photo attached to the skill track.
 
-    WHY THIS MATTERS MORE THAN IT LOOKS
+    Why this matters more than IT looks
     ───────────────────────────────────
     `profile_photo` is the ninth and last completeness field, and it was the
     only one an applicant could not supply here — `apply_personal_fields`

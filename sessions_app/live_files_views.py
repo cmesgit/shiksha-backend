@@ -88,7 +88,7 @@ def can_read_group_file(user, row):
 def can_read_private_file(user, row):
     """Who may read a PrivateSessionFile's bytes.
 
-    🔴 Deliberately NO staff bypass — this is a behaviour change, see
+    Note: Deliberately NO staff bypass — this is a behaviour change, see
     RC-031's report. A 1:1 session's files are recipient-only; the previous
     rule let any is_staff account read a private tutoring session's
     homework, which is exactly the "private-recipient access to staff" the
@@ -179,9 +179,9 @@ def session_files(request, session_id):
     # read-then-write, N concurrent uploads all read count == limit-1, all
     # pass, and all insert, so the cap is exceeded by the concurrency level.
     # Locking the parent session row serialises uploads per room.
-    # 🔴 On SQLite select_for_update() is a silent no-op, so the test suite
+    # Note: On SQLite select_for_update() is a silent no-op, so the test suite
     # cannot prove this lock — deleting it would fail nothing locally. It is
-    # load-bearing only on the real PG 16. See RC-031's report.
+    # matters only on the real PG 16. See RC-031's report.
     with transaction.atomic():
         GroupSession.objects.select_for_update().filter(pk=session.pk).first()
         if live_files(session).count() >= s.live_max_files_per_session:
