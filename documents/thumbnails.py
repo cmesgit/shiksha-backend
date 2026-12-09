@@ -18,6 +18,7 @@ so those are tried once per file rather than on every save of the row.
 """
 import io
 import logging
+import tempfile
 import uuid
 
 from django.core.files.base import ContentFile
@@ -34,7 +35,11 @@ logger = logging.getLogger(__name__)
 # screen without shipping a full-size page image to every card in the grid.
 THUMB_WIDTH = 560
 JPEG_QUALITY = 78
+# Tallest picture kept (a portrait A4 page at THUMB_WIDTH is ~790px).
+MAX_THUMB_HEIGHT = 2000
 IMAGE_TYPES = {"PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP"}
+RENDERABLE_TYPES = IMAGE_TYPES | {"PDF"}
+MAX_SET_FILES_TRIED = 5
 
 
 def _filetype(doc):
@@ -63,20 +68,30 @@ def _to_jpeg(image):
     return out.getvalue()
 
 
-def render_thumbnail(data, filetype):
-    """JPEG bytes for the first page / the picture, or None if not renderable."""
+def render_thumbnail(source, filetype):
+    """JPEG bytes for the first page / the picture, or None if not renderable.
+
+    `source` is a filesystem path or the raw bytes. Pass a path for real
+    uploads: PDFium then reads the pages it needs from disk instead of holding
+    a 50 MB PDF in the worker's memory.
+    """
     filetype = (filetype or "").upper()
     if filetype == "PDF":
         import pypdfium2 as pdfium
 
-        pdf = pdfium.PdfDocument(data)
+        pdf = pdfium.PdfDocument(source)
         try:
             if len(pdf) == 0:
                 return None
             page = pdf[0]
             try:
-                width_pt = page.get_width() or 1
-                bitmap = page.render(scale=THUMB_WIDTH / width_pt)
+                width_pt, height_pt = page.get_size()
+                scale = THUMB_WIDTH / max(width_pt, 1)
+                # A page can declare any size. Without this cap a 1pt-wide,
+                # 14400pt-tall page asks PDFium for a bitmap millions of pixels
+                # tall — a memory bomb in the worker, not a thumbnail.
+                scale = min(scale, MAX_THUMB_HEIGHT / max(height_pt, 1))
+                bitmap = page.render(scale=scale)
                 try:
                     return _to_jpeg(bitmap.to_pil())
                 finally:
@@ -88,33 +103,68 @@ def render_thumbnail(data, filetype):
     if filetype in IMAGE_TYPES:
         from PIL import Image
 
-        with Image.open(io.BytesIO(data)) as image:
+        opened = Image.open(source if isinstance(source, str) else io.BytesIO(source))
+        with opened as image:
             image.seek(0)  # first frame of a GIF
+            image.draft("RGB", (THUMB_WIDTH, MAX_THUMB_HEIGHT))  # JPEG: decode at reduced size
+            image.thumbnail((THUMB_WIDTH, MAX_THUMB_HEIGHT))
             return _to_jpeg(image.copy())
     return None
+
+
+def _ext_type(name):
+    return name.rsplit(".", 1)[-1].upper() if "." in (name or "") else ""
+
+
+def _candidates(doc):
+    """(FieldFile, filetype) to try, in order: the set's first file, then the
+    rest of the set. A set that opens with a DOCX and carries a PDF second
+    should still get a picture."""
+    out = [(doc.file, _filetype(doc))] if doc.file else []
+    seen = {doc.file.name} if doc.file else set()
+    for f in doc.files.filter(is_removed=False).order_by("order", "id")[:MAX_SET_FILES_TRIED]:
+        if f.file and f.file.name not in seen:
+            seen.add(f.file.name)
+            out.append((f.file, (f.filetype or "").upper() or _ext_type(f.file.name)))
+    return out
+
+
+def _render_fieldfile(fieldfile, filetype):
+    """Copy the stored file to a temp file in chunks, then render from disk."""
+    if (filetype or "").upper() not in RENDERABLE_TYPES:
+        return None
+    with tempfile.NamedTemporaryFile(suffix="." + filetype.lower()) as tmp:
+        with fieldfile.open("rb") as fh:
+            for chunk in fh.chunks():
+                tmp.write(chunk)
+        tmp.flush()
+        return render_thumbnail(tmp.name, filetype)
 
 
 def needs_thumbnail(doc):
     return (doc.file.name if doc.file else "") != (doc.thumbnail_source or "")
 
 
-def generate_thumbnail(doc_id):
-    """Render and store the thumbnail for one document. Never raises."""
+def generate_thumbnail(doc_id, force=False):
+    """Render and store the thumbnail for one document. Never raises.
+
+    `force` re-renders even when the current file was already tried — for
+    retrying documents that got no picture under an older renderer."""
     doc = Document.objects.filter(pk=doc_id).first()
-    if doc is None or not needs_thumbnail(doc):
+    if doc is None or not (force or needs_thumbnail(doc)):
         return "skipped"
 
     source = doc.file.name if doc.file else ""
     old = doc.thumbnail.name if doc.thumbnail else ""
     jpeg = None
-    if source:
+    for fieldfile, filetype in _candidates(doc):
         try:
-            with doc.file.open("rb") as fh:
-                data = fh.read()
-            jpeg = render_thumbnail(data, _filetype(doc))
+            jpeg = _render_fieldfile(fieldfile, filetype)
         except Exception:
-            logger.exception("Explore thumbnail: could not render document %s (%s)", doc_id, source)
+            logger.exception("Explore thumbnail: could not render document %s (%s)", doc_id, fieldfile.name)
             jpeg = None
+        if jpeg:
+            break
 
     new_name = ""
     if jpeg:

@@ -11,8 +11,8 @@ from django.test import TestCase, override_settings
 from PIL import Image
 from rest_framework.test import APIClient
 
-from .models import Document
-from .thumbnails import THUMB_WIDTH, generate_thumbnail, render_thumbnail
+from .models import Document, DocumentFile
+from .thumbnails import MAX_THUMB_HEIGHT, THUMB_WIDTH, generate_thumbnail, render_thumbnail
 
 
 def _png(color=(200, 30, 30), size=(800, 1000)):
@@ -51,6 +51,24 @@ class RenderTest(TestCase):
         Image.new("RGBA", (100, 100), (0, 0, 0, 0)).save(out, format="PNG")
         _size, px = _pixel(render_thumbnail(out.getvalue(), "PNG"))
         self.assertGreater(min(px), 240)
+
+    def test_a_freak_page_size_cannot_ask_for_a_giant_bitmap(self):
+        """1pt wide x 14400pt tall: scaling to card width alone would ask PDFium
+        for a 560 x 8,064,000 bitmap."""
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument.new()
+        pdf.new_page(1, 14400)
+        out = io.BytesIO()
+        pdf.save(out)
+        size, _px = _pixel(render_thumbnail(out.getvalue(), "PDF"))
+        self.assertLessEqual(size[1], MAX_THUMB_HEIGHT)
+
+    def test_renders_from_a_path_as_well_as_bytes(self):
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
+            tmp.write(_pdf())
+            tmp.flush()
+            size, _px = _pixel(render_thumbnail(tmp.name, "PDF"))
+        self.assertEqual(size[0], THUMB_WIDTH)
 
     def test_unrenderable_types_give_none(self):
         self.assertIsNone(render_thumbnail(b"PK\x03\x04 not really", "DOCX"))
@@ -132,6 +150,22 @@ class ThumbnailLifecycleTest(TestCase):
         doc.refresh_from_db()
         self.assertEqual(doc.thumbnail.name, "")
         self.assertFalse(storage.exists(thumb))
+
+    def test_a_set_that_opens_with_a_docx_uses_its_pdf(self):
+        doc = self._upload("first.docx", b"PK\x03\x04 fake docx",
+                           "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        self.assertEqual(doc.thumbnail.name, "")
+        DocumentFile.objects.create(
+            document=doc, owner=self.owner, order=1, filetype="PDF",
+            file=ContentFile(_pdf(color=(10, 160, 10)), name="second.pdf"))
+        out = io.StringIO()
+        call_command("explore_thumbnails", stdout=out)
+        self.assertIn("0 document(s)", out.getvalue())  # tried already: plain run skips it
+        call_command("explore_thumbnails", "--retry-empty", stdout=io.StringIO())
+        doc.refresh_from_db()
+        self.assertTrue(doc.thumbnail.name)
+        _size, px = _pixel(doc.thumbnail.read())
+        self.assertGreater(px[1], 120)  # the green PDF, not nothing
 
     def test_a_counter_save_does_not_queue_a_render(self):
         doc = self._upload("count.pdf", _pdf(), "application/pdf")
