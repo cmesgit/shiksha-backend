@@ -189,6 +189,35 @@ class GlobalSettings(models.Model):
             "OFF until the release gate."
         ),
     )
+    collaboration_durable_transfers_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "Shiksha Remote: large private files, uploaded to quarantine "
+            "storage and malware-scanned before the recipient can download "
+            "them (RC-019). Needs collaboration_transfers_enabled too, AND a "
+            "configured COLLAB_DURABLE_STORAGE and COLLAB_CLAMD_ADDRESS on "
+            "the server — without both, durable offers are refused however "
+            "this is set. Ships OFF."
+        ),
+    )
+    durable_transfer_max_bytes = models.PositiveBigIntegerField(
+        default=100 * 1024 * 1024,
+        help_text="Largest file a durable private transfer may carry (bytes).",
+    )
+    durable_transfer_quota_bytes = models.PositiveBigIntegerField(
+        default=1024 * 1024 * 1024,
+        help_text=(
+            "Most durable-transfer bytes one sender may hold in storage at "
+            "once, counted from upload start until deletion is confirmed."
+        ),
+    )
+    durable_transfer_retention_days = models.PositiveSmallIntegerField(
+        default=7,
+        help_text=(
+            "Days a scanned, clean durable file stays downloadable by its "
+            "recipient before it is deleted."
+        ),
+    )
     live_chat_enabled = models.BooleanField(
         default=True, help_text="Master switch for in-room chat."
     )

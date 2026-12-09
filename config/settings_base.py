@@ -617,6 +617,9 @@ COLLAB_DURABLE_S3_PREFIX = os.getenv("COLLAB_DURABLE_S3_PREFIX", "quarantine/")
 # AlertEncrypted yes — see docs/architecture/shiksha-remote/evidence/rc019-*.md.
 COLLAB_CLAMD_ADDRESS = os.getenv("COLLAB_CLAMD_ADDRESS", "")
 COLLAB_CLAMD_TIMEOUT_SECONDS = int(os.getenv("COLLAB_CLAMD_TIMEOUT_SECONDS", "120"))
+CELERY_BEAT_SCHEDULE["collaboration-durable-transfer-sweep"] = {
+    "task": "sessions_app.sweep_durable_transfers", "schedule": 300,
+}
 
 # Research Hub v2; legacy submissions retain their stored v1 requirements.
 RESEARCH_DEFAULT_REVIEWS = 2

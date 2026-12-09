@@ -1369,9 +1369,11 @@ class FileTransfer(models.Model):
     """One file offered to exactly one recipient.
 
     `recipient` is never null and never means "everyone" — course-wide
-    distribution keeps using the existing course models and their ACLs. The
-    durable-storage columns are deliberately absent until RC-019; this table
-    carries metadata only and no blob.
+    distribution keeps using the existing course models and their ACLs. A
+    realtime transfer carries metadata only and no blob. A durable one
+    (RC-019) points at a quarantine object through ``storage_key`` — a random
+    token, never a user name or a file name — and is downloadable only once
+    ``scan_state`` is ``clean``.
     """
 
     MODE_REALTIME = "realtime"
@@ -1386,11 +1388,41 @@ class FileTransfer(models.Model):
     STATE_FAILED = "failed"
     STATE_CANCELLED = "cancelled"
     STATE_EXPIRED = "expired"
+    # Durable only (RC-019): accepted → uploading → scanning → ready → received.
+    STATE_UPLOADING = "uploading"
+    STATE_SCANNING = "scanning"
+    STATE_READY = "ready"
     STATE_CHOICES = [
         (STATE_OFFERED, "Offered"), (STATE_ACCEPTED, "Accepted"),
         (STATE_REJECTED, "Rejected"), (STATE_SENDING, "Sending"),
         (STATE_RECEIVED, "Received"), (STATE_FAILED, "Failed"),
         (STATE_CANCELLED, "Cancelled"), (STATE_EXPIRED, "Expired"),
+        (STATE_UPLOADING, "Uploading"), (STATE_SCANNING, "Scanning"),
+        (STATE_READY, "Ready"),
+    ]
+
+    # Where the quarantine object is in its life. Quota counts every row in
+    # reserved/stored/deleting and is released only once deletion is
+    # CONFIRMED (``deleted``) — never on the state change that asks for it.
+    STORAGE_NONE = "none"
+    STORAGE_RESERVED = "reserved"
+    STORAGE_STORED = "stored"
+    STORAGE_DELETING = "deleting"
+    STORAGE_DELETED = "deleted"
+    STORAGE_CHOICES = [
+        (STORAGE_NONE, "None"), (STORAGE_RESERVED, "Reserved"),
+        (STORAGE_STORED, "Stored"), (STORAGE_DELETING, "Deleting"),
+        (STORAGE_DELETED, "Deleted"),
+    ]
+    STORAGE_HOLDING = (STORAGE_RESERVED, STORAGE_STORED, STORAGE_DELETING)
+
+    SCAN_PENDING = "pending"
+    SCAN_CLEAN = "clean"
+    SCAN_INFECTED = "infected"
+    SCAN_ERROR = "error"
+    SCAN_CHOICES = [
+        (SCAN_PENDING, "Pending"), (SCAN_CLEAN, "Clean"),
+        (SCAN_INFECTED, "Infected"), (SCAN_ERROR, "Error"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -1447,9 +1479,31 @@ class FileTransfer(models.Model):
     completed_at = models.DateTimeField(null=True, blank=True)
     reason = models.CharField(max_length=64, blank=True)
 
+    # ── Durable (RC-019). Empty/none on every realtime row. ──────────────
+    storage_backend = models.CharField(max_length=16, blank=True)
+    storage_key = models.CharField(max_length=64, blank=True)
+    storage_state = models.CharField(max_length=12, choices=STORAGE_CHOICES,
+                                     default=STORAGE_NONE)
+    upload_id = models.CharField(max_length=1024, blank=True)
+    upload_expires_at = models.DateTimeField(null=True, blank=True)
+    scan_state = models.CharField(max_length=12, choices=SCAN_CHOICES, blank=True)
+    scan_attempts = models.PositiveSmallIntegerField(default=0)
+    # A signature name or an error class — never file content or a file name.
+    scan_result = models.CharField(max_length=128, blank=True)
+    scanned_at = models.DateTimeField(null=True, blank=True)
+    detected_mime = models.CharField(max_length=120, blank=True)
+
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["storage_state", "state"],
+                         name="file_transfer_storage_idx"),
+        ]
         constraints = [
+            models.UniqueConstraint(
+                fields=["storage_key"], condition=~models.Q(storage_key=""),
+                name="file_transfer_storage_key_unique",
+            ),
             models.CheckConstraint(
                 name="file_transfer_exactly_one_session",
                 condition=(

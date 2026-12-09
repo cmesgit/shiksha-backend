@@ -50,8 +50,22 @@ scanned".
 **Size stays bounded (10 MiB).** Not a policy choice: a realtime transfer is
 held whole in the recipient's browser memory before it can be verified and
 saved, so an unbounded size is an unbounded allocation in someone else's tab.
-Larger files belong to the durable path (RC-019), which is refused here until
-it exists.
+Larger files belong to the durable path.
+
+**Durable transfers (RC-019)** take a different road for the bytes and the
+same road for consent:
+
+    offered ─accept→ accepted ─start→ uploading ─complete→ scanning ─clean→ ready
+                                                                  ─verified receipt→ received
+
+The sender uploads to quarantine storage (``storage``) only after the
+recipient accepted; the server hashes and malware-scans the object itself
+(``scanning``); only a verified-clean object becomes ``ready``, and only the
+recipient, in the context they accepted from, can download it, until the
+retention deadline. 🔴 **Scanner down means quarantined, never downloadable.**
+A durable transfer survives either party leaving the room once it is past
+upload, because that is what durable is for; an upload in progress still
+fails when the *sender's* connection goes.
 """
 import logging
 import re
@@ -61,6 +75,7 @@ from datetime import timedelta
 
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from global_settings.models import GlobalSettings
@@ -84,6 +99,10 @@ MIME_MAX_CHARS = 120
 
 TOPIC = "shiksha.file.bytes.v1"
 
+# Durable (file-transfer-architecture.md §Durable transfer).
+UPLOAD_TTL = timedelta(hours=1)    # "with a one-hour upload deadline"
+MAX_SCAN_ATTEMPTS = 12             # ~1h of 5-minute sweeps, then fail closed
+
 # ── States ────────────────────────────────────────────────────────────────
 OFFERED = "offered"
 ACCEPTED = "accepted"
@@ -93,8 +112,11 @@ RECEIVED = "received"
 FAILED = "failed"
 CANCELLED = "cancelled"
 EXPIRED = "expired"
+UPLOADING = "uploading"
+SCANNING = "scanning"
+READY = "ready"
 
-NONTERMINAL = frozenset({OFFERED, ACCEPTED, SENDING})
+NONTERMINAL = frozenset({OFFERED, ACCEPTED, SENDING, UPLOADING, SCANNING, READY})
 TERMINAL = frozenset({REJECTED, RECEIVED, FAILED, CANCELLED, EXPIRED})
 
 #: ``to_state -> {from_state}``. No terminal state appears on the right.
@@ -102,7 +124,10 @@ TRANSITIONS = {
     ACCEPTED: frozenset({OFFERED}),
     REJECTED: frozenset({OFFERED}),
     SENDING: frozenset({ACCEPTED}),
-    RECEIVED: frozenset({SENDING}),
+    UPLOADING: frozenset({ACCEPTED}),
+    SCANNING: frozenset({UPLOADING}),
+    READY: frozenset({SCANNING}),
+    RECEIVED: frozenset({SENDING, READY}),
     FAILED: NONTERMINAL,
     CANCELLED: NONTERMINAL,
     EXPIRED: NONTERMINAL,
@@ -134,6 +159,19 @@ def assert_transfers_enabled():
     if not transfers_enabled():
         # 404, matching the rest of the plane: a disabled feature is absent.
         raise TransferError("not_found", "Not found.", status=404)
+
+
+def durable_enabled():
+    """The flag AND a storage backend AND a scanner. Without a scanner nothing
+    could ever become downloadable, so offering one would strand a file in
+    quarantine; refuse at the door instead."""
+    from . import scanning, storage
+
+    conf = GlobalSettings.load()
+    return bool(transfers_enabled()
+                and conf.collaboration_durable_transfers_enabled
+                and storage.get_storage() is not None
+                and scanning.get_scanner() is not None)
 
 
 # ── Names, types and warnings ─────────────────────────────────────────────
@@ -325,7 +363,23 @@ def serialize(t):
         "completed_at": _iso(t.completed_at),
         "reason": t.reason or None,
         "stream_id": str(t.stream_id) if t.stream_id else None,
+        # Durable adds scan_state and download_available — never the storage
+        # key, the upload id or any URL (api-contracts.md `Transfer` JSON).
+        **(_durable_fields(t) if t.mode == "durable" else {}),
     }
+
+
+def _durable_fields(t):
+    return {
+        "scan_state": t.scan_state or None,
+        "download_available": _downloadable(t, timezone.now()),
+    }
+
+
+def _downloadable(t, now):
+    return (t.state in (READY, RECEIVED) and t.scan_state == "clean"
+            and t.storage_state == "stored"
+            and t.expires_at is not None and now < t.expires_at)
 
 
 # ── Bindings ──────────────────────────────────────────────────────────────
@@ -409,6 +463,10 @@ def _due(t, now):
         return EXPIRED, "start_timeout"
     if t.state == SENDING and t.expires_at and now >= t.expires_at:
         return EXPIRED, "send_timeout"
+    if t.state == UPLOADING and t.upload_expires_at and now >= t.upload_expires_at:
+        return EXPIRED, "upload_timeout"
+    if t.state == READY and t.expires_at and now >= t.expires_at:
+        return EXPIRED, "retention"
     return None
 
 
@@ -432,7 +490,17 @@ def _apply(t, to_state, *, reason="", event_type, actor_user=None, now=None,
     if to_state in TERMINAL and t.completed_at is None:
         t.completed_at = now
         changed.add("completed_at")
+    # A durable object leaves storage on every end but `received` (which the
+    # recipient may download again until retention). Quota stays held until
+    # the deletion is confirmed by purge_storage, not by this line.
+    purge = (t.mode == "durable" and to_state in TERMINAL and to_state != RECEIVED
+             and t.storage_state in ("reserved", "stored"))
+    if purge:
+        t.storage_state = "deleting"
+        changed.add("storage_state")
     t.save(update_fields=sorted(changed))
+    if purge:
+        _purge_after_commit(t.id)
 
     actor_ctx = None
     if actor_user is not None:
@@ -543,17 +611,25 @@ def offer(*, principal, sender_binding_id, recipient_binding_id, name, size_byte
     assert_transfers_enabled()
 
     if mode == FileTransfer.MODE_DURABLE:
-        raise TransferError("unsupported_mode",
-                            "Sending large files is not available yet.", status=422)
-    if mode != FileTransfer.MODE_REALTIME:
-        raise TransferError("invalid_mode", "mode must be 'realtime'.", status=400)
+        if not durable_enabled():
+            raise TransferError("unsupported_mode",
+                                "Sending large files is not available yet.", status=422)
+    elif mode != FileTransfer.MODE_REALTIME:
+        raise TransferError("invalid_mode", "mode must be 'realtime' or 'durable'.",
+                            status=400)
 
     if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 1:
         raise TransferError("invalid_size", "size_bytes must be a positive integer.",
                             status=400)
-    if size_bytes > MAX_REALTIME_BYTES:
+    if mode == FileTransfer.MODE_REALTIME and size_bytes > MAX_REALTIME_BYTES:
         raise TransferError("too_large", "Files sent in a meeting can be at most 10 MB.",
                             status=413)
+    if mode == FileTransfer.MODE_DURABLE:
+        limit = GlobalSettings.load().durable_transfer_max_bytes
+        if size_bytes > limit:
+            raise TransferError("too_large",
+                                f"Large files can be at most {limit // (1024 * 1024)} MB.",
+                                status=413)
     digest = sha256.strip().lower() if isinstance(sha256, str) else ""
     if not _SHA256.match(digest):
         raise TransferError("invalid_sha256", "sha256 must be 64 hex characters.",
@@ -590,7 +666,7 @@ def offer(*, principal, sender_binding_id, recipient_binding_id, name, size_byte
             recipient_identity=recipient.get("identity") or "",
             sender_sid=sender.get("participant_sid") or "",
             recipient_sid=recipient.get("participant_sid") or "",
-            mode=FileTransfer.MODE_REALTIME, state=OFFERED, version=1,
+            mode=mode, state=OFFERED, version=1,
             name=clean_name, declared_mime=clean_type, size_bytes=size_bytes,
             sha256=digest, offer_expires_at=now + OFFER_TTL,
         )
@@ -686,6 +762,8 @@ def start(transfer_id, *, principal, expected_version):
         sender = _assert_binding_current(t, side="sender")
         if not binding_store.owned_by(sender, principal):
             raise TransferError("not_found", "No such transfer.", status=404)
+        if t.mode == FileTransfer.MODE_DURABLE:
+            return _start_durable(t, now, principal)
         _assert_binding_current(t, side="recipient")
         if _control_conflict(t):
             raise TransferError("control_active",
@@ -714,6 +792,10 @@ def start(transfer_id, *, principal, expected_version):
         return t
 
     t = _act(transfer_id, principal, _start)
+    if t.mode == FileTransfer.MODE_DURABLE:
+        from .storage import PART_SIZE
+        return t, {"upload_id": t.upload_id, "part_size_bytes": PART_SIZE,
+                   "upload_expires_at": _iso(t.upload_expires_at)}
     stream = {
         "stream_id": str(t.stream_id),
         "topic": TOPIC,
@@ -753,13 +835,22 @@ def receipt(transfer_id, *, principal, expected_version, bytes_received, sha256,
             raise TransferError("not_found", "No such transfer.", status=404)
         _assert_live(t)
         _check_version(t, expected_version)
-        if t.state != SENDING:
-            raise TransferError("invalid_state", "This transfer has not started.",
-                                status=409)
-        from . import bindings as binding_store
-        record = _binding(t.recipient_binding_id)
-        if record is None or not binding_store.owned_by(record, principal):
-            raise TransferError("not_found", "No such transfer.", status=404)
+        if t.mode == "durable":
+            # The server already verified a durable object; the recipient's
+            # receipt only records that their copy matches. They may be long
+            # gone from the room, so the check is the accepting context, not
+            # a live binding.
+            if t.state != READY:
+                raise TransferError("invalid_state", "This file is not ready.", status=409)
+            _assert_recipient_context(t, principal)
+        else:
+            if t.state != SENDING:
+                raise TransferError("invalid_state", "This transfer has not started.",
+                                    status=409)
+            from . import bindings as binding_store
+            record = _binding(t.recipient_binding_id)
+            if record is None or not binding_store.owned_by(record, principal):
+                raise TransferError("not_found", "No such transfer.", status=404)
 
         if result == "failed":
             return _apply(t, FAILED, reason=reason, event_type="transfer.failed",
@@ -827,9 +918,13 @@ def fail_for_binding(binding_id, *, reason="disconnected"):
 
     if not binding_id:
         return 0
+    # Durable rows past upload outlive the room — that is their point — and an
+    # upload needs only the sender. So: before start, either side's leaving
+    # ends it; during upload, only the sender's; after, nobody's.
     ids = list(FileTransfer.objects
-               .filter(state__in=NONTERMINAL)
-               .filter(Q(sender_binding_id=binding_id) | Q(recipient_binding_id=binding_id))
+               .filter(Q(state__in=(OFFERED, ACCEPTED, SENDING))
+                       & (Q(sender_binding_id=binding_id) | Q(recipient_binding_id=binding_id))
+                       | Q(state=UPLOADING, sender_binding_id=binding_id))
                .values_list("id", flat=True))
     return _end_rows(ids, FAILED, reason, "transfer.failed")
 
@@ -851,3 +946,436 @@ def cancel_for_control(session_id, user_ids):
                .filter(Q(sender_id__in=users) | Q(recipient_id__in=users))
                .values_list("id", flat=True))
     return _end_rows(ids, CANCELLED, "control_started", "transfer.cancelled")
+
+
+# ── Durable transfers (RC-019) ────────────────────────────────────────────
+#
+# Everything below writes FileTransfer rows through _apply, like the rest of
+# this module. ``storage`` moves bytes; ``scanning`` reads them; neither ever
+# sets a state.
+
+
+def _purge_after_commit(transfer_id):
+    def _enqueue():
+        try:
+            from sessions_app.durable_tasks import purge_durable_transfer
+            purge_durable_transfer.delay(str(transfer_id))
+        except Exception:  # noqa: BLE001 — the sweep retries every `deleting` row
+            logger.warning("could not enqueue purge for transfer %s", transfer_id,
+                           exc_info=True)
+
+    transaction.on_commit(_enqueue)
+
+
+def _scan_after_commit(transfer_id):
+    def _enqueue():
+        try:
+            from sessions_app.durable_tasks import scan_durable_transfer
+            scan_durable_transfer.delay(str(transfer_id))
+        except Exception:  # noqa: BLE001 — the sweep re-enqueues every pending scan
+            logger.warning("could not enqueue scan for transfer %s", transfer_id,
+                           exc_info=True)
+
+    transaction.on_commit(_enqueue)
+
+
+def _assert_recipient_context(t, principal):
+    """The recipient, in the same account context (learner/teacher, profile)
+    they accepted from. Same person, other profile = a stranger: 404."""
+    ctx = t.recipient_context or {}
+    if (principal.user.id != t.recipient_id
+            or principal.context != ctx.get("context")
+            or str(principal.profile_id or "") != str(ctx.get("profile_id") or "")):
+        raise TransferError("not_found", "No such transfer.", status=404)
+
+
+def _assert_sender_binding(t, principal):
+    from . import bindings as binding_store
+
+    record = _assert_binding_current(t, side="sender")
+    if not binding_store.owned_by(record, principal):
+        raise TransferError("not_found", "No such transfer.", status=404)
+
+
+def _start_durable(t, now, principal):
+    """Reserve the full declared size against the sender's quota, then open the
+    upload. Called under the row lock from ``start``."""
+    from accounts.models import User
+    from sessions_app.models import FileTransfer
+
+    from . import storage
+
+    if not durable_enabled():
+        raise TransferError("unsupported_mode",
+                            "Sending large files is not available right now.", status=422)
+    backend = storage.get_storage()
+    conf = GlobalSettings.load()
+
+    # The sender's row serialises every reservation they make, so two starts
+    # racing for the last of the quota cannot both win.
+    User.objects.select_for_update().filter(id=t.sender_id).exists()
+    held = (FileTransfer.objects
+            .filter(sender_id=t.sender_id, mode=FileTransfer.MODE_DURABLE,
+                    storage_state__in=FileTransfer.STORAGE_HOLDING)
+            .exclude(id=t.id)
+            .aggregate(total=Sum("size_bytes"))["total"] or 0)
+    if held + t.size_bytes > conf.durable_transfer_quota_bytes:
+        raise TransferError("quota_exceeded",
+                            "You have too many large files waiting to be collected. "
+                            "Cancel one or wait for them to expire.", status=409)
+
+    key = storage.new_key()
+    try:
+        upload_id = backend.create_upload(key, t.size_bytes)
+    except storage.StorageUnavailable:
+        logger.warning("durable storage unavailable starting transfer %s", t.id, exc_info=True)
+        raise TransferError("dependency_unavailable",
+                            "File storage is temporarily unavailable.", status=503)
+    _apply(t, UPLOADING, event_type="transfer.upload_started", actor_user=principal.user,
+           now=now, fields={
+               "storage_backend": backend.name, "storage_key": key,
+               "storage_state": FileTransfer.STORAGE_RESERVED, "upload_id": upload_id,
+               "upload_expires_at": now + UPLOAD_TTL, "expires_at": now + UPLOAD_TTL,
+           })
+    return t
+
+
+def upload_parts(transfer_id, *, principal, part_numbers, api_base):
+    """Short-lived URLs for the named parts — at most 20 per call, each scoped
+    to exactly one part of exactly this upload."""
+    from . import storage
+
+    assert_transfers_enabled()
+    if (not isinstance(part_numbers, list) or not part_numbers
+            or len(part_numbers) > storage.MAX_PARTS_PER_REQUEST):
+        raise TransferError("invalid_body",
+                            f"part_numbers must list 1 to {storage.MAX_PARTS_PER_REQUEST} parts.",
+                            status=400)
+    if any(isinstance(n, bool) or not isinstance(n, int) for n in part_numbers) \
+            or len(set(part_numbers)) != len(part_numbers):
+        raise TransferError("invalid_body", "part_numbers must be distinct integers.",
+                            status=400)
+
+    def _parts(t, now):
+        if principal.user.id != t.sender_id or t.mode != "durable":
+            raise TransferError("not_found", "No such transfer.", status=404)
+        _assert_live(t)
+        if t.state != UPLOADING:
+            raise TransferError("invalid_state", "This transfer is not uploading.", status=409)
+        _assert_sender_binding(t, principal)
+        total = storage.part_count(t.size_bytes)
+        if any(n < 1 or n > total for n in part_numbers):
+            raise TransferError("invalid_part", f"This file has parts 1 to {total}.",
+                                status=400)
+        backend = storage.get_storage(t.storage_backend)
+        if backend is None:
+            raise TransferError("dependency_unavailable",
+                                "File storage is temporarily unavailable.", status=503)
+        try:
+            urls = backend.part_urls(t, part_numbers, api_base=api_base)
+        except storage.StorageUnavailable:
+            raise TransferError("dependency_unavailable",
+                                "File storage is temporarily unavailable.", status=503)
+        expires = now + timedelta(seconds=storage.PART_URL_TTL_SECONDS)
+        if t.upload_expires_at and expires > t.upload_expires_at:
+            expires = t.upload_expires_at
+        return {"parts": [{"number": n, "url": urls[n], "expires_at": _iso(expires)}
+                          for n in part_numbers],
+                "upload_expires_at": _iso(t.upload_expires_at)}
+
+    return _act(transfer_id, principal, _parts)
+
+
+def put_part(transfer_id, number, *, token, read, content_length=None):
+    """The local backend's part upload. Authorised by the signed token alone —
+    the same bearer capability a presigned S3 URL is — and only while the
+    transfer is uploading and before its deadline. Returns the part's ETag."""
+    from sessions_app.models import FileTransfer
+
+    from . import storage
+
+    assert_transfers_enabled()
+    try:
+        uuid.UUID(str(transfer_id))
+    except (TypeError, ValueError):
+        raise TransferError("not_found", "No such transfer.", status=404)
+    t = FileTransfer.objects.filter(id=transfer_id).first()
+    if t is None or t.mode != "durable" or t.storage_backend != "local":
+        raise TransferError("not_found", "No such transfer.", status=404)
+    if not storage.verify_part(token, t.id, t.upload_id, number):
+        raise TransferError("invalid_token", "This upload link is invalid or has expired.",
+                            status=403)
+    if t.state != UPLOADING:
+        raise TransferError("invalid_state", "This transfer is not uploading.", status=409)
+    if t.upload_expires_at and timezone.now() >= t.upload_expires_at:
+        raise TransferError("expired", "This upload has expired.", status=410)
+    expected = storage.expected_part_size(t.size_bytes, number)
+    if expected is None:
+        raise TransferError("invalid_part", "There is no such part.", status=400)
+    if content_length is not None and content_length > expected:
+        raise TransferError("too_large", "This part is larger than its slot.", status=413)
+    backend = storage.get_storage("local")
+    try:
+        return backend.put_part(t.storage_key, t.size_bytes, number, read)
+    except storage.StorageError as exc:
+        status = {"too_large": 413, "upload_closed": 409}.get(exc.code, 400)
+        raise TransferError(exc.code, exc.detail, status=status)
+    except storage.StorageUnavailable:
+        logger.warning("could not store part %s of transfer %s", number, t.id, exc_info=True)
+        raise TransferError("dependency_unavailable",
+                            "File storage is temporarily unavailable.", status=503)
+
+
+#: Storage refusals that mean the uploaded bytes are wrong for good. Anything
+#: else (a missing part, a stale ETag) the sender can still put right.
+_FATAL_UPLOAD = frozenset({"too_large", "part_size_mismatch", "size_mismatch"})
+
+
+def complete_upload(transfer_id, *, principal, parts, expected_version):
+    """Stitch the parts, check every part's real size, then quarantine for the
+    scan. The SHA-256 is NOT trusted from anyone here — ``scanning`` computes
+    it from the stored bytes."""
+    from . import storage
+
+    assert_transfers_enabled()
+    fatal = {}
+
+    def _complete(t, now):
+        if principal.user.id != t.sender_id or t.mode != "durable":
+            raise TransferError("not_found", "No such transfer.", status=404)
+        _assert_live(t)
+        _check_version(t, expected_version)
+        if t.state != UPLOADING:
+            raise TransferError("invalid_state", "This transfer is not uploading.", status=409)
+        _assert_sender_binding(t, principal)
+        backend = storage.get_storage(t.storage_backend)
+        if backend is None:
+            raise TransferError("dependency_unavailable",
+                                "File storage is temporarily unavailable.", status=503)
+        try:
+            backend.complete(t.storage_key, t.upload_id, t.size_bytes, parts)
+        except storage.StorageError as exc:
+            if exc.code in _FATAL_UPLOAD:
+                # Committed, then reported: the bytes are wrong and the upload
+                # is over. _apply schedules the object's deletion.
+                fatal["error"] = exc
+                return _apply(t, FAILED, reason="size_mismatch", event_type="transfer.failed",
+                              actor_user=principal.user, now=now,
+                              metadata={"upload_error": exc.code})
+            status = 400 if exc.code == "invalid_parts" else 409
+            raise TransferError(exc.code, exc.detail, status=status)
+        except storage.StorageUnavailable:
+            logger.warning("could not complete upload of transfer %s", t.id, exc_info=True)
+            raise TransferError("dependency_unavailable",
+                                "File storage is temporarily unavailable.", status=503)
+        _apply(t, SCANNING, event_type="transfer.uploaded", actor_user=principal.user,
+               now=now, fields={"storage_state": "stored", "scan_state": "pending",
+                                "expires_at": None})
+        _scan_after_commit(t.id)
+        return t
+
+    t = _act(transfer_id, principal, _complete)
+    if fatal:
+        exc = fatal["error"]
+        raise TransferError(exc.code, exc.detail, status=413 if exc.code == "too_large" else 422)
+    return t
+
+
+def download(transfer_id, *, principal):
+    """The recipient's file, as an HttpResponse — checked on **every** request:
+    party, context, state, scan verdict, storage and retention."""
+    from sessions_app.models import CollaborationAuditEvent
+
+    from . import storage
+
+    def _download(t, now):
+        if t.mode != "durable":
+            raise TransferError("not_found", "No such transfer.", status=404)
+        _assert_recipient_context(t, principal)
+        if not principal.user.is_active:
+            raise TransferError("not_found", "No such transfer.", status=404)
+        if t.state in TERMINAL and t.state != RECEIVED:
+            raise TransferError("gone", "This file is no longer available.", status=410)
+        if t.expires_at is not None and now >= t.expires_at and t.state == RECEIVED:
+            raise TransferError("gone", "This file is no longer available.", status=410)
+        if not _downloadable(t, now):
+            raise TransferError("not_ready", "This file is not ready to download yet.",
+                                status=409)
+        CollaborationAuditEvent.objects.create(
+            actor_user=principal.user, actor_context=t.recipient_context,
+            event_type="transfer.downloaded", resource_type="transfer",
+            resource_id=str(t.id), resource_version=t.version, session_kind="group",
+            session_id=t.session_id, metadata={"size_bytes": t.size_bytes, "mode": t.mode},
+        )
+        return t
+
+    t = _act(transfer_id, principal, _download)
+    backend = storage.get_storage(t.storage_backend)
+    if backend is None:
+        raise TransferError("dependency_unavailable",
+                            "File storage is temporarily unavailable.", status=503)
+    try:
+        return backend.download_response(t.storage_key, t.name,
+                                         storage.safe_content_type(t.detected_mime))
+    except storage.StorageError:
+        logger.error("durable object missing for ready transfer %s", t.id)
+        raise TransferError("gone", "This file is no longer available.", status=410)
+    except storage.StorageUnavailable:
+        raise TransferError("dependency_unavailable",
+                            "File storage is temporarily unavailable.", status=503)
+
+
+#: Scan outcomes that end the transfer, and the reason each records.
+_SCAN_FAILURES = {
+    "infected": "malware_found",
+    "size_mismatch": "size_mismatch",
+    "hash_mismatch": "hash_mismatch",
+    "missing": "storage_lost",
+    "refused": "scan_failed",
+}
+
+
+def record_scan(transfer_id, *, outcome, detail="", detected_mime=""):
+    """The scanner's verdict, written by ``scanning.process`` only.
+
+    ``clean`` is the one outcome that makes a file downloadable. ``error`` (the
+    scanner or storage could not be reached) leaves it quarantined and counts
+    an attempt; after MAX_SCAN_ATTEMPTS it fails closed. Idempotent: a verdict
+    for a transfer no longer ``scanning`` changes nothing.
+    """
+    from sessions_app.models import FileTransfer
+
+    now = timezone.now()
+    with transaction.atomic():
+        t = (FileTransfer.objects.select_for_update(of=("self",))
+             .select_related("sender", "recipient").filter(id=transfer_id).first())
+        if t is None or t.state != SCANNING:
+            return None
+        detail = (detail or "")[:128]
+        if outcome == "clean":
+            retention = timedelta(days=GlobalSettings.load().durable_transfer_retention_days)
+            return _apply(t, READY, event_type="transfer.ready", now=now, fields={
+                "scan_state": "clean", "scan_result": "", "scanned_at": now,
+                "detected_mime": (detected_mime or "")[:120], "expires_at": now + retention,
+            })
+        if outcome in _SCAN_FAILURES:
+            return _apply(t, FAILED, reason=_SCAN_FAILURES[outcome],
+                          event_type="transfer.failed", now=now, fields={
+                              "scan_state": "infected" if outcome == "infected" else "error",
+                              "scan_result": detail, "scanned_at": now,
+                          }, metadata={"scan": outcome})
+        if outcome != "error":
+            raise ValueError(f"unknown scan outcome {outcome!r}")
+        t.scan_attempts += 1
+        t.scan_state = "error"
+        t.scan_result = detail
+        if t.scan_attempts >= MAX_SCAN_ATTEMPTS:
+            return _apply(t, FAILED, reason="scan_unavailable", event_type="transfer.failed",
+                          now=now, fields={"scan_attempts": t.scan_attempts,
+                                           "scan_state": "error", "scan_result": detail},
+                          metadata={"scan": "unavailable"})
+        # Not a state change: no version bump, nobody is notified. The file
+        # simply stays quarantined until the next attempt.
+        t.save(update_fields=["scan_attempts", "scan_state", "scan_result"])
+        return t
+
+
+def purge_storage(transfer_id):
+    """Delete a ``deleting`` row's object; only then release its quota.
+
+    Retried by the sweep until the backend confirms. Never bumps the version:
+    where the bytes are is not part of the contract's ``Transfer``.
+    """
+    from sessions_app.models import FileTransfer
+
+    from . import storage
+
+    with transaction.atomic():
+        t = (FileTransfer.objects.select_for_update(of=("self",))
+             .filter(id=transfer_id).first())
+        if t is None or t.storage_state != FileTransfer.STORAGE_DELETING:
+            return False
+        backend = storage.get_storage(t.storage_backend)
+        if backend is None:
+            logger.error("transfer %s is in backend %r, which is no longer configured; "
+                         "its object cannot be deleted", t.id, t.storage_backend)
+            return False
+        try:
+            backend.delete(t.storage_key, t.upload_id)
+        except storage.StorageUnavailable:
+            logger.warning("could not delete durable object for %s; will retry", t.id,
+                           exc_info=True)
+            return False
+        t.storage_state = FileTransfer.STORAGE_DELETED
+        t.upload_id = ""
+        t.save(update_fields=["storage_state", "upload_id"])
+        return True
+
+
+def sweep_durable(now=None):
+    """The independent safeguard behind every deadline (beat, every 5 min).
+
+    Expires overdue uploads and retained files, retires `received` files at
+    retention, retries pending deletes, lists the scans to (re)run, and
+    deletes orphan objects no row accounts for. Returns what it did.
+    """
+    from sessions_app.models import FileTransfer
+
+    from . import storage
+
+    now = now or timezone.now()
+    done = {"expired": 0, "retired": 0, "purged": 0, "orphans": 0, "rescan": []}
+
+    overdue = (FileTransfer.objects.filter(mode=FileTransfer.MODE_DURABLE)
+               .filter(Q(state=UPLOADING, upload_expires_at__lte=now)
+                       | Q(state=READY, expires_at__lte=now)
+                       | Q(state=OFFERED, offer_expires_at__lte=now)
+                       | Q(state=ACCEPTED, expires_at__lte=now))
+               .values_list("id", flat=True))
+    for transfer_id in list(overdue):
+        with transaction.atomic():
+            t = (FileTransfer.objects.select_for_update(of=("self",))
+                 .filter(id=transfer_id).first())
+            due = _due(t, now) if t is not None else None
+            if due is not None:
+                _apply(t, due[0], reason=due[1], event_type=f"transfer.{due[0]}", now=now)
+                done["expired"] += 1
+
+    retired = (FileTransfer.objects
+               .filter(mode=FileTransfer.MODE_DURABLE, state=RECEIVED,
+                       storage_state=FileTransfer.STORAGE_STORED, expires_at__lte=now)
+               .update(storage_state=FileTransfer.STORAGE_DELETING))
+    done["retired"] = retired
+
+    for transfer_id in list(FileTransfer.objects
+                            .filter(storage_state=FileTransfer.STORAGE_DELETING)
+                            .values_list("id", flat=True)):
+        if purge_storage(transfer_id):
+            done["purged"] += 1
+
+    done["rescan"] = [str(i) for i in FileTransfer.objects
+                      .filter(state=SCANNING, scan_state__in=("pending", "error"))
+                      .values_list("id", flat=True)]
+
+    backends = set(FileTransfer.objects.exclude(storage_backend="")
+                   .values_list("storage_backend", flat=True).distinct())
+    if storage.get_storage() is not None:
+        backends.add(storage.get_storage().name)
+    for name in backends:
+        backend = storage.get_storage(name)
+        if backend is None:
+            continue
+        try:
+            for key, modified, upload_id in list(backend.stored_keys()):
+                if now - modified < storage.ORPHAN_GRACE:
+                    continue
+                if FileTransfer.objects.filter(
+                        storage_key=key,
+                        storage_state__in=(FileTransfer.STORAGE_RESERVED,
+                                           FileTransfer.STORAGE_STORED)).exists():
+                    continue
+                backend.delete(key, upload_id)
+                done["orphans"] += 1
+        except storage.StorageUnavailable:
+            logger.warning("orphan reconciliation skipped for %s backend", name, exc_info=True)
+    return done
