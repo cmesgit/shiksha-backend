@@ -758,6 +758,7 @@ class QuizDetailTeacherSerializer(serializers.ModelSerializer):
     # Without them the picker loads empty and the next save writes an empty
     # `chapter_tags`, silently dropping every chapter the quiz was filed under
     # — a read gap that turns into data loss the moment the write side exists.
+    is_owner = serializers.SerializerMethodField()
     chapter_tags = serializers.SerializerMethodField()
 
     class Meta:
@@ -774,7 +775,14 @@ class QuizDetailTeacherSerializer(serializers.ModelSerializer):
             "reveal_answers", "reveal_answers_after", "sections",
             # Phase 3 chapter tagging, same reason.
             "chapter_tags", "no_specific_chapter", "chapter_note",
+            # Co-teachers of the subject may read this view; the preview must
+            # not offer them Edit / Submit, which the server refuses.
+            "is_owner",
         ]
+
+    def get_is_owner(self, obj):
+        request = self.context.get("request")
+        return bool(request and obj.created_by_id == request.user.id)
 
     def get_chapter_tags(self, obj):
         return serialize_tags(obj)

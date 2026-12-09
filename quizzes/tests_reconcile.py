@@ -413,3 +413,19 @@ class ResultReportsPenaltyTest(_Phase4Base):
         self.assertEqual(r.data["negative_marks_per_wrong"], 0.25)
         self.assertEqual(r.data["wrong_count"], 1)
         self.assertEqual(r.data["penalty_deducted"], 0.25)
+
+
+class DraftViewReportsOwnershipTest(_Phase4Base):
+    def test_is_owner_true_for_creator_false_for_co_teacher(self):
+        quiz = self._quiz(questions=1)
+        r = self._teacher().get(f"/api/quizzes/{quiz.id}/draft/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.data["is_owner"])
+        # One active primary per (batch, subject): hand the subject over.
+        TeachingAssignment.objects.filter(teacher=self.teacher).update(is_active=False)
+        TeachingAssignment.objects.create(
+            batch=self.batch, subject=self.subject, teacher=self.other_teacher,
+            is_active=True)
+        r = self._teacher(self.other_teacher).get(f"/api/quizzes/{quiz.id}/draft/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertFalse(r.data["is_owner"])
