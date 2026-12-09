@@ -8,7 +8,7 @@ caller can and cannot make the machine do — what state a grant lands in, who
 may drive it, and what is written down — rather than about which private
 function got called.
 
-⚠ Engine coverage: this module runs under ``config.settings_test`` (SQLite),
+Note: Engine coverage: this module runs under ``config.settings_test`` (SQLite),
 which makes ``select_for_update`` a silent no-op. The *concurrent* claims —
 two controllers approving one device, one winner — are therefore **not**
 proven here. They live in ``tests_collaboration_races.py``, which runs on the
@@ -270,7 +270,7 @@ class EligibilityTests(GrantMachineBase):
     def test_a_peer_may_not_request_in_a_scheduled_session(self):
         """OD-01: scheduled rooms are teacher-initiated only.
 
-        🔴 Note this is the exact *opposite* of the legacy
+        Note this is the exact *opposite* of the legacy
         `group_session_policy.remote_control_enabled`, which is True for
         scheduled and False for instant. A regression that starts reading
         that attribute would invert both of these tests.

@@ -105,7 +105,7 @@ class CaptureBindingTests(GrantMachineBase):
 
 
 class CaptureMovedUnderALiveGrantTests(GrantMachineBase):
-    """🔴 The capture must not be swapped under a grant that is already live.
+    """Note: The capture must not be swapped under a grant that is already live.
 
     `heartbeat` always refused a changed descriptor; `ready/` absorbed it
     silently, and nothing re-checked at lease time — so the same change was
@@ -160,7 +160,7 @@ class CaptureMovedUnderALiveGrantTests(GrantMachineBase):
         self.assertEqual(rec["state"], host_store.STATE_READY)
 
     def test_re_declaring_before_activation_is_still_fine(self):
-        """🔴 The case that makes this scoped rather than blanket. Re-entering
+        """Note: The case that makes this scoped rather than blanket. Re-entering
         `ready/` after a capture restart is how the flow is meant to work while
         a grant is only REQUESTED or APPROVED — the ticket is not minted yet,
         and the server learns the generation at activation. Breaking this would

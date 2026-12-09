@@ -8,7 +8,7 @@ from django.utils import timezone
 
 
 # -------------------------------------------------------
-# 1️⃣ SETTINGS — singleton, mirrors global_settings.GlobalSettings
+# 1. SETTINGS — singleton, mirrors global_settings.GlobalSettings
 # -------------------------------------------------------
 
 class ScholarshipSettings(models.Model):
@@ -54,7 +54,7 @@ class ScholarshipSettings(models.Model):
 
     # ── Identity verification (parent/guardian-anchored — see
     # memory/instant-scholarship-module-scoping.md for why) ───────────────
-    # ⚠ DEFAULT FLIPPED TO False, 2026-09-09 (migration 0002). This was
+    # Note: Default flipped to False, 2026-09-09 (migration 0002). This was
     # `True`, and `Verify.jsx` labelled it "Recommended" and auto-selected it
     # — for a method that CANNOT COMPLETE. There is no callback route, so the
     # record never leaves `pending` and the screen polls forever. That was
@@ -133,7 +133,7 @@ class ScholarshipSettings(models.Model):
 
 
 # -------------------------------------------------------
-# 2️⃣ SCHOLARSHIP BANDS — admin-editable score→discount table
+# 2. SCHOLARSHIP BANDS — admin-editable score→discount table
 # -------------------------------------------------------
 
 class ScholarshipBand(models.Model):
@@ -164,7 +164,7 @@ class ScholarshipBand(models.Model):
 
 
 # -------------------------------------------------------
-# 3️⃣ QUESTION BANK — server-side only; correct_option_index never leaves this app
+# 3. QUESTION BANK — server-side only; correct_option_index never leaves this app
 # -------------------------------------------------------
 
 class ScholarshipQuestionBankItem(models.Model):
@@ -243,7 +243,7 @@ class ScholarshipQuestionBankItem(models.Model):
 
 
 # -------------------------------------------------------
-# 4️⃣ GUARDIAN VERIFICATION — the ADULT's identity, never the minor's
+# 4. GUARDIAN VERIFICATION — the ADULT's identity, never the minor's
 # -------------------------------------------------------
 
 class GuardianVerification(models.Model):
@@ -348,7 +348,7 @@ class GuardianVerification(models.Model):
 
 
 # -------------------------------------------------------
-# 5️⃣ ELIGIBILITY LEDGER — the actual anti-spam enforcement
+# 5. ELIGIBILITY LEDGER — the actual anti-spam enforcement
 # -------------------------------------------------------
 
 class ScholarshipEligibilityRecord(models.Model):
@@ -415,7 +415,7 @@ class ScholarshipEligibilityRecord(models.Model):
 
 
 # -------------------------------------------------------
-# 6️⃣ EXAM SESSION — server-owned timer, the deadline is set once and never moved
+# 6. EXAM SESSION — server-owned timer, the deadline is set once and never moved
 # -------------------------------------------------------
 
 class ExamSession(models.Model):
@@ -453,7 +453,7 @@ class ExamSession(models.Model):
     status = models.CharField(max_length=15, choices=STATUS_CHOICES, default=STATUS_IN_PROGRESS)
 
     score = models.PositiveSmallIntegerField(null=True, blank=True)
-    # Snapshot of the band table AT SCORING TIME, so editing
+    # Snapshot of the band table at scoring time, so editing
     # ScholarshipBand later never rewrites a past student's result.
     awarded_discount_pct = models.PositiveSmallIntegerField(null=True, blank=True)
     subject_breakdown = models.JSONField(default=dict, blank=True)
@@ -491,7 +491,7 @@ class ExamSession(models.Model):
 
 
 # -------------------------------------------------------
-# 7️⃣ EXAM QUESTION — per-session denormalized snapshot, shuffled per student
+# 7. EXAM QUESTION — per-session denormalized snapshot, shuffled per student
 # -------------------------------------------------------
 
 class ExamQuestion(models.Model):
@@ -548,7 +548,7 @@ class ExamAnswer(models.Model):
 
 
 # -------------------------------------------------------
-# 8️⃣ CHEAT SIGNALS — the audit trail (no generic one exists elsewhere)
+# 8. CHEAT SIGNALS — the audit trail (no generic one exists elsewhere)
 # -------------------------------------------------------
 
 class CheatSignalEvent(models.Model):
@@ -583,7 +583,7 @@ class CheatSignalEvent(models.Model):
 
 
 # -------------------------------------------------------
-# 9️⃣ AWARD — the redeemable artifact, independent lifecycle from ExamSession
+# 9. AWARD — the redeemable artifact, independent lifecycle from ExamSession
 # -------------------------------------------------------
 
 class ScholarshipAward(models.Model):

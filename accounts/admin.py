@@ -139,7 +139,7 @@ class RolePermissionAdmin(admin.ModelAdmin):
 
 
 # =========================
-# TEACHER PROFILE ADMIN
+# Teacher profile admin
 # =========================
 class TeacherCourseApplicationInline(admin.TabularInline):
     model = TeacherCourseApplication

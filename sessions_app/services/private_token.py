@@ -6,12 +6,18 @@ from livekit.api import AccessToken, VideoGrants
 
 
 def generate_private_token(user, session, display_name=None):
+    """Build a LiveKit access token for a one-to-one private session.
+
+    The identity is "<user id>_<session id>", so the same person gets a
+    distinct identity in each session. The metadata tells the room UI
+    whether this participant is the teacher or the student.
+    """
     token = AccessToken(
         settings.LIVEKIT_API_KEY,
         settings.LIVEKIT_API_SECRET,
     )
 
-    # 🔥 FIX 1: unique identity per session
+    # One identity per user per session.
     identity = f"{user.id}_{session.id}"
     token.with_identity(identity)
 
@@ -25,7 +31,7 @@ def generate_private_token(user, session, display_name=None):
 
     token.with_name(display_name)
 
-    # 🔥 FIX 2: proper role metadata
+    # Role metadata, read by the room UI.
     is_teacher = (session.teacher_id == user.id)
 
     token.with_metadata(json.dumps({
@@ -35,7 +41,7 @@ def generate_private_token(user, session, display_name=None):
         "session_id": str(session.id),
     }))
 
-    # 🔥 FIX 3: safer TTL
+    # The token is valid for one hour.
     token.with_ttl(timedelta(minutes=60))
 
     room_name = session.room_name

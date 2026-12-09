@@ -2,14 +2,14 @@
 
 design_handoff_content_studio Phase 4.
 
-⚠ There is no ``MediaAsset``. The handoff spec proposed one, but
+Note: There is no ``MediaAsset``. The handoff spec proposed one, but
 ``ContentImage`` already had six of its seven fields, auto-populates its own
 dimensions, and is already routed at ``admin/editor-images``. Building a second
 image table would have left the CMS with two libraries and two upload
 endpoints. Only ``original_name`` was missing, plus ``MediaUsage`` to record
 the reverse direction.
 
-⚠ The owning field on a post is ``BlogPost.cover``, NOT ``cover_image`` as the
+Note: The owning field on a post is ``BlogPost.cover``, NOT ``cover_image`` as the
 spec says. Getting that wrong makes the backfill silently find nothing.
 """
 import json
@@ -34,7 +34,7 @@ OWNED_IMAGE_FIELDS = [
     # Cross-app on purpose. `Course.thumbnail` is the picture BOTH public
     # surfaces read — /courses reads it directly and the homepage's featured
     # grid prefers it ahead of the showcase card's own image — so it is the
-    # single most load-bearing image on the site, and until now the library
+    # single most important image on the site, and until now the library
     # had never heard of it: no usage count, and the 409 delete guard could
     # not protect it. `Board.logo` is the featured grid's second fallback and
     # has the same problem.

@@ -116,7 +116,7 @@ class GrantRouteBase(CollaborationTestBase):
     def _service_grant(self):
         """A requested grant, built through the service layer.
 
-        🔴 Not through POST grants/ — that route cannot succeed yet; see
+        Note: Not through POST grants/ — that route cannot succeed yet; see
         ``test_creating_a_grant_reports_the_rc009_gap``.
         """
         return grant_svc.request_control(
@@ -249,7 +249,7 @@ class BrowserPlaneTests(GrantRouteBase):
 
     def test_the_action_routes_are_not_swallowed_by_the_detail_route(self):
         """`<id>/decision/` must not be parsed as a grant whose id is
-        "decision" — URL order is load-bearing here."""
+        "decision" — URL order is essential here."""
         client = self.as_target()
         res = self.post(client, f"/grants/{self.grant.public_id}/decision/",
                         {"allow": True, "capabilities": ["pointer.move"],
@@ -308,7 +308,7 @@ class SerialisationTests(GrantRouteBase):
         self.assertEqual(row["reason"], "local_stop")
 
     def test_an_unanswered_request_past_its_deadline_is_not_shown_as_live(self):
-        """🔴 The snapshot used to read the row as stored, so a request nobody
+        """Note: The snapshot used to read the row as stored, so a request nobody
         answered stayed ``requested`` until a writer or the sweep touched it:
         a reloaded owner page offered Allow/Deny on a grant the server would
         refuse with 410. Reading must apply the elapsed deadline first."""
@@ -348,7 +348,7 @@ class DevicePlaneTests(GrantRouteBase):
         self.assertTrue(after.json()["consent_nonce"])
 
     def test_a_device_can_activate_and_receives_a_ticket_and_lease(self):
-        """🔴 The happy path. Without this the suite would be refusals only
+        """Note: The happy path. Without this the suite would be refusals only
         — the exact shape of bug part 2b shipped and caught."""
         self._approve()
         nonce = self.device_get(
@@ -373,7 +373,7 @@ class DevicePlaneTests(GrantRouteBase):
         self.assertLessEqual(claims["exp"] - claims["iat"], 3)
 
     def test_a_device_can_renew_a_lease_without_an_idempotency_key(self):
-        """🔴 Deliberately exempt. Replaying a cached lease is precisely
+        """Note: Deliberately exempt. Replaying a cached lease is precisely
         what the three-second deadline exists to prevent."""
         self._approve()
         nonce = self.device_get(
@@ -410,7 +410,7 @@ class DevicePlaneTests(GrantRouteBase):
 class PlaneSeparationTests(GrantRouteBase):
 
     def test_a_signed_in_user_cannot_activate(self):
-        """🔴 The property the whole consent design rests on. A browser
+        """Note: The property the whole consent design rests on. A browser
         credential must not reach the route that opens the gate."""
         res = self.post(self.as_target(),
                         f"/grants/{self.grant.public_id}/activate/",
@@ -495,7 +495,7 @@ class CreateGrantTests(GrantRouteBase):
                                 context="learner", profile_id="p1"))
 
     def test_a_grant_can_finally_be_created_over_http(self):
-        """🔴 The happy path this route has never had.
+        """Note: The happy path this route has never had.
 
         Note what the body does NOT contain: any controller or target id.
         Both are derived — the controller from the authenticated principal,

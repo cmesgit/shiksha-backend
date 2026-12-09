@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/accounts/consumers.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/accounts/consumers.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/accounts/consumers.py
 #
 # WHAT CHANGED vs the previous version

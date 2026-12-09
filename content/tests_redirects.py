@@ -36,7 +36,7 @@ class ResolveTest(TestCase):
         Redirect.objects.create(from_path="/courses/old", to_path="/courses/new")
 
     def test_public_and_unauthenticated(self):
-        """⚠ Every visitor on a dead link runs this. Requiring a session
+        """Note: Every visitor on a dead link runs this. Requiring a session
         would make it useless for exactly the case it exists for."""
         res = APIClient().get(RESOLVE, {"path": "/courses/old"})
         self.assertEqual(res.status_code, 200, res.content)
@@ -65,7 +65,7 @@ class ResolveTest(TestCase):
             "/courses/newest")
 
     def test_a_loop_terminates_instead_of_hanging(self):
-        """⚠ Two rules edited independently can close a loop that neither
+        """Note: Two rules edited independently can close a loop that neither
         validation pass saw. The resolver must stop, not spin."""
         Redirect.objects.create(from_path="/courses/new", to_path="/courses/old")
         res = APIClient().get(RESOLVE, {"path": "/courses/old"})
@@ -116,7 +116,7 @@ class AdminCrudTest(TestCase):
         self.assertIn("from_path", res.json())
 
     def test_a_loop_through_an_existing_rule_is_refused(self):
-        """⚠ THE ONE PEOPLE ACTUALLY CREATE: B→A already exists, and someone
+        """Note: The one people actually create: B→A already exists, and someone
         adds A→B. Checking only one level deep would let this through."""
         Redirect.objects.create(from_path="/b", to_path="/a")
         res = _admin().post(ADMIN, {"from_path": "/a", "to_path": "/b"})

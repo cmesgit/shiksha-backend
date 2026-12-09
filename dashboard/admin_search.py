@@ -4,7 +4,7 @@ design_handoff_admin_counsellor, Admin v2 Phase 5. The artboard's top bar
 reads "Find a student, course, teacher or page" — none of which the existing
 search could find.
 
-WHAT WAS ALREADY THERE, AND WHY IT WASN'T ENOUGH
+What was already there, and why IT wasn't enough
 ────────────────────────────────────────────────
 `content.StudioSearchView` (GET /content/admin/search/) is a good search over
 posts, answers, pages, labels and pictures — but that is the CMS only. It
@@ -16,11 +16,11 @@ This view keeps that content half (by delegating, not reimplementing — one
 definition of "find a post") and adds the people and catalogue halves the
 artboard asks for.
 
-⚠ DELEGATION, NOT DUPLICATION. The content results come from
+Note: Delegation, not duplication. The content results come from
 `StudioSearchView`'s own queryset code. A second implementation would drift,
 and the CMS half is the part most likely to grow new types.
 
-⚠ The content half is SKIPPED, not failed, when the Studio flag is off —
+Note: The content half is SKIPPED, not failed, when the Studio flag is off —
 `IsStudioEditor` would refuse it. The response says so in `skipped` rather
 than silently returning fewer results, because "no posts matched" and "posts
 were not searched" are different answers.
@@ -42,7 +42,7 @@ PER_KIND = 5
 def _people(q):
     """Students, teachers and staff — by name or email.
 
-    ⚠ `display_name` lives on LearnerProfile, not User, and a User may have
+    Note: `display_name` lives on LearnerProfile, not User, and a User may have
     several profiles. Searching only User.email would miss anyone whose name
     is the thing you remember; searching only profiles would miss accounts
     with no profile. Both, de-duplicated on the account.

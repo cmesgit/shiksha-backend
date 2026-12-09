@@ -3,7 +3,7 @@
 Everything the Verify page and the admin screen read. Kept apart from
 `documents/serializers.py` so the library's own shapes stay readable.
 
-⚠ Nothing here recomputes a rule. Eligibility, counts and state all come from
+Note: Nothing here recomputes a rule. Eligibility, counts and state all come from
 `documents/verification.py`. A serializer that decided for itself whether
 someone may review would be the second place that decision lives, and the
 screens would disagree with the server the first time a setting changed.
@@ -198,7 +198,7 @@ class ReviewTargetSerializer(QueueItemSerializer):
 class SubmitReviewSerializer(serializers.Serializer):
     """The three checks and the note.
 
-    ⚠ The note is conditionally required, which is why this is a Serializer
+    Note: The note is conditionally required, which is why this is a Serializer
     with a `validate` rather than three fields with their own rules: whether
     `note` may be blank depends on the other three values. The design shows it
     by relabelling the field "(required)" and the button "Request changes" at
@@ -296,10 +296,10 @@ class VerificationSettingsSerializer(serializers.ModelSerializer):
         exclude = ["singleton_id"]
 
     def get_summary(self, s):
-        """The admin screen's "WHAT HAPPENS TO AN UPLOAD WITH THESE SETTINGS"
+        """The admin screen's "what happens to an upload with these settings"
         box, as six sentences.
 
-        ⚠ Derived here rather than written in the frontend, deliberately. It is
+        Note: Derived here rather than written in the frontend, deliberately. It is
         the one place the admin is told what their configuration actually does;
         a hardcoded copy would keep saying "7 days" after someone changed it to
         3, and would be believed.

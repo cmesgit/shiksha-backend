@@ -86,14 +86,14 @@ class DocumentCardSerializer(serializers.ModelSerializer):
     def get_verification(self, obj):
         """The Verified/Unverified badge and its progress line.
 
-        ⚠ `None` while the feature flag is off, and every consumer must treat
+        Note: `None` while the feature flag is off, and every consumer must treat
         that as "render no badge" rather than "unverified". Those are different
         statements: one says nothing has been checked, the other says checking
         does not exist here yet, and showing an amber "Unverified" pill on
         every document in the library the day before launch would be the
         second dressed up as the first.
 
-        ⚠ This is also the hand-rolled-dict trap this codebase has hit more
+        Note: This is also the hand-rolled-dict trap this codebase has hit more
         than six times: the model has carried `verification_status` since
         Phase 2, but until it was named HERE no screen could see it.
         """
@@ -376,7 +376,7 @@ class UploadDocumentSerializer(serializers.Serializer):
     def validate_file(self, value):
         """The set's first file. Judged by the SAME rules as `files`.
 
-        ⚠ It used to be DOCUMENT_EXTS at 50 MB. Keeping that here while
+        Note: It used to be DOCUMENT_EXTS at 50 MB. Keeping that here while
         `files` accepted LIBRARY_EXTS at 200 MB would mean the first file a
         member picked was refused and the second accepted — which reads as a
         random failure, not as a rule.

@@ -138,7 +138,7 @@ def _handle_message_created(payload):
 
     # Lazy import: same cross-app-boundary discipline chat/services.py
     # already uses for courses/enrollments/skills — notifications doesn't
-    # import chat back, so this isn't load-bearing against a real cycle,
+    # import chat back, so this isn't needed against a real cycle,
     # just consistency with how every other cross-app call in this app is
     # written.
     from notifications.services import notify

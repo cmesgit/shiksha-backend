@@ -52,7 +52,7 @@ class BunnyStorage(Storage):
         r.raise_for_status()
         return ContentFile(r.content, name=name)
 
-    # ⚠ Bunny Edge Storage DOES NOT SUPPORT HEAD. It answers **401** to a HEAD
+    # Note: Bunny Edge Storage does not support HEAD. It answers **401** to a HEAD
     # regardless of whether the key is valid or the object exists, while the
     # same key on the same URL answers GET 200 (existing) / 404 (missing).
     # Verified against prod storage: HEAD existing -> 401, HEAD missing -> 401,

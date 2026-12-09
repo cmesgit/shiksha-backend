@@ -263,7 +263,7 @@ class ComposedEventsNameTheCourseTest(CourseNamingFixture, TestCase):
     def feed_rows(self):
         return self.learner_client().get(FEED).json()["results"]
 
-    # ⚠ In this class the `body` assertion is the LOAD-BEARING one. The feed's
+    # Note: In this class the `body` assertion is the LOAD-BEARING one. The feed's
     # `course_name` is resolved at read time off `subject_id`, so it comes out
     # right whether or not the composition site passed `course_name=` — it
     # cannot detect a site that forgot. `Notification.body` is written at the

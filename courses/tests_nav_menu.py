@@ -115,7 +115,7 @@ class NavMenuBoardTypeLabelTests(TestCase):
     the public navbar with no test saying a word.
 
     The second half matters more than the first: the tab `id` and the
-    `selectedBoardGroup` it carries are the LOWERCASED STORED VALUE, not the
+    `selectedBoardGroup` it carries are the lowercased stored value, not the
     label. They travel in shared `?group=` links and in homepage CMS
     `link_state` rows already saved in the database, so they must survive any
     future rewording. A test that only checked the labels would let someone

@@ -8,7 +8,7 @@ Seed the Skill Development category catalog.
 
 Dry run by default, like the other prod-touching seeders in this repo.
 
-WHY THIS COMMAND IS PURELY ADDITIVE
+Why this command is purely additive
 -----------------------------------
 An earlier version ended with::
 
@@ -34,19 +34,19 @@ So: this command never deletes, and never deactivates. Removing a category
 is a deliberate admin action with data consequences, not a side effect of
 re-seeding.
 
-MATCHING IS CASE-INSENSITIVE ON THE SLUG
+Matching is case-insensitive on the slug
 ----------------------------------------
 ``get_or_create(slug="business")`` does NOT match the existing ``Business``
 row — it creates a second one, and the directory then shows two Business
 categories with the experts split across them. Every lookup here is
-``slug__iexact``, and an existing row KEEPS ITS OWN SLUG.
+``slug__iexact``, and an existing row keeps its own slug.
 
 That matters beyond tidiness: ``directory_views.py`` filters on
 ``category__slug`` straight from a query parameter, so a slug is a wire
 value. Re-slugging ``Business`` to ``business`` would quietly break any
 ``?cat=Business`` link already shared or bookmarked.
 
-WHAT IT WILL CHANGE ON AN EXISTING ROW
+What it will change on an existing row
 --------------------------------------
 Deliberately very little, so re-running never fights an admin's own edits:
 

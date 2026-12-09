@@ -2,7 +2,7 @@
 
 Two properties matter here and both are silent when broken:
 
-  * the material must be OWNED BY THE TEACHER, not by the admin. An
+  * the material must be owned by the teacher, not by the admin. An
     admin-owned row is visible to students and absent from every teacher
     screen, because those screens scope by TeachingAssignment and filter
     `mine` on `uploaded_by`. Nobody would look after it.

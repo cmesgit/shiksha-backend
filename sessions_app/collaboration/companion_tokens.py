@@ -4,7 +4,7 @@ Spec: `companion-architecture.md`, `architecture-decisions.md` ADR-02 as
 revised by `adr-02-revision-proposal.md` (**Option C, decided 11 November
 2026**), and `api-contracts.md` §Participant and capture APIs.
 
-🔴 **The companion's token grants `can_subscribe: true`, and that is a
+Note: **The companion's token grants `can_subscribe: true`, and that is a
 decision, not an oversight.** ADR-02 originally specified
 `can_publish_data: true` with `can_subscribe: false`, so the companion could
 be driven but could never receive anyone's camera or microphone. RC-003
@@ -32,7 +32,7 @@ What the token still enforces server-side, and must keep enforcing:
 * **a short join TTL** — the token is for joining, not for standing
   authority.
 
-🔴 **An `rcdev_` prefix proves nothing.** The prefix exists so human
+Note: **An `rcdev_` prefix proves nothing.** The prefix exists so human
 presence accounting can *exclude* a companion cheaply and fail-safe. It must
 never be the thing that makes a participant *trusted* as a companion — that
 requires a live registered host binding whose device matches. RC-009's
@@ -77,7 +77,7 @@ def companion_identity(host_binding_id):
 def looks_like_companion(identity):
     """Cheap, fail-safe test used only to EXCLUDE from human accounting.
 
-    🔴 Deliberately permissive, and deliberately not a trust check. Anything
+    Note: Deliberately permissive, and deliberately not a trust check. Anything
     carrying the reserved prefix is kept out of attendance, presence and
     capacity — including a forged one. That direction is safe: the worst a
     forgery achieves is excluding itself from a count it was never entitled
@@ -127,7 +127,7 @@ def registered_companion(identity, *, room_name=None):
         return None
     if record is None:
         return None
-    # 🔴 A terminal record is kept briefly so a polling client learns *why*
+    # Note: A terminal record is kept briefly so a polling client learns *why*
     # its share ended rather than meeting a bare 404. That courtesy must not
     # leak into trust: a closed or failed share vouches for nothing. Without
     # this, a companion whose capture was stopped keeps its standing for the
@@ -143,7 +143,7 @@ def registered_companion(identity, *, room_name=None):
 class LiveKitUnconfigured(Exception):
     """No LiveKit credentials, so no token can be signed.
 
-    🔴 Raised explicitly rather than letting the SDK's ``ValueError`` escape
+    Note: Raised explicitly rather than letting the SDK's ``ValueError`` escape
     as a 500. A deployment missing credentials is a *dependency* problem —
     the companion should back off and retry, which a 503 tells it and an
     opaque server error does not. It also keeps the failure legible in logs
@@ -175,7 +175,7 @@ def mint_join_token(record, *, display_name=None):
         settings.LIVEKIT_API_SECRET,
     )
     token.with_identity(identity)
-    # 🔴 Visible, and named so a human can recognise it. Option C's residual
+    # Note: Visible, and named so a human can recognise it. Option C's residual
     # risk — a stolen credential used by an attacker's client — is bounded
     # partly by the companion being an observable participant rather than a
     # silent one. A second, unexpected "… — Remote Companion" in the roster
@@ -205,7 +205,7 @@ def _ttl():
 def _restrict_publish_sources(grants):
     """Pin publishing to the screen, where the SDK can express it.
 
-    🔴 Set defensively rather than passed to the constructor. The installed
+    Note: Set defensively rather than passed to the constructor. The installed
     ``livekit-api`` may predate ``can_publish_sources``; passing it as a
     kwarg would raise at construction and take down the share route
     entirely, which is a worse failure than a token that is merely broader

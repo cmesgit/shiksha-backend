@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/accounts/middleware.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/accounts/middleware.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/accounts/middleware.py
 #
 # WHAT CHANGED vs the previous version
@@ -89,7 +89,7 @@ class JWTAuthMiddleware(BaseMiddleware):
         if token:
             return token
 
-        # 2) ?token= query param — LOCAL DEV ONLY (settings.DEBUG). A token in
+        # 2) ?token= query param — Local dev only (settings.DEBUG). A token in
         # the URL ends up in server/proxy access logs, so this must never be
         # honored on a deployed environment (dev droplet or prod both run with
         # DEBUG=False). No frontend code currently populates this in a way

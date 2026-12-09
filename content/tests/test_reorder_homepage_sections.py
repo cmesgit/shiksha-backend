@@ -2,7 +2,7 @@
 #
 #     python manage.py test content.tests.test_reorder_homepage_sections
 #
-# Same headline assertion as test_seed_contact_copy: A DRY RUN WRITES NOTHING.
+# Same headline assertion as test_seed_contact_copy: A dry run writes nothing.
 # transaction.savepoint() is a silent no-op in autocommit mode, so a dry run
 # built on savepoint_rollback() commits everything it claims to be discarding —
 # this repo has shipped that exact bug (seed_academy_launch). The command under

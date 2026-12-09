@@ -122,7 +122,7 @@ async def main():
     await th(ctrl.csrf)
     log("both browsers logged in")
 
-    # 🔴 Every run pairs a NEW device, and an account may hold at most five
+    # Note: Every run pairs a NEW device, and an account may hold at most five
     # (device_limit_reached). Without this the harness works four times and
     # then fails with an error that looks like a pairing bug. Unlinking first
     # also makes the run idempotent, which matters more than tidiness: a
@@ -140,7 +140,7 @@ async def main():
     code = await comp.expect("PAIRING_CODE")
     check(bool(code), "companion produced a pairing code", code)
 
-    # 🔴 T02: a stolen code is worthless without the device half, and a stolen
+    # Note: T02: a stolen code is worthless without the device half, and a stolen
     # browser session is worthless without the code. Confirming is the browser's
     # ONLY role in pairing — it cannot complete one.
     r = await th(owner.post, "/pairings/confirm/", {"user_code": code})
@@ -262,7 +262,7 @@ async def main():
     gid = req.json()["id"]
     gver = req.json()["version"]
 
-    # 🔴 Approving is the owner's, and only the owner's. The controller asking
+    # Note: Approving is the owner's, and only the owner's. The controller asking
     # does not reserve the device; approval is what does.
     dec = await th(owner.post, f"/grants/{gid}/decision/", {
         "allow": True, "capabilities": ["pointer.move"], "expected_version": gver,

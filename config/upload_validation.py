@@ -37,11 +37,11 @@ DOCUMENT_EXTS = {".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx"}
 # The TYPE list below is the design's. The SIZE limit is not — see
 # LIBRARY_MAX_MB at the end of this block.
 #
-# ⚠ This is a SEPARATE constant, not a widening of DOCUMENT_EXTS. That set is
+# Note: This is a SEPARATE constant, not a widening of DOCUMENT_EXTS. That set is
 # shared with forum attachments and the scholarship KYC upload, and neither of
 # those should start accepting video and archives because the library does.
 #
-# ⚠ Every extension here needs a _SIGNATURES entry or a deliberate None.
+# Note: Every extension here needs a _SIGNATURES entry or a deliberate None.
 # validate_upload() only sniffs when a signature exists, so an extension added
 # to this list and forgotten below is allowed through on its name alone —
 # which is precisely the hole this module was written to close. The test suite
@@ -69,7 +69,7 @@ LIBRARY_EXTS = DOCUMENT_EXTS | IMAGE_EXTS | {
 # The library's own ceiling. Deliberately not a change to any other caller's
 # limit — validate_upload takes max_mb per call for exactly this reason.
 #
-# ⚠ 50, NOT the design's 200. Reverted by the owner on 2026-11-13. The file
+# Note: 50, NOT the design's 200. Reverted by the owner on 2026-11-13. The file
 # TYPES stay widened; only the size came back down. The reason is storage, not
 # validation: dev and prod share one public Bunny zone which is served
 # unauthenticated and has no backup, so a 200 MB ceiling on user-uploaded
@@ -105,7 +105,7 @@ _SIGNATURES = {
     ".ogg":  [b"OggS"],
     ".mkv":  [b"\x1a\x45\xdf\xa3"],
     ".rtf":  [b"{\\rtf"],
-    # ⚠ mp4/mov/m4a/webm have NO usable prefix signature here. The ISO-BMFF
+    # Note: mp4/mov/m4a/webm have NO usable prefix signature here. The ISO-BMFF
     # family puts its "ftyp" box at offset 4, not 0, and WebM shares Matroska's
     # EBML header, so a startswith() check is the wrong shape for all four.
     # Listed as None rather than omitted so the "every LIBRARY_EXT is

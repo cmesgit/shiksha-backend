@@ -10,7 +10,7 @@ import os
 
 
 # ==========================================
-# FILE TYPE VALIDATOR
+# File type validator
 # ==========================================
 
 BLOCKED_EXTENSIONS = [
@@ -99,7 +99,7 @@ def validate_submission_file(file):
 
 
 # ==========================================
-# ASSIGNMENT FILE SERIALIZER
+# Assignment file serializer
 # ==========================================
 
 class AssignmentFileSerializer(serializers.ModelSerializer):

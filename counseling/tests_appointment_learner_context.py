@@ -64,7 +64,7 @@ class LearnerContextTest(TestCase):
         self.assertFalse(data["booked_by_other"])
 
     def test_a_parent_booking_for_a_child_IS_flagged(self):
-        """⚠ THE POINT. booked_by is the account holder; learner_profile is
+        """Note: THE POINT. booked_by is the account holder; learner_profile is
         who the session is for. A parent booking for a dependent makes those
         two different accounts — that difference IS the signal."""
         parent = User.objects.create_user(

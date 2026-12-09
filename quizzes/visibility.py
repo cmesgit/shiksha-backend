@@ -17,7 +17,7 @@ and "batch scope matches" is three cases, in priority order:
 
   1. `batches` (M2M) is non-empty  → visible only to those batches.
   2. `batches` is empty, `batch` (legacy FK) is set → visible only to that
-     batch. This fallback is load-bearing, not tidiness: QuizCreateSerializer
+     batch. This fallback is essential, not tidiness: QuizCreateSerializer
      and TeacherQuizDuplicateView still write only the legacy FK, so without
      it a freshly created batch-scoped quiz would have an empty `batches` set,
      fall into case 3, and leak to every batch of the course.

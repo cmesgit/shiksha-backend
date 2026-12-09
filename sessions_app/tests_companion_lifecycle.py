@@ -5,7 +5,7 @@ words: "no attendance or capacity inflation; no camera/mic/subscription
 privilege; viewer/spectator cannot mint companion token; stale token cannot
 grant input".
 
-🔴 The sharpest of those is the **asymmetry** between excluding and
+Note: The sharpest of those is the **asymmetry** between excluding and
 trusting. An `rcdev_` prefix must be enough to keep a participant OUT of
 human accounting (fail-safe — a forgery only excludes itself from a count it
 was never entitled to join), and must be nowhere near enough to let one IN
@@ -264,7 +264,7 @@ class DescriptorValidationTests(HostBindingBase):
 class CompanionIdentityTests(HostBindingBase):
 
     def test_exclusion_is_permissive_on_purpose(self):
-        """🔴 Direction one: anything prefixed is kept OUT of human counts.
+        """Note: Direction one: anything prefixed is kept OUT of human counts.
 
         Fail-safe. The worst a forgery achieves is excluding itself from a
         count it was never entitled to appear in.
@@ -281,7 +281,7 @@ class CompanionIdentityTests(HostBindingBase):
                 self.assertFalse(companion_tokens.looks_like_companion(identity))
 
     def test_trust_requires_a_live_registered_binding(self):
-        """🔴 Direction two, and the acceptance criterion verbatim:
+        """Note: Direction two, and the acceptance criterion verbatim:
         "Prevent unknown prefixed identities being treated as valid
         companion." A well-formed prefix with no binding behind it is
         nothing."""
@@ -381,7 +381,7 @@ class CompanionTokenTests(HostBindingBase):
                          ["screen_share"])
 
     def test_the_token_grants_subscribe_and_that_is_adr02_option_c(self):
-        """🔴 Asserted so nobody "fixes" it back to False.
+        """Note: Asserted so nobody "fixes" it back to False.
 
         LiveKit has no data/media split: can_subscribe=False makes the
         companion deaf, receiving no input at all. Media isolation is
@@ -488,7 +488,7 @@ class AssistanceSwitchTests(HostBindingBase):
 
         host_bindings.close(hb_id, principal=_principal(self.owner))
         grant.refresh_from_db()
-        # 🔴 `revoked`, not `failed`, and that is the protocol being obeyed
+        # Note: `revoked`, not `failed`, and that is the protocol being obeyed
         # rather than a compromise: `failed` is only reachable from
         # approved/active/paused. This grant was still `requested`, so it is
         # revoked — with `capture_lost` preserved as the reason, so the

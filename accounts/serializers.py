@@ -26,7 +26,7 @@ def default_learner(user):
 
 
 # =====================================================
-# PROFILE READ SERIALIZER (/me/)
+# Profile read serializer (/me/)
 # =====================================================
 
 class ProfileSerializer(serializers.ModelSerializer):
@@ -60,7 +60,7 @@ class ProfileSerializer(serializers.ModelSerializer):
 
 
 # =====================================================
-# PROFILE UPDATE SERIALIZER
+# Profile update serializer
 # =====================================================
 
 class ProfileUpdateSerializer(serializers.ModelSerializer):
@@ -77,7 +77,7 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
 
 
 # =====================================================
-# UPDATE USER + PROFILE
+# Update user + profile
 # =====================================================
 
 class UserUpdateSerializer(serializers.ModelSerializer):
@@ -181,7 +181,7 @@ class UserMeSerializer(serializers.ModelSerializer):
 
 #removed
 # =====================================================
-# STUDENT FORM FILLUP SERIALIZER (REVAMPED)
+# Student form fillup serializer (revamped)
 # =====================================================
 
 class StudentFormFillupSerializer(serializers.Serializer):
@@ -293,7 +293,7 @@ class StudentFormFillupSerializer(serializers.Serializer):
 
 
 # =====================================================
-# TEACHER FORM FILLUP SERIALIZER (REVAMPED)
+# Teacher form fillup serializer (revamped)
 # =====================================================
 
 # Ceiling for an applicant-uploaded document. Matches the "max 50MB" the
@@ -620,7 +620,7 @@ class TeacherFormFillupSerializer(serializers.Serializer):
 
 
 # =====================================================
-# TEACHER LIST SERIALIZER
+# Teacher list serializer
 # =====================================================
 
 class TeacherListSerializer(serializers.Serializer):
@@ -652,7 +652,7 @@ class TeacherListSerializer(serializers.Serializer):
 
 
 # =====================================================
-# STUDENT VALIDATION SERIALIZER (for group session form)
+# Student validation serializer (for group session form)
 # =====================================================
 
 class StudentValidationSerializer(serializers.Serializer):
@@ -664,7 +664,7 @@ class StudentValidationSerializer(serializers.Serializer):
 
 
 # =====================================================
-# CHANGE PASSWORD SERIALIZER
+# Change password serializer
 # =====================================================
 
 class ChangePasswordSerializer(serializers.Serializer):
@@ -677,7 +677,7 @@ class ChangePasswordSerializer(serializers.Serializer):
 
 
 # =====================================================
-# PASSWORD RESET SERIALIZERS
+# Password reset serializers
 # =====================================================
 
 class PasswordResetRequestSerializer(serializers.Serializer):

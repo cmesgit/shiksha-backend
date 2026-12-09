@@ -1,3 +1,21 @@
+"""Quiz API views: teachers build quizzes, students take them.
+
+URLs are in quizzes/urls.py. Roughly in file order:
+
+- Teacher side: create a quiz, add questions (one or in bulk), set sections,
+  submit it for admin review, assign it to a batch, duplicate, delete, stats.
+  A quiz becomes visible to students only when it is assigned
+  (`is_assigned`), not when it is published.
+- Student side: dashboard, start an attempt, check an answer, submit, see
+  results, chapter practice.
+- Admin side: the question bank and the quiz review queue.
+- Public Quiz Hub: the only anonymous endpoints, near the end of the file.
+
+Who may see a quiz is decided in quizzes/visibility.py, not here. Note that
+quizzes use a different batch rule from materials and assignments: a learner
+with no batch sees only course-wide quizzes. Use `visible_quiz_q()` rather
+than writing the rule again.
+"""
 import json
 import logging
 import uuid
@@ -627,7 +645,7 @@ class TeacherQuizAssignView(APIView):
         serializer.is_valid(raise_exception=True)
         assign = serializer.validated_data["assign"]
         # Absent (vs []) means "don't touch the scope" — see the serializer's
-        # docstring for why that distinction is load-bearing.
+        # docstring for why that distinction is essential.
         batches = serializer.validated_data.get("batch_ids")
 
         with transaction.atomic():
@@ -1648,7 +1666,7 @@ class StartQuizView(APIView):
     (PENDING) attempt in progress, in which case we return the existing one
     to prevent ghost attempts from page refreshes.
 
-    ⚠️ Starting a fresh attempt over an ALREADY-SUBMITTED one now requires
+    Note: Starting a fresh attempt over an ALREADY-SUBMITTED one now requires
     an explicit `{"new_attempt": true}` in the body. Without it, this
     returns the submitted attempt with `already_submitted: true` and creates
     nothing. Reason: the attempt route re-mounts and calls this endpoint on
@@ -1704,7 +1722,7 @@ class StartQuizView(APIView):
             LearnerProfile.objects.select_for_update().get(pk=learner.pk)
 
             # ── Reuse an existing PENDING attempt instead of creating a new
-            # one ── Scoped to the ACTIVE LEARNER PROFILE: without this, a
+            # one ── Scoped to the active learner profile: without this, a
             # sibling on the same account would resume (and submit into)
             # another child's in-flight attempt.
             existing_pending = QuizAttempt.objects.filter(
@@ -1764,7 +1782,7 @@ class StartQuizView(APIView):
                 # having #1 silently burned by a ghost. Guarded on the answer
                 # count anyway, so a resumed attempt that somehow holds answers is
                 # closed out (SUBMITTED), never destroyed.
-                # ⚠ Except where attempts are RATIONED: deleting an expired
+                # Note: Except where attempts are RATIONED: deleting an expired
                 # attempt on a max_attempts quiz let a learner open the paper,
                 # read it, let it lapse and start again with a full clock —
                 # forever, since only SUBMITTED attempts count toward the
@@ -3142,7 +3160,7 @@ class TeacherGenerateAIQuestionsView(APIView):
 
 
 # =====================================================
-# TEACHER QUESTION BANK
+# Teacher question bank
 # =====================================================
 
 class BankQuestionPagination(PageNumberPagination):
@@ -3561,7 +3579,7 @@ class AdminQuestionBankQueueView(generics.ListAPIView):
         qs = (
             Question.objects
             .exclude(bank_state=Question.BANK_STATE_PRIVATE)
-            # ⚠ quiz__isnull=False keeps this queue what its name says: the
+            # Note: quiz__isnull=False keeps this queue what its name says: the
             # things TEACHERS have suggested. Question.quiz became nullable
             # for the public Quiz Hub, and a standalone bank question defaults
             # to bank_state="suggested" like any other (the save() invariant
@@ -3612,7 +3630,7 @@ class AdminQuestionBankQueueView(generics.ListAPIView):
         self._chapter_tags_by_quiz = {
             qid: serialize_tags(quiz) for qid, quiz in quizzes.items()
         }
-        # ⚠ THE AGGREGATES MUST CARRY THE SAME quiz__isnull=False AS THE LIST.
+        # Note: The aggregates must carry the same quiz__isnull=False as the list.
         # Without it the stat tiles count standalone bank questions that the
         # list below deliberately excludes, so the screen reads "1,847
         # waiting" above a queue showing 12 — and an admin reasonably concludes
@@ -4221,7 +4239,7 @@ class AdminQuestionTagMergeView(APIView):
 # =====================================================
 # PUBLIC — the Quiz Hub (design_handoff_public_quiz_hub Phase 5)
 #
-# ⚠ THE ONLY ANONYMOUS ENDPOINTS IN THIS FILE. Everything else here requires
+# Note: The only anonymous endpoints in this file. Everything else here requires
 # a role. `permission_classes = [IsPublicQuizHubEnabled]` alone is deliberate:
 # that class checks the flag and nothing else, so a signed-out visitor is
 # allowed through when the Hub is on and gets a readable 503 when it is off.
@@ -4239,7 +4257,7 @@ class PublicPracticeSetListView(generics.ListAPIView):
     Published sets only. Paginated — the hub grid loads a page at a time and
     the set count is expected to grow well past one screen.
 
-    ⚠ SEARCH AND SORT ARE SERVER-SIDE BECAUSE THE LIST IS PAGINATED. Doing
+    Note: Search and sort are server-side because the list is paginated. Doing
     either in the browser would apply it to the loaded page only, so "hardest
     first" would mean "the hardest of the first 50" while looking like it
     meant the whole catalogue — wrong in a way no one would notice until
@@ -4321,7 +4339,7 @@ class PublicPracticeSetDetailView(generics.RetrieveAPIView):
     Looked up by SLUG, not id: these URLs are shared and bookmarked, and a
     UUID in the address bar tells a visitor nothing.
 
-    ⚠ A DRAFT set 404s here rather than 403ing. "You may not see this" would
+    Note: A DRAFT set 404s here rather than 403ing. "You may not see this" would
     confirm that a set by that name exists, which is information an anonymous
     visitor has no business getting from an unpublished editorial draft.
     """
@@ -4404,7 +4422,7 @@ class PublicAttemptStartView(APIView):
     """
     POST /quizzes/public/sets/<slug>/attempts/ → {attempt_id, questions[]}
 
-    ⚠ THE SNAPSHOT HAPPENS HERE, and it is the whole reason starting an
+    Note: The snapshot happens here, and it is the whole reason starting an
     attempt is a POST rather than the client just grading itself against the
     detail endpoint. A PracticeSet resolves its questions with a live query
     (Phase 5), so its membership drifts as curation lands. Writing one
@@ -4415,7 +4433,7 @@ class PublicAttemptStartView(APIView):
     Anonymous callers get a row with account=NULL. The returned id is a
     capability — hold it to submit and to read the review back.
 
-    ⚠ THROTTLED. This is the app's only anonymous endpoint that writes on
+    Note: THROTTLED. This is the app's only anonymous endpoint that writes on
     every call, so it is the one that can be flooded into filling a table.
     See the `quiz_attempt_start` rate for why the cap is generous rather
     than tight.
@@ -4544,7 +4562,7 @@ class PublicAttemptDetailView(APIView):
     """
     GET /quizzes/public/attempts/<uuid>/ — the review.
 
-    ⚠ Refuses BEFORE submission. This response carries the correct choice and
+    Note: Refuses BEFORE submission. This response carries the correct choice and
     the explanation for every question; serving it mid-attempt would hand over
     the answer key to anyone who opened a second tab.
     """

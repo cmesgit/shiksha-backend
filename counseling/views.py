@@ -178,7 +178,7 @@ def _revoke_counselor_role(user):
     counselling track, so unlike teachers there is no "another track is still
     approved" case to check first.
 
-    ⚠ This matters even though `IsApprovedCounselor` gates the console on
+    Note: This matters even though `IsApprovedCounselor` gates the console on
     `status` and not on the role: `forum/utils.py:39` reads
     has_role("COUNSELOR") to award a COUNSELOR badge, so a rejected
     applicant kept wearing one. Deactivates rather than deletes, so a later
@@ -1211,7 +1211,7 @@ class AdminApplicationActionView(APIView):
     role; suspend hides from the directory and blocks the counselor
     console (status gate) without deleting anything.
 
-    ⚠ Every action re-checks the row's CURRENT status under
+    Note: Every action re-checks the row's CURRENT status under
     `select_for_update()` before touching it, and refuses with a 400 when
     the transition isn't legal. Without that re-check two admins clicking
     Approve seconds apart BOTH got a 200 and the applicant was emailed

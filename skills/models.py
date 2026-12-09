@@ -91,7 +91,7 @@ class ExpertProfile(models.Model):
     category = models.ForeignKey(
         SkillCategory, on_delete=models.SET_NULL, null=True, related_name="experts"
     )
-    # An expert can teach MORE THAN ONE subject. `categories` is the full set;
+    # An expert can teach more than one subject. `categories` is the full set;
     # `category` is kept as the primary subject for backward compatibility and
     # is always synced to the first entry of `categories`.
     categories = models.ManyToManyField(

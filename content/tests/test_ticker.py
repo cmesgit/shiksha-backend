@@ -52,7 +52,7 @@ class LiveWindowTest(TestCase):
 
 
 class ForSlotTest(TestCase):
-    """⚠ The reason `for_slot` casts to text instead of using
+    """Note: The reason `for_slot` casts to text instead of using
     `slots__contains=[slot]`: that lookup raises NotSupportedError on SQLite,
     which is what the test settings run. Measured on both engines 2026-09-10.
     These tests therefore execute the same code path production does."""
@@ -162,7 +162,7 @@ class MetricTest(TestCase):
         self.assertEqual(a.resolved_metric, ("1", "DAY LEFT"))
 
     def test_a_deadline_metric_cannot_be_stored(self):
-        """⚠ THE POINT. A stored '21 DAYS LEFT' is wrong tomorrow and nothing
+        """Note: THE POINT. A stored '21 DAYS LEFT' is wrong tomorrow and nothing
         would ever correct it. Refusing beats accepting-then-ignoring, which
         would show the admin their number vanishing with nothing to debug."""
         a = Announcement(message="x", slots=[TickerSlot.HERO],
@@ -192,7 +192,7 @@ class MetricTest(TestCase):
 
 
 class BackfillMigrationTest(TestCase):
-    """⚠ THE POINT OF THIS TEST. `slots = JSONField(default=list)` applies only
+    """Note: The point of this test. `slots = JSONField(default=list)` applies only
     to rows created after the migration; every row that already exists gets
     `[]`, and `for_slot("navbar")` then matches none of them — silently
     emptying the one ticker slot already live on the public site. A field
@@ -233,7 +233,7 @@ class BackfillMigrationTest(TestCase):
         self.assertEqual(Announcement.objects.for_slot(TickerSlot.NAVBAR).count(), 1)
 
     def test_status_defaults_to_published_so_the_backfill_is_immediately_live(self):
-        """⚠ `StatusedContentModel.status` defaults to **PUBLISHED**
+        """Note: `StatusedContentModel.status` defaults to **PUBLISHED**
         (`content/models.py:127-130`), and `starts_at` to now. So a bare
         `create()` is live the instant it is written — there is no draft step
         to catch a mistake. That is why the backfill takes effect immediately
@@ -312,7 +312,7 @@ class PublicEndpointTest(TestCase):
         cache.clear()
 
     def test_the_navbar_payload_is_unchanged(self):
-        """⚠ THE REGRESSION THAT MATTERS. The site-wide strip has always
+        """Note: The regression that matters. The site-wide strip has always
         called this endpoint with no parameters. Phase 1 must not change one
         key it reads, one value, or which rows come back. The ticker fields
         are additive — present, but nothing the strip looks at moved."""
@@ -504,7 +504,7 @@ class AdminEndpointTest(TestCase):
 
 
 class EmptySlotsFallsBackToNavbarTest(TestCase):
-    """⚠ CAUGHT BY AN EXISTING TEST, NOT A NEW ONE.
+    """Note: Caught by an existing test, not A NEW ONE.
 
     `content.tests.test_content.OtherEndpointTests.test_announcement_live_window`
     creates announcements with no `slots` and expects them on the public
@@ -587,7 +587,7 @@ class TickerBandSectionTest(TestCase):
         self.assertLessEqual(len(HomeSection.TICKER_BAND.value), 24)
 
     def test_the_migration_appends_an_order_row_without_renumbering(self):
-        """⚠ THE POINT. Without a HomeSectionOrder row the band can never
+        """Note: THE POINT. Without a HomeSectionOrder row the band can never
         render — ShikshaHome.jsx builds its list from the order endpoint — and
         `reorder/` 400s on a set that omits it. Appending rather than
         inserting is what stops an existing arrangement being reshuffled."""
@@ -636,7 +636,7 @@ class TickerBandSectionTest(TestCase):
 class ImageDownscaleTest(TestCase):
     """A ticker picture is downscaled and recompressed on upload.
 
-    ⚠ The point: `validate_cms_image` CAPS uploads at 2560px/5MB but never
+    Note: The point: `validate_cms_image` CAPS uploads at 2560px/5MB but never
     shrank them, so a phone photo was served at full weight into a 168px
     card — the most expensive image on the homepage doing the least work.
     """
@@ -668,7 +668,7 @@ class ImageDownscaleTest(TestCase):
             self.assertEqual(im.height, 300)
 
     def test_resaving_does_not_recompress(self):
-        """⚠ Guarded on _committed. Without it, every unrelated edit — the
+        """Note: Guarded on _committed. Without it, every unrelated edit — the
         row's on/off switch, say — would re-open and re-encode the same
         image, losing quality on each save."""
         a = Announcement.objects.create(message="x", image=self._png(2400, 1200))

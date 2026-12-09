@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/config/celery.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/config/celery.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/config/celery.py
 #
 # WHAT CHANGED vs the previous version

@@ -4,7 +4,7 @@
 # transcribed verbatim so seed_homepage_defaults can materialise it as CMS
 # rows. Mirrors the convention of courses/.../_catalog_seed_data.py.
 #
-# TRANSCRIBED, NOT AUTHORED. Every string here is copied from the frontend
+# Transcribed, not authored. Every string here is copied from the frontend
 # fallback constants listed in the per-group comments below. Seeding these
 # must leave the rendered page byte-identical -- the only change is that the
 # copy now comes from the database and is editable in Admin-dashboard.
@@ -199,7 +199,7 @@ BLOCKS = [   # FEATURED_COURSES and FAQ render their *items* from ShowcaseCourse
         'status': 'published'},
     # ── /about page — About2.jsx (was 100% hardcoded; see HomeSection's
     #    ABOUT_* docstring in content/models.py). The hero badge's junk
-    #    string "DONT HACK US !!" (About2.jsx:59) is deliberately replaced
+    #    string "dont hack us !!" (About2.jsx:59) is deliberately replaced
     #    with the real brand tagline used elsewhere on the site — every
     #    other string below is verbatim.
     {   'section': 'about_hero',

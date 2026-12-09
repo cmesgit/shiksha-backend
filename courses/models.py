@@ -1,3 +1,11 @@
+"""Course catalogue models.
+
+`Board` and `CourseCategory` group courses for the navbar and catalogue.
+A `Course` has `Subject`s, a subject has `Chapter`s, and students are placed
+in a `Batch`. `TeachingAssignment` says which teacher teaches which subject,
+for the whole course or for one batch; every teacher-side screen scopes
+through it.
+"""
 import uuid
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -256,7 +264,7 @@ class Chapter(models.Model):
     # chapter an admin authored, which is what an admin needs in order to
     # review them and decide whether to promote one into the syllabus proper.
     #
-    # NOTE ON THE BACKFILL: rows that predate this field are indistinguishable
+    # Note on the backfill: rows that predate this field are indistinguishable
     # — the shipped resolve_or_create_chapter() path left no trace — so they
     # all default to is_custom=False. See migration 0036's docstring.
     # ── Term plan ────────────────────────────────────────────────────────
@@ -265,7 +273,7 @@ class Chapter(models.Model):
     # has no term plan, and the student UI then shows progress WITHOUT an
     # on-track judgement rather than inventing one.
     #
-    # 🔴 Deliberately a date per CHAPTER rather than a start/end per subject
+    # Note: Deliberately a date per CHAPTER rather than a start/end per subject
     # with chapters spread evenly. Syllabuses are not uniformly paced — a
     # 40-page chapter and a 6-page one do not take the same fortnight — and an
     # evenly-spread estimate would produce confident "BEHIND" labels that are
@@ -683,7 +691,7 @@ class NavMenuLink(models.Model):
     anything at all about "Skill & Career", which had no catalogue backing
     and was therefore hardcoded in Navbar.jsx.
 
-    ⚠ REPLACE, PER COLUMN — decided 2026-09-10. A column with NO active rows
+    Note: Replace, per column — decided 2026-09-10. A column with NO active rows
     behaves exactly as it does today. Add one row and you own that column
     outright. The alternative (appending to the derived list) was rejected
     because it gives no way to remove or reorder a derived entry, which is

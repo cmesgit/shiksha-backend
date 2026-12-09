@@ -28,7 +28,7 @@ def sweep_research_reviews():
 # ─────────────────────────────────────────────────────────────────────────────
 # Community verification (shiksha-backend/docs/EXPLORE_VERIFICATION.md)
 # ─────────────────────────────────────────────────────────────────────────────
-# ⚠ Why these exist: `documents/verification.py` grew a complete invite engine
+# Note: Why these exist: `documents/verification.py` grew a complete invite engine
 # — invite_reviewers, expire_stale_invites, the reminder and inactivity
 # settings — that NOTHING CALLED. Every one of those functions was unit-tested
 # and inert, so six of the nineteen admin settings were configurable,
@@ -130,7 +130,7 @@ def sync_teacher_reviewers():
     except Exception:
         return {"skipped": "courses unavailable"}
 
-    # ⚠ teacher__isnull=False is not optional. Prod carries ACTIVE PRIMARY
+    # Note: teacher__isnull=False is not optional. Prod carries ACTIVE PRIMARY
     # rows with nobody in them (TeachingAssignment.teacher is SET_NULL), and
     # without this the values_list yields None.
     teacher_ids = set(

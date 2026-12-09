@@ -496,7 +496,7 @@ class TickerSlot(models.TextChoices):
 class TickerKind(models.TextChoices):
     """The eight card treatments the design actually draws.
 
-    ⚠ This is NOT the eight content types from the design Q&A — those named a
+    Note: This is NOT the eight content types from the design Q&A — those named a
     blog-post card the design never drew, and never named MILESTONE or
     MENTOR_SPOTLIGHT. Decided 2026-09-10 (handoff README §14 #11): follow what
     is drawn, so every value has a rendering. Adding `blog_post` later is one
@@ -535,7 +535,7 @@ class AnnouncementQuerySet(models.QuerySet):
     def for_slot(self, slot):
         """Live items targeting one `TickerSlot`, pinned ones first.
 
-        ⚠ Matches the JSON as TEXT rather than using `slots__contains=[slot]`.
+        Note: Matches the JSON as TEXT rather than using `slots__contains=[slot]`.
         That lookup is **PostgreSQL-only — it raises NotSupportedError on
         SQLite**, which is what `config.settings_test` runs on. A vendor branch
         would be worse than this: the Postgres arm would be the one serving
@@ -548,7 +548,7 @@ class AnnouncementQuerySet(models.QuerySet):
         single-digit rows, so losing the index is not a cost worth a second
         code path.
 
-        ⚠ **An empty `slots` counts as navbar.** Migration 0036 backfills the
+        Note: **An empty `slots` counts as navbar.** Migration 0036 backfills the
         rows that existed, but the field defaults to `[]`, so anything created
         by a path that does not set it — the Django admin, a fixture, a
         management command, a test — would otherwise be written successfully
@@ -979,7 +979,7 @@ class HomeSection(models.TextChoices):
     # appears in HomeSectionOrder — that model is homepage-sequence only.
     COURSES_HERO = "courses_hero", "Courses Hero"
     # /about page — same reasoning as COURSES_HERO. Its five sections were
-    # 100% hardcoded in About2.jsx (including a stray "DONT HACK US !!" left
+    # 100% hardcoded in About2.jsx (including a stray "dont hack us !!" left
     # in the hero badge), so nothing on that page could be corrected without
     # a frontend deploy. Prose lives in HomeContentBlock, the repeatable
     # bullets/pillars/cards in HomeListItem. Not homepage sections, so they
@@ -1382,14 +1382,14 @@ class ContentRevision(models.Model):
     Generic across every content model, which is what lets the History screen
     and its Undo work from one feed instead of one feed per table.
 
-    ⚠ Distinct from ``BlogRevision`` above, deliberately. That one is
+    Note: Distinct from ``BlogRevision`` above, deliberately. That one is
     blog-only, body-only, written from ``BlogPostAdminViewSet.perform_update``,
     and its docstring states its unbounded retention is intentional. Do not
     fold the two together: the block editor and its legacy-HTML importer both
     depend on ``BlogRevision``'s exact shape, and the pruning policy here would
     silently start deleting hand-authored chapter history.
 
-    ⚠ Written by ``content.revisions.record_revision``, called explicitly from
+    Note: Written by ``content.revisions.record_revision``, called explicitly from
     the admin views — NEVER from a ``post_save`` signal. A signal fires during
     migrations, during ``seed_content`` / ``_homepage_seed_data`` (~150 rows in
     one run), and on the public site's own writes, which would fill the History
@@ -1504,7 +1504,7 @@ class MediaUsage(models.Model):
     ``HomeContentBlock.image``, ``HomeListItem.image``, ``courses.Course``'s
     ``thumbnail`` and ``courses.Board.logo``) and will span more.
 
-    ⚠ ``object_id`` is a CharField, NOT the PositiveIntegerField this shipped
+    Note: ``object_id`` is a CharField, NOT the PositiveIntegerField this shipped
     with. The four original owners all live in ``content`` and have integer
     PKs; ``courses.Course`` and ``courses.Board`` have **UUID** primary keys,
     which cannot be stored in an integer column at all. Widening it is what
@@ -1765,7 +1765,7 @@ class DemoVideo(StatusedContentModel):
 class Redirect(models.Model):
     """One old path → one new path, for links that have already escaped.
 
-    WHY THIS IS A MODEL AND NOT nginx CONFIG, AND NOT DJANGO MIDDLEWARE
+    Why this is A model and not nginx config, and not django middleware
     ──────────────────────────────────────────────────────────────────
     The public site is a React SPA. nginx serves `index.html` for every
     unmatched path, so a Django middleware — including

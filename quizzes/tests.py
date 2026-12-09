@@ -4604,7 +4604,7 @@ class QuizSectionReplaceSemanticsTest(_Phase4Base):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  PUBLIC QUIZ HUB — Phase 1: the bank becomes first-class
+#  Public quiz hub — Phase 1: the bank becomes first-class
 #
 #  Question.quiz is nullable now. The failure mode of that change is SILENT:
 #  roughly twenty filters reach classification through the quiz, and against a

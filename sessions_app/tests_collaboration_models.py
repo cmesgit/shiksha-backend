@@ -6,7 +6,7 @@ whole value of these constraints is that they hold even when a future caller
 forgets the service helper. A test that only exercised a Python guard would
 prove nothing about the invariant.
 
-⚠ Engine coverage: this suite runs under `config.settings_test`, which is
+Note: Engine coverage: this suite runs under `config.settings_test`, which is
 SQLite. SQLite enforces CHECK constraints and partial unique indexes, so the
 shape assertions below are real. It does **not** reproduce PostgreSQL row
 locking, so the concurrent two-room approval race in RC-005's acceptance

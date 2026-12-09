@@ -361,7 +361,7 @@ def _check_session_file(request, name):
     now lives in sessions_app/live_files_views.py's can_read_group_file /
     can_read_private_file and this function only dispatches to it.
 
-    🔴 RC-031 changed two things here, both deliberate:
+    Note: RC-031 changed two things here, both deliberate:
       * Expiry is enforced. It previously was not enforced anywhere on any
         read path, so a "self-destructing" room file stayed downloadable
         indefinitely — the sweeper that was supposed to remove the bytes is

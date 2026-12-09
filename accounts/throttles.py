@@ -4,8 +4,8 @@ from rest_framework.throttling import UserRateThrottle, AnonRateThrottle
 class LoginRateThrottle(AnonRateThrottle):
     """Per-IP cap on login attempts.
 
-    ⚠️ This class existed, was imported, and had a configured rate
-    ("login": "20/min") for a long time WITHOUT BEING ATTACHED TO ANY VIEW —
+    Note: This class existed, was imported, and had a configured rate
+    ("login": "20/min") for a long time without being attached to any view —
     so the real LoginView (accounts/auth_flow.py) accepted unlimited password
     guesses. Attached now; see LoginAccountRateThrottle below for why one
     throttle is not enough.

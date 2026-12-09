@@ -12,27 +12,27 @@ The division of labour is the point of the whole design:
 * The **lease** (``shiksha-control-lease+jwt``) says *and it is still true,
   one second ago*. It lasts at most three.
 
-🔴 **The ticket's ``exp`` is not a permission to inject.** The protocol says
+Note: **The ticket's ``exp`` is not a permission to inject.** The protocol says
 so in as many words — "``exp`` is grant hard expiry, **not** a replacement
 for a current lease". A companion holding a valid ticket and no fresh lease
 must keep the gate shut. If that ever inverts, revocation latency becomes
 the ticket lifetime (ten minutes) instead of the lease deadline (three
 seconds), which is the difference between this feature being safe and not.
 
-🔴 **A lease is a DB read plus Redis. Never a row write.** At one lease per
+Note: **A lease is a DB read plus Redis. Never a row write.** At one lease per
 second per active grant, writing a row per renewal puts the write rate at
 the number of concurrent controls, and the contract is explicit that the box
 dies around twenty. ``lease_seq`` therefore lives in the cache, and the only
 database work is a ``SELECT`` under a device-row lock.
 
-🔴 **Every renewal re-reads authority from the database.** Not from the
+Note: **Every renewal re-reads authority from the database.** Not from the
 ticket, not from a cached decision, not from channel-group membership. The
 protocol lists what must be rechecked each time — grant state, version,
 epoch, device revocation, binding freshness, the kill flag — because a
 worker holding a pre-revoke decision is exactly how a revoked grant keeps
 injecting.
 
-🔴 **Never log a ticket or a lease, and never put either in LiveKit room
+Note: **Never log a ticket or a lease, and never put either in LiveKit room
 metadata.** Room metadata is readable by every participant.
 """
 import base64
@@ -92,7 +92,7 @@ def _signing_key():
     not reuse the session-signing secret verbatim, and still gets a stable
     key across restarts so outstanding tickets survive a redeploy.
 
-    🔴 Derivation is a development convenience, not a production posture.
+    Note: Derivation is a development convenience, not a production posture.
     ``deployment-rollout.md`` requires a separate key for control tokens;
     rotating ``SECRET_KEY`` would silently invalidate every live grant.
     """
@@ -215,7 +215,7 @@ def mint_activation(grant, *, device, display_id=None):
         "created_at": now,
         "iat": now,
         "nbf": now,
-        # 🔴 The grant's hard expiry, and NOT a licence to inject until then.
+        # Note: The grant's hard expiry, and NOT a licence to inject until then.
         "exp": int(grant.expires_at.timestamp()),
     }
     token = jwt.encode(
@@ -289,7 +289,7 @@ def verify_activation(token, *, expected_grant_id=None, expected_epoch=None):
 def _next_seq(grant_public_id):
     """Monotonic per-grant lease counter, in the cache.
 
-    🔴 Cache, not a column: a column would make this a row write every
+    Note: Cache, not a column: a column would make this a row write every
     second per active control. ``incr`` is atomic on the Redis backend, which
     is what stops two workers minting the same ``lease_seq`` for one grant —
     and a duplicate seq is not cosmetic, because the companion's rule is
@@ -335,9 +335,9 @@ def mint_lease(grant_public_id, *, device, epoch, expected_version, nonce,
     lock, then signs a three-second assertion. Returns
     ``(lease_jwt, grant)``.
 
-    🔴 The device lock is what the contract means by "per-device
+    Note: The device lock is what the contract means by "per-device
     serialization locks prevent a lease from committing after revoke". It is
-    a ``SELECT ... FOR UPDATE`` — a lock, not a write — so the no-row-write
+    a ``select ... for update`` — a lock, not a write — so the no-row-write
     rule holds. A revoke running concurrently either lands before this read
     (and we refuse) or waits behind it (and the lease it raced is already
     bounded to three seconds).
@@ -352,7 +352,7 @@ def mint_lease(grant_public_id, *, device, epoch, expected_version, nonce,
 
     _check_rate(grant_public_id)
 
-    # 🔴 Re-read the kill flag per renewal, never from the ticket.
+    # Note: Re-read the kill flag per renewal, never from the ticket.
     # "Global flag-off invalidates new leases."
     grant_svc.assert_control_enabled()
 
@@ -425,7 +425,7 @@ def mint_lease(grant_public_id, *, device, epoch, expected_version, nonce,
 def _assert_bindings_fresh(grant):
     """Both ends must have proved they still exist within the last 3s.
 
-    🔴 "Browser heartbeat proves this UI still exists; it is not alone proof
+    Note: "Browser heartbeat proves this UI still exists; it is not alone proof
     of LiveKit membership." It is still necessary: a controller whose tab
     closed stops heartbeating, and three seconds later its leases stop.
 
@@ -463,7 +463,7 @@ def _assert_bindings_fresh(grant):
                              "The shared display is no longer live.",
                              status=409)
         if who == "host":
-            # 🔴 Ready is not enough: it must be the SAME capture this grant was
+            # Note: Ready is not enough: it must be the SAME capture this grant was
             # activated against. The activation ticket binds a track and a
             # generation, but nothing re-checked them afterwards, so a capture
             # that moved under a live grant left every gate saying yes while a
