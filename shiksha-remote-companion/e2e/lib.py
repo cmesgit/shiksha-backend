@@ -12,6 +12,20 @@ BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000")
 API = BASE + "/api/sessions/collaboration/v1"
 ORIGIN = "http://localhost:5173"
 
+# 🔴 Derived, not hard-coded "127.0.0.1". A run with a REAL browser has to put
+# the app and the API on the same host or the session cookie is cross-site and
+# SameSite=Lax drops it on every XHR — so those runs set
+# E2E_BASE=http://localhost:8100, and a cookie pinned to 127.0.0.1 would then
+# never be sent and every call would 401.
+#
+# 🔴 ...and "localhost" is not a domain `http.cookiejar` will ever match. Its
+# policy turns a dotless request host into an "effective" one by appending
+# ".local" (RFC 2965's rule, still in CPython), so a cookie stored for
+# "localhost" is silently never sent and every call 401s with nothing in the
+# server log to explain it. Store it the way the jar will look it up.
+_HOST = BASE.split("//", 1)[-1].split(":", 1)[0]
+COOKIE_DOMAIN = _HOST + ".local" if "." not in _HOST else _HOST
+
 
 class Browser:
     def __init__(self, email, password, name):
@@ -30,7 +44,7 @@ class Browser:
         for raw in r.raw.headers.getlist("Set-Cookie"):
             m = re.match(r"(access|refresh)=([^;]+)", raw)
             if m:
-                self.s.cookies.set(m.group(1), m.group(2), domain="127.0.0.1", path="/")
+                self.s.cookies.set(m.group(1), m.group(2), domain=COOKIE_DOMAIN, path="/")
         body = r.json()
         # A learner who has not picked a profile gets the picker first.
         if body.get("context") == "account" and body.get("profiles"):
@@ -40,7 +54,7 @@ class Browser:
             for raw in r2.raw.headers.getlist("Set-Cookie"):
                 m = re.match(r"(access|refresh)=([^;]+)", raw)
                 if m:
-                    self.s.cookies.set(m.group(1), m.group(2), domain="127.0.0.1", path="/")
+                    self.s.cookies.set(m.group(1), m.group(2), domain=COOKIE_DOMAIN, path="/")
             body = r2.json() if r2.status_code == 200 else {"error": r2.text[:200]}
         return body
 
