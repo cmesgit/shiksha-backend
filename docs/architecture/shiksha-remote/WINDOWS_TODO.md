@@ -210,12 +210,46 @@ The warning exists; its positive path is untested. Open an elevated window
 during a grant and confirm the warning appears and injection behaves as
 documented.
 
+**Run 2026-12-09 (`E2E_SCENARIOS=admin`), finding — needs a decision.** An
+administrator PowerShell was already in front when control began. Windows
+dropped the controller's first move (the cursor did not move), the adapter
+returned an error, and the core ended the grant **`adapter_failure` ~1 s after
+activation**, before the 0.5 s front-window poll had shown anything. Evidence:
+`e2e/work/admin-front.png` (indicator reads only "Sharing your screen …"; the
+grant indicator was already gone). So in practice:
+
+- **Safe:** no input reached the elevated window, and control ended.
+- **Not as documented:** the "An administrator window is in front: input may be
+  blocked" line is unreachable whenever the controller is sending input — the
+  first blocked event ends the grant first. The controller is told
+  `adapter_failure`, which reads like a bug, and the owner is told nothing.
+- Which adapter error it was (`input_blocked` vs `pointer_error`) is not logged:
+  `Companion` drops the `AdapterError` when it ends the grant.
+
+Options: (a) keep ending the grant, but map a blocked injection while an elevated
+window is in front to its own reason (e.g. `elevated_window`) with owner and
+controller wording; (b) treat it as a pause: hold injection, show the warning,
+resume when a normal window is in front. (a) is small and keeps the fail-safe;
+(b) is friendlier but adds a state to the gate. Not changed.
+
 ### 1.5 Accessibility of the native windows
 
 Keyboard-only and screen-reader use of the consent, status and pairing windows.
 High DPI and per-monitor DPI changes. The consent dialog is the one screen that
 absolutely must be usable by everyone — a student who cannot read it cannot
 meaningfully refuse.
+
+**Consent dialog, 2026-12-09 (`manual consent-keyboard`, a person at the PC):**
+- **Keyboard only — PASS.** Tab to Allow, Space after the dwell: approved on the
+  first try, 0 refused attempts (dialog closed at 3.7 s).
+- **Narrator — PASS (as heard).** It read the title and the whole request
+  text, and announced both Deny and Allow as buttons. Whether it said Allow
+  was *unavailable* during the dwell was not noted. Use Narrator's own report,
+  not a .NET UI Automation dump: without the client-side providers that dump
+  shows the standard Win32 buttons as "Pane" and not focusable, which is
+  wrong.
+- **Not run:** the status and pairing windows under Narrator; high DPI and a
+  per-monitor DPI change (needs the person to change display scaling).
 
 ### 1.6 Two displays
 
