@@ -11,6 +11,8 @@ Changes from original:
 """
 import datetime
 from django.utils import timezone
+from . import cancellation as policy
+from .session_display import joinable, session_topic
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -60,9 +62,13 @@ class StudentSkillDashboardView(APIView):
         # being held (skills/tasks.lapse_unheld_sessions). Before that status
         # existed these rows stayed CONFIRMED and therefore sat in Upcoming
         # forever, offering a Join button for a session months in the past.
+        # CANCELLED belongs in Past too (cancellation policy): a learner who
+        # cancelled needs to see whether it counted as late, and one owed a
+        # refund needs somewhere to confirm it arrived.
         past = [
             s for s in all_sessions
-            if s.status in (SkillSession.STATUS_COMPLETED, SkillSession.STATUS_LAPSED)
+            if s.status in (SkillSession.STATUS_COMPLETED, SkillSession.STATUS_LAPSED,
+                            SkillSession.STATUS_CANCELLED)
         ]
 
         reviewed_ids = set(
@@ -119,13 +125,13 @@ class StudentSkillDashboardView(APIView):
                 "expert_teacher_id":  str(s.expert.teacher_profile_id),  # TeacherProfile UUID for chat
                 "expert_name":        expert_name,
                 "expert_img":         img,
-                "topic":              (s.note[:60] if s.note else "1-on-1 session"),
+                "topic":              session_topic(s.note, limit=60),
                 "when":               when_str,
                 "scheduled_for":      scheduled,
                 "dur":                f"{s.duration_mins} min",
                 "duration_mins":      s.duration_mins,
                 "live":               is_live,
-                "joinable":           is_confirmed,
+                "joinable":           joinable(s, now),
                 "started":            bool(s.started_at),
                 "status":             s.status,
                 "reviewed":           str(s.id) in reviewed_ids if is_past else None,
@@ -143,6 +149,9 @@ class StudentSkillDashboardView(APIView):
                 "class_location":     (s.expert.class_location
                                        if s.expert.class_mode != ExpertProfile.MODE_ONLINE
                                        else ""),
+                # Cancellation policy (skills/cancellation.py): what the
+                # buttons may offer, decided here rather than in each client.
+                **policy.learner_view(s, now),
             }
 
         upcoming_data = [fmt_session(s) for s in upcoming]
@@ -322,8 +331,8 @@ class StudentSkillDashboardView(APIView):
                 "skill":      ep.headline or "",
                 "rating":     float(ep.rating) if ep.rating is not None else None,
             }
-            for ep in ExpertProfile.objects
-                .filter(is_listed=True, teacher_profile__isnull=False)
+            for ep in policy.exclude_hidden(policy.annotate_strikes(
+                ExpertProfile.objects.filter(is_listed=True, teacher_profile__isnull=False)))
                 .order_by(F("rating").desc(nulls_last=True), "-sessions_count")[:4]
         ]
 
@@ -374,6 +383,9 @@ class StudentSkillDashboardView(APIView):
             "rebook":             rebook,
             "top_experts":        top_experts,
             "upcoming_sessions":  upcoming_data,
+            # Late cancellations / no-shows in the last 30 days, and a pause
+            # on new bookings if they have reached the limit.
+            "booking_standing":   policy.learner_standing(learner, now),
             "past_sessions":      past_data,
             "reviewable":         reviewable,
             "experts":            experts_data,
@@ -550,7 +562,7 @@ class SkillSessionDetailView(APIView):
         return Response({
             "id":             str(session.id),
             "booking_ref":    booking_ref,
-            "topic":          session.note or "1-on-1 session",
+            "topic":          session_topic(session.note, limit=200),
             "status":         session.status,
             "payment_status": session.payment_status,
             # Money is settled DIRECTLY with the expert; surface their payee
@@ -567,6 +579,7 @@ class SkillSessionDetailView(APIView):
             "is_live":        is_live,
             "reviewed":       reviewed,
             "created_at":     session.created_at,
+            **policy.learner_view(session),
             "expert": {
                 "id":                 str(expert.id),
                 "teacher_profile_id": str(expert.teacher_profile_id),

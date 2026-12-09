@@ -142,7 +142,42 @@ class GlobalSettings(models.Model):
         default=False, help_text="Master switch for session recording."
     )
     live_remote_access_enabled = models.BooleanField(
-        default=True, help_text="Master switch for teacher screen-control of a student."
+        default=True,
+        help_text=(
+            "LEGACY path only: the dormant teacher→student screen-control in "
+            "sessions_app/remote_control_views.py. This defaults ON but grants "
+            "nothing — nothing in the codebase ever sets "
+            "GroupSessionParticipant.is_sharing_screen, so every request 409s. "
+            "This is NOT the switch for Shiksha Remote (the paired-companion "
+            "feature) — that is collaboration_bindings_enabled below, which "
+            "defaults OFF. Turning this one off is a kill switch for the "
+            "legacy path; turning it on does not enable the new feature."
+        ),
+    )
+    collaboration_bindings_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "Shiksha Remote: master switch for the collaboration control plane "
+            "(participant bindings, the WS notification channel and everything "
+            "built on them). Ships OFF and must stay off until the release "
+            "gates in docs/architecture/shiksha-remote/ are met. While off, "
+            "every collaboration route answers 404 — the feature is not "
+            "merely forbidden, it is absent."
+        ),
+    )
+    collaboration_control_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "Shiksha Remote: the narrower kill switch, for screen CONTROL "
+            "only (RC-008). Both this and collaboration_bindings_enabled "
+            "must be on before any grant can be requested, approved, "
+            "activated or renewed; turning this off invalidates new leases "
+            "while leaving bindings and the notification socket working, so "
+            "an operator can stop every control session mid-incident "
+            "without blanking the room UI for everyone. Stopping an existing "
+            "grant keeps working while this is off — otherwise flipping it "
+            "would strand live grants instead of ending them."
+        ),
     )
     live_chat_enabled = models.BooleanField(
         default=True, help_text="Master switch for in-room chat."

@@ -307,6 +307,16 @@ def apply_expert_fields(ep, data, *, files=None):
     if "payment_note" in data:
         ep.payment_note = str(data["payment_note"])[:200]
         fields.append("payment_note")
+    if "cancel_notice_hours" in data:
+        allowed = {h for h, _ in type(ep).CANCEL_NOTICE_CHOICES}
+        try:
+            hours = int(data["cancel_notice_hours"])
+        except (TypeError, ValueError):
+            hours = None
+        if hours not in allowed:
+            raise ValidationError({"cancel_notice_hours": "Must be 6, 12, 24 or 48."})
+        ep.cancel_notice_hours = hours
+        fields.append("cancel_notice_hours")
 
     return fields
 
@@ -390,6 +400,7 @@ def serialize_expert(ep):
         "hourly_rate":         ep.hourly_rate // 100,     # paise → rupees
         # location
         "class_mode":          ep.class_mode,
+        "cancel_notice_hours": ep.cancel_notice_hours,
         "class_location":      ep.class_location,
         "pincode":             ep.pincode,
         "state":               ep.state,

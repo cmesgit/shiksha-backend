@@ -1,10 +1,11 @@
 import json
 import logging
+import uuid
 from datetime import timedelta
 
 import requests
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Prefetch
 from rest_framework.exceptions import PermissionDenied
 from rest_framework import generics
@@ -16,7 +17,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ValidationError, APIException
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.pagination import PageNumberPagination
 
@@ -170,6 +171,11 @@ class TeacherUpdateQuizView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             raise ValidationError(
@@ -231,6 +237,11 @@ class AddQuestionView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             raise ValidationError(
@@ -251,6 +262,40 @@ class AddQuestionView(APIView):
         )
 
 
+def _assert_structure_unchanged(cleaned, existing_by_id, payload):
+    """Refuse (409) any builder save that would re-grade or orphan answers
+    already on record. See the caller for why. Raises with one readable
+    sentence naming the first thing that changed."""
+    def refuse(msg):
+        raise QuizStructureLocked(
+            f"Students have already answered this quiz, so {msg} "
+            "You can still fix wording. To change the paper itself, "
+            "duplicate the quiz and edit the copy.")
+
+    sent_ids = {q["id"] for q in cleaned if q["id"]}
+    if any(not q["id"] for q in cleaned) or len(payload) != len(cleaned):
+        refuse("questions can no longer be added.")
+    if sent_ids != set(existing_by_id):
+        refuse("questions can no longer be removed.")
+    for n, q in enumerate(cleaned, start=1):
+        question = existing_by_id[q["id"]]
+        if q["marks"] != question.marks:
+            refuse(f"question {n}'s marks can no longer change.")
+        current = {str(c.id): c for c in question.choices.all()}
+        sent = q["choices"]
+        if (len(sent) != len(current)
+                or any(c.get("id") not in current for c in sent)):
+            refuse(f"question {n}'s options can no longer be added or removed.")
+        if any(c["is_correct"] != current[c["id"]].is_correct for c in sent):
+            refuse(f"question {n}'s correct answer can no longer change.")
+
+
+class QuizStructureLocked(APIException):
+    status_code = 409
+    default_detail = "This quiz's structure is locked."
+    default_code = "structure_locked"
+
+
 class BulkAddQuestionsView(APIView):
     """
     POST /teacher/quizzes/:pk/questions/bulk/
@@ -269,6 +314,11 @@ class BulkAddQuestionsView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             raise ValidationError(
@@ -312,6 +362,11 @@ class BulkAddQuestionsView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             raise ValidationError(
@@ -376,7 +431,8 @@ class BulkAddQuestionsView(APIView):
                 "difficulty": q_data.get("difficulty") or Question.DIFFICULTY_MEDIUM,
                 "source": q_data.get("source") if q_data.get("source") in valid_sources else Question.SOURCE_MANUAL,
                 "choices": [
-                    {"text": c.get("text", "").strip(), "is_correct": bool(c.get("is_correct"))}
+                    {"text": c.get("text", "").strip(), "is_correct": bool(c.get("is_correct")),
+                     **({"id": str(c["id"])} if c.get("id") else {})}
                     for c in choices if c.get("text", "").strip()
                 ],
             })
@@ -386,7 +442,42 @@ class BulkAddQuestionsView(APIView):
         profile = getattr(request.user, "teacher_profile", None)
         auto_suggest = True if profile is None else profile.auto_suggest_questions
 
+        # ── Once anyone has answered, the paper's STRUCTURE is frozen ────
+        # StudentAnswer.selected_choice and .question are CASCADE, and this
+        # save used to delete-and-recreate every question's choices — so a
+        # teacher fixing a typo on a live quiz silently erased every
+        # learner's answers while their scores stayed, and every review then
+        # showed all questions as skipped. With answers on record a save may
+        # still fix WORDING (question, choice text, explanation, topic,
+        # difficulty, section), matched by choice id and updated in place.
+        # It may not add or remove questions or choices, move the correct
+        # answer, or change marks: each of those would re-grade or orphan
+        # what people already answered. Duplicate the quiz to change those.
+        answered = StudentAnswer.objects.filter(question__quiz=quiz).exists()
+        if answered:
+            _assert_structure_unchanged(cleaned, existing_by_id, payload)
+
         with transaction.atomic():
+            if answered:
+                for q_data in cleaned:
+                    choices_data = q_data.pop("choices")
+                    question = existing_by_id[q_data.pop("id")]
+                    for field, value in q_data.items():
+                        setattr(question, field, value)
+                    question.save()
+                    by_id = {str(c.id): c for c in question.choices.all()}
+                    for c in choices_data:
+                        choice = by_id[str(c["id"])]
+                        if choice.text != c["text"]:
+                            choice.text = c["text"]
+                            choice.save(update_fields=["text"])
+                recalc_total_marks(quiz)
+                return Response(
+                    {"detail": f"{len(cleaned)} question(s) saved.",
+                     "count": len(cleaned), "structure_locked": True},
+                    status=status.HTTP_200_OK,
+                )
+
             quiz.questions.exclude(id__in=keep_ids).delete()
 
             for q_data in cleaned:
@@ -414,7 +505,8 @@ class BulkAddQuestionsView(APIView):
                     q_data.setdefault("suggest_to_bank", auto_suggest)
                     question = Question.objects.create(quiz=quiz, **q_data)
                 Choice.objects.bulk_create([
-                    Choice(question_id=question.id, **c)
+                    Choice(question_id=question.id, text=c["text"],
+                           is_correct=c["is_correct"])
                     for c in choices_data
                 ])
 
@@ -447,6 +539,11 @@ class SubmitQuizForReviewView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             if quiz.review_status == Quiz.REVIEW_PENDING:
@@ -518,9 +615,14 @@ class TeacherQuizAssignView(APIView):
         )
         if quiz.created_by != request.user:
             raise PermissionDenied("You did not create this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         serializer = QuizAssignSerializer(
-            data=request.data, context={"quiz": quiz},
+            data=request.data, context={"quiz": quiz, "request": request},
         )
         serializer.is_valid(raise_exception=True)
         assign = serializer.validated_data["assign"]
@@ -594,6 +696,11 @@ class TeacherQuizSectionsView(APIView):
         quiz = get_object_or_404(Quiz.objects.select_related("subject"), pk=pk)
         if quiz.created_by != request.user:
             raise PermissionDenied("You did not create this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         payload = request.data.get("sections", [])
         if not isinstance(payload, list):
@@ -674,6 +781,11 @@ class TeacherDeleteQuizView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("You did not create this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         attempt_count = quiz.attempts.count()
 
@@ -684,7 +796,10 @@ class TeacherDeleteQuizView(APIView):
         # guard that stops a teacher destroying real attempts by accident, so
         # reading a field that is about to disappear (and would then be False
         # for every quiz) would quietly remove the confirmation entirely.
-        if quiz.is_assigned and attempt_count > 0:
+        # Gated on attempts ALONE. It used to also require `is_assigned`, so
+        # unassigning a quiz first turned this into a plain delete that took
+        # every attempt and score with it behind no confirmation at all.
+        if attempt_count > 0:
             force = request.query_params.get("force", "").lower() == "true"
             if not force:
                 return Response(
@@ -726,6 +841,11 @@ class TeacherQuizDuplicateView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         new_quiz = Quiz.objects.create(
             subject=quiz.subject,
@@ -1607,6 +1727,15 @@ class StartQuizView(APIView):
                         {
                             "detail": "Resuming existing attempt.",
                             "attempt_id": existing_pending.id,
+                            "server_now": timezone.now(),
+                            # Practice answers the server already recorded via
+                            # CheckAnswerView, so a refreshed practice session
+                            # resumes where it was instead of sitting on Q1
+                            # behind a 403 "already answered". Only for quizzes
+                            # that reveal after each question — those answers
+                            # were already shown to this learner.
+                            "answered": _recorded_practice_answers(
+                                quiz, existing_pending),
                             "started_at": existing_pending.started_at,
                             "expires_at": (
                                 existing_pending.started_at
@@ -1635,10 +1764,17 @@ class StartQuizView(APIView):
                 # having #1 silently burned by a ghost. Guarded on the answer
                 # count anyway, so a resumed attempt that somehow holds answers is
                 # closed out (SUBMITTED), never destroyed.
-                if existing_pending.answers.exists():
+                # ⚠ Except where attempts are RATIONED: deleting an expired
+                # attempt on a max_attempts quiz let a learner open the paper,
+                # read it, let it lapse and start again with a full clock —
+                # forever, since only SUBMITTED attempts count toward the
+                # quota. There the lapse burns the attempt (score 0).
+                if existing_pending.answers.exists() or quiz.max_attempts is not None:
+                    existing_pending.score = existing_pending.score or 0
                     existing_pending.status = QuizAttempt.STATUS_SUBMITTED
                     existing_pending.submitted_at = timezone.now()
-                    existing_pending.save(update_fields=["status", "submitted_at"])
+                    existing_pending.save(
+                        update_fields=["score", "status", "submitted_at"])
                 else:
                     existing_pending.delete()
 
@@ -1745,6 +1881,11 @@ class StartQuizView(APIView):
             {
                 "detail": "Quiz started successfully.",
                 "attempt_id": new_attempt.id,
+                # The client's countdown must run on the SERVER's clock: a
+                # phone 30s slow auto-submitted after the grace window and
+                # lost the whole paper to a 400.
+                "server_now": timezone.now(),
+                "answered": [],
                 "started_at": new_attempt.started_at,
                 "expires_at": (
                     new_attempt.started_at + timedelta(minutes=quiz.time_limit_minutes)
@@ -1753,6 +1894,29 @@ class StartQuizView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+def _recorded_practice_answers(quiz, attempt):
+    """The answers CheckAnswerView already stored on a pending attempt,
+    with the feedback that was already shown for each. Empty unless the quiz
+    reveals after each question — anything else would leak the key."""
+    if quiz.quiz_type != Quiz.TYPE_PRACTICE or not quiz.instant_feedback_enabled:
+        return []
+    rows = []
+    for a in attempt.answers.select_related("question").prefetch_related(
+            "question__choices"):
+        correct = next((c for c in a.question.choices.all() if c.is_correct), None)
+        rows.append({
+            "question": a.question_id,
+            "selected_choice": a.selected_choice_id,
+            "is_correct": a.is_correct,
+            "correct_choice": {
+                "id": correct.id if correct else None,
+                "text": correct.text if correct else "",
+            },
+            "explanation": a.question.explanation,
+        })
+    return rows
 
 
 class SubmitQuizView(APIView):
@@ -1873,12 +2037,19 @@ class CheckAnswerView(APIView):
         if existing:
             raise PermissionDenied("This question has already been answered.")
 
-        StudentAnswer.objects.create(
-            attempt=attempt, question=question,
-            selected_choice=choice,
-            is_correct=choice.is_correct,
-            time_spent_seconds=time_spent,
-        )
+        # Two near-simultaneous taps both pass the check above; the unique
+        # (attempt, question) constraint then refuses the second, which must
+        # read as "already answered", not a 500.
+        try:
+            with transaction.atomic():
+                StudentAnswer.objects.create(
+                    attempt=attempt, question=question,
+                    selected_choice=choice,
+                    is_correct=choice.is_correct,
+                    time_spent_seconds=time_spent,
+                )
+        except IntegrityError:
+            raise PermissionDenied("This question has already been answered.")
 
         correct_choice = next(
             (c for c in question.choices.all() if c.is_correct), None
@@ -1914,7 +2085,11 @@ class QuizDetailView(APIView):
         # Ownership is already enforced immediately below, and the student
         # branch is untouched.
         if _in_teacher_context(request):
-            if quiz.created_by != request.user:
+            # Reading the key is open to any CURRENT teacher of the subject —
+            # the list already shows co-teachers' quizzes, and the owner-only
+            # gate made "View quiz" error for every one of them.
+            if quiz.created_by != request.user and not teaches_subject(
+                    request.user, quiz.subject):
                 raise PermissionDenied("Not authorized for this quiz.")
 
             from .serializers import QuizDetailTeacherSerializer
@@ -2122,6 +2297,8 @@ class QuizResultView(APIView):
         # `result_questions` is answered-only by design, so blanks are the
         # paper's size minus what was answered — a timer expiry can leave the
         # whole paper blank, and S3's "Blank N" chip has to say so.
+        from .serializers import negative_marks_for
+        penalty_rate = negative_marks_for(quiz)
         answered_total = len(result_questions)
         blank_count = max(quiz.questions.count() - answered_total, 0)
         marked_count = sum(
@@ -2152,11 +2329,21 @@ class QuizResultView(APIView):
                 previous_percent = round(prev.score * 100.0 / quiz.total_marks, 1)
 
         # ── class average + percentile across all submitted attempts ──────
-        all_scores = list(
+        # ONE score per learner: their FIRST submitted attempt, so a classmate
+        # retaking ten times does not count ten times (this used to pool
+        # every attempt of everyone). For the viewer it is the attempt being
+        # viewed, so "you vs the class" compares like with like.
+        rows = (
             QuizAttempt.objects
             .filter(quiz=quiz, status=QuizAttempt.STATUS_SUBMITTED)
-            .values_list("score", flat=True)
+            .order_by("attempt_number", "submitted_at")
+            .values_list("learner_profile_id", "student_id", "score")
         )
+        by_learner = {}
+        for lp_id, student_id, score in rows:
+            by_learner.setdefault(lp_id or f"u{student_id}", score)
+        by_learner[attempt.learner_profile_id or f"u{attempt.student_id}"] = attempt.score
+        all_scores = list(by_learner.values())
         class_avg_percent = 0.0
         percentile = 0.0
         scored_higher_than = 0.0
@@ -2227,6 +2414,13 @@ class QuizResultView(APIView):
             # topic/difficulty breakdowns keep measuring what was attempted.
             "questions_total": quiz.questions.count(),
             "questions": result_questions,
+            # Negative marking, as it was applied: the per-wrong rate (0 on
+            # practice — negative_marks_for() owns that gate) and the total
+            # it cost. Without these a mock score of 3.5 next to "5 correct"
+            # looked like a scoring bug.
+            "negative_marks_per_wrong": float(penalty_rate),
+            "wrong_count": len(wrong_question_ids),
+            "penalty_deducted": float(penalty_rate * len(wrong_question_ids)),
             "class_avg_percent": class_avg_percent,
             "percentile": percentile,
             "scored_higher_than": scored_higher_than,
@@ -2594,6 +2788,25 @@ def _attempted_profile_ids(attempts):
     return ids
 
 
+def _quiz_audience_profile_ids(quiz):
+    """Learner profiles this quiz is actually addressed to.
+
+    Active enrollees of the course, narrowed by the quiz's batch scope with
+    the SAME rule the student list applies (visibility.batch_scope_q): a
+    course-wide quiz reaches everyone; a batch-scoped one reaches only
+    learners placed in one of its batches. Reminders and the "% of the
+    batch" figures used to count the whole course, so a batch-A quiz nudged
+    batch B about a quiz batch B cannot open.
+    """
+    qs = (Enrollment.objects
+          .filter(course=quiz.subject.course, status="ACTIVE")
+          .exclude(learner_profile__isnull=True))
+    batch_ids = list(quiz.batches.values_list("id", flat=True))
+    if batch_ids:
+        qs = qs.filter(batch_id__in=batch_ids)
+    return set(qs.values_list("learner_profile_id", flat=True))
+
+
 class TeacherQuizAnalyticsView(APIView):
     """
     GET /teacher/quizzes/:pk/analytics/
@@ -2657,11 +2870,7 @@ class TeacherQuizAnalyticsView(APIView):
                 "answers_count": total,
             })
 
-        enrolled_profile_ids = set(
-            Enrollment.objects.filter(course=quiz.subject.course, status="ACTIVE")
-            .exclude(learner_profile__isnull=True)
-            .values_list("learner_profile_id", flat=True)
-        )
+        enrolled_profile_ids = _quiz_audience_profile_ids(quiz)
         attempted_profile_ids = _attempted_profile_ids(submitted_attempts)
         total_students = len(enrolled_profile_ids)
         attempted_count = len(enrolled_profile_ids & attempted_profile_ids)
@@ -2762,11 +2971,23 @@ class TeacherQuizRemindView(APIView):
         if not teaches_subject(request.user, quiz.subject):
             raise PermissionDenied("Not assigned to this subject.")
 
-        enrolled_profile_ids = set(
-            Enrollment.objects.filter(course=quiz.subject.course, status="ACTIVE")
-            .exclude(learner_profile__isnull=True)
-            .values_list("learner_profile_id", flat=True)
-        )
+        # A draft quiz is invisible to students; reminding them about it
+        # sends a notification that opens onto nothing.
+        if not quiz.is_assigned:
+            raise ValidationError(
+                "Assign this quiz to students before sending a reminder.")
+
+        # One reminder per quiz per hour. Every press notifies every
+        # non-attempter, and the button sits on a screen teachers revisit.
+        from django.core.cache import cache
+        cooldown_key = f"quiz-remind:{quiz.pk}"
+        if not cache.add(cooldown_key, 1, timeout=3600):
+            return Response(
+                {"detail": "A reminder for this quiz was sent within the "
+                           "last hour. Try again later.", "count": 0},
+                status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+        enrolled_profile_ids = _quiz_audience_profile_ids(quiz)
         submitted_attempts = list(
             QuizAttempt.objects.filter(quiz=quiz, status=QuizAttempt.STATUS_SUBMITTED)
             .select_related("student")
@@ -2830,11 +3051,20 @@ class TeacherGenerateAIQuestionsView(APIView):
         except (TypeError, ValueError):
             count = 3
 
+        # CLAUDE.md non-negotiable #7: the AI path is GATED, never removed,
+        # and the gate has to live here — hiding the button alone left the
+        # endpoint callable with the flag off.
+        from global_settings.models import GlobalSettings
+        if not GlobalSettings.load().ai_question_drafting_enabled:
+            raise PermissionDenied(
+                "Drafting questions with AI is turned off by the admin.")
+
         api_key = getattr(settings, "OPENAI_API_KEY", "") or ""
         if not api_key:
-            raise RuntimeError(
-                "OPENAI_API_KEY is not configured; cannot generate questions."
-            )
+            # A readable 503, not the 500 a bare RuntimeError produced.
+            return Response(
+                {"detail": "AI drafting is not set up on this server yet."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         schema = {
             "type": "object",
@@ -3447,6 +3677,13 @@ def _apply_bank_review(question, *, action, feedback, admin,
     from courses.models import Chapter
     from courses.chapter_tags import set_tags, tags_for
 
+    if (map_to_chapter_id or promote_chapter) and question.quiz_id is None:
+        # A standalone bank question has no quiz and so no chapter tags to
+        # remap — this used to 500 on `question.quiz.subject`.
+        raise ValidationError(
+            {"map_to_chapter_id": "This question is not part of a teacher's "
+                                  "quiz, so it has no chapter to map."})
+
     if map_to_chapter_id:
         chapter = Chapter.objects.filter(
             id=map_to_chapter_id, subject=question.quiz.subject).first()
@@ -3493,7 +3730,9 @@ class AdminQuestionReviewView(APIView):
     """
     permission_classes = [IsAuthenticated, IsAdmin]
 
+    @transaction.atomic
     def patch(self, request, pk):
+        # Atomic: tag writes and the save must land together or not at all.
         question = get_object_or_404(
             Question.objects.select_related("quiz", "quiz__subject"), pk=pk)
 
@@ -3594,9 +3833,17 @@ class AdminQuizReviewView(APIView):
         else:
             quiz.review_status = Quiz.REVIEW_REJECTED
             quiz.review_note = reason
+            # Product decision 2026-12-09: a rejected quiz comes down. The
+            # teacher gets it back as an editable draft (REJECTED is
+            # editable) and must re-assign it to make it live again.
+            # Attempts already made are kept. False→True is the only
+            # transition the post_save notifier reacts to, so this notifies
+            # no one.
+            quiz.is_assigned = False
 
         quiz.save(update_fields=[
             "review_status", "review_note", "reviewed_by", "reviewed_at",
+            "is_assigned",
         ])
 
         return Response(AdminQuizDetailSerializer(quiz).data)
@@ -3858,6 +4105,25 @@ class AdminQuestionTagDetailView(APIView):
     def delete(self, request, pk):
         tag = get_object_or_404(QuestionTag, pk=pk)
         count = tag.questions.count()
+        # Practice sets point at tags too. `subject_tag` is PROTECT, so an
+        # unused-by-questions subject tag still 500'd on delete; `exam_tag`
+        # is SET_NULL, so deleting an exam tag silently widened every set
+        # filtered by it to its whole subject.
+        sets = list(PracticeSet.objects.filter(
+            Q(subject_tag=tag) | Q(exam_tag=tag)).values_list("title", flat=True)[:6])
+        if sets:
+            return Response(
+                {
+                    "detail": (
+                        "This tag is used by practice set(s): "
+                        f"{', '.join(sets)}. Move those sets to another tag "
+                        "first, or merge this tag into another one."
+                    ),
+                    "practice_sets": sets,
+                    "question_count": count,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
         if count:
             return Response(
                 {
@@ -3901,6 +4167,12 @@ class AdminQuestionTagMergeView(APIView):
             raise ValidationError(
                 {"target_id": "Target cannot also be one of the sources."})
 
+        try:
+            uuid.UUID(str(target_id))
+            for sid in source_ids:
+                uuid.UUID(str(sid))
+        except (TypeError, ValueError):
+            raise ValidationError({"source_ids": "Tag ids must be UUIDs."})
         target = get_object_or_404(QuestionTag, pk=target_id)
         sources = list(QuestionTag.objects.filter(id__in=source_ids))
         missing = {str(s) for s in source_ids} - {str(t.id) for t in sources}
@@ -3931,6 +4203,12 @@ class AdminQuestionTagMergeView(APIView):
             # radius the way a queryset.update() on Question would put it.
             # Deleting `source` cascades its own through-table rows for free.
             target.questions.add(*question_ids)
+            # Re-point practice sets BEFORE the delete: subject_tag is
+            # PROTECT (the merge used to 500) and exam_tag is SET_NULL (the
+            # merge used to silently drop each set's exam filter, widening a
+            # published set to its whole subject).
+            PracticeSet.objects.filter(subject_tag=source).update(subject_tag=target)
+            PracticeSet.objects.filter(exam_tag=source).update(exam_tag=target)
             source.delete()
 
         return Response({
@@ -4149,7 +4427,8 @@ class PublicAttemptStartView(APIView):
     @transaction.atomic
     def post(self, request, slug):
         practice_set = get_object_or_404(
-            PracticeSet, slug=slug, status=PracticeSet.STATUS_PUBLISHED)
+            PracticeSet.objects.select_related("subject_tag"),
+            slug=slug, status=PracticeSet.STATUS_PUBLISHED)
         questions = practice_set.pick_questions()
         if not questions:
             # A published set over a subject nobody has curated yet. Better a
@@ -4171,6 +4450,13 @@ class PublicAttemptStartView(APIView):
             {
                 "attempt_id": str(attempt.id),
                 "total": attempt.total,
+                # The player used to title and time itself from the card in
+                # the loaded list, so a set opened by link (or not on page 1)
+                # got "Practice set" and a 10-minute clock.
+                "title": practice_set.title,
+                "minutes": practice_set.minutes,
+                "subject": practice_set.subject_tag.label,
+                "subject_slug": practice_set.subject_tag.slug,
                 "questions": QuestionPublicSerializer(questions, many=True).data,
             },
             status=status.HTTP_201_CREATED,
@@ -4247,7 +4533,10 @@ class PublicAttemptSubmitView(APIView):
         attempt.score = score
         attempt.submitted_at = timezone.now()
         attempt.save(update_fields=["score", "submitted_at"])
-        attempt.refresh_from_db()
+        # Prefetched like PublicAttemptDetailView: refresh_from_db() left the
+        # review serializing ~3 queries per question.
+        attempt = PublicAttempt.objects.select_related("practice_set").prefetch_related(
+            "answers__question__choices").get(pk=attempt.pk)
         return Response(PublicAttemptReviewSerializer(attempt).data)
 
 

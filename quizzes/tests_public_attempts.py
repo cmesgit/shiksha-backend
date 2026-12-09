@@ -350,3 +350,14 @@ class FlagGateTest(AttemptTestCase):
         cache.clear()
         r = self.client.post(f"{SETS}{self.set.slug}/attempts/")
         self.assertEqual(r.status_code, 503, r.content)
+
+
+class PublicStartCarriesSetMetadataTest(AttemptTestCase):
+    """The player titles and times itself from the start response, so a set
+    opened by link (not on the loaded page) is not "Practice set", 10 min."""
+
+    def test_start_response_names_the_set(self):
+        _, data = self.start()
+        self.assertEqual(data["title"], "History 01")
+        self.assertEqual(data["minutes"], self.set.minutes)
+        self.assertEqual(data["subject_slug"], self.subject.slug)

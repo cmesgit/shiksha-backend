@@ -372,6 +372,27 @@ class QuizAssignSerializer(serializers.Serializer):
                 "These batches belong to a different course than this quiz's "
                 f"subject: {', '.join(stray)}."
             )
+        # Same-course is not enough: create checks is_teacher_of, and assign
+        # must too, or a teacher of batch A alone could publish to batch B —
+        # or course-wide, which `[]` means — and notify all of it.
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is not None:
+            from courses.models import TeachingAssignment
+            if not batches:
+                if not TeachingAssignment.objects.filter(
+                        subject=quiz.subject, teacher=user, batch__isnull=True,
+                        is_active=True).exists():
+                    raise ValidationError(
+                        "You teach this subject in specific batches only, so "
+                        "pick the batches to assign it to.")
+            else:
+                foreign = [b.name for b in batches
+                           if not is_teacher_of(user, b, quiz.subject)]
+                if foreign:
+                    raise ValidationError(
+                        "You do not teach this subject in: "
+                        f"{', '.join(foreign)}.")
         # De-dupe while preserving order, so batch_ids[0] (the legacy FK shim)
         # is predictable.
         seen, unique = set(), []
@@ -553,41 +574,57 @@ class QuizSubmitSerializer(serializers.Serializer):
         # this can produce is exactly representable to 2dp, so the stored
         # double round-trips.
         penalty = negative_marks_for(quiz)
-        score = Decimal("0")
-        attempt.answers.all().delete()
 
+        # ── Answers the server ALREADY holds win ─────────────────────────
+        # Practice-mode CheckAnswerView writes a StudentAnswer the moment a
+        # learner answers, and returns the correct choice in the same
+        # response. This used to `attempt.answers.all().delete()` and re-score
+        # from the submitted list — so a learner could answer wrong, read the
+        # correct choice off the feedback, and resubmit it here for 100%.
+        # Those rows are final ("first answer is final", CheckAnswerView);
+        # submit only ADDS rows for questions the server has not seen yet.
+        # A mock attempt has no rows before submit, so for mocks this is the
+        # old behaviour exactly.
+        recorded = {a.question_id for a in attempt.answers.all()}
+
+        # One query each for questions and choices, not two per item.
+        questions = {
+            str(q.id): q for q in Question.objects.filter(quiz=quiz)
+            .prefetch_related("choices")
+        }
+
+        # ── One answer per question ──────────────────────────────────────
+        # Every item used to be scored independently, so posting
+        # [{Q1,A},{Q1,B},{Q1,C},{Q1,D}] for every question scored full marks
+        # on a quiz without negative marking. The FIRST item for a question
+        # is the answer; repeats are ignored.
+        seen = set(recorded)
+        new_rows = []
         for item in submitted_answers:
-            question_id = item.get("question")
+            question = questions.get(str(item.get("question")))
+            if question is None or question.id in seen:
+                continue  # unknown question, or already answered
             choice_id = item.get("selected_choice")
-
-            question = Question.objects.filter(
-                id=question_id, quiz=quiz).first()
-            if not question:
-                continue  # skip invalid questions gracefully
-
-            choice = Choice.objects.filter(
-                id=choice_id, question=question).first()
-            if not choice:
+            choice = next(
+                (c for c in question.choices.all() if str(c.id) == str(choice_id)),
+                None,
+            )
+            if choice is None:
                 # BLANK / unanswered — and this is the ONLY path a blank can
                 # take, in either of its two spellings: the question is
                 # missing from `answers` entirely, or it is present with
                 # `selected_choice: null` (which is what the mock screen
                 # sends for a question the learner visited but skipped).
-                # Both land here, both are skipped, and neither is penalised.
-                # StudentAnswer.selected_choice is a non-nullable FK, so a
-                # persisted "answered with nothing" row cannot exist — a
-                # blank is always the absence of a row.
+                # Neither is penalised: StudentAnswer.selected_choice is a
+                # non-nullable FK, so a blank is always the absence of a row,
+                # and every Indian competitive exam this platform serves marks
+                # only attempted questions.
                 #
-                # Not penalising blanks is not a nicety: every Indian
-                # competitive exam this platform serves marks only attempted
-                # questions, and the results screen counts "Blank" separately
-                # from "Got wrong".
+                # Deliberately NOT added to `seen`: a null followed by a real
+                # choice for the same question is a client that sent a stale
+                # blank first, and the real choice is the answer.
                 continue
-
-            if choice.is_correct:
-                score += Decimal(question.marks)
-            else:
-                score -= penalty
+            seen.add(question.id)
 
             time_spent = item.get("time_spent") or item.get("time_spent_seconds") or 0
             try:
@@ -595,14 +632,30 @@ class QuizSubmitSerializer(serializers.Serializer):
             except (TypeError, ValueError):
                 time_spent = 0
 
-            StudentAnswer.objects.create(
+            new_rows.append(StudentAnswer(
                 attempt=attempt,
                 question=question,
                 selected_choice=choice,
                 is_correct=choice.is_correct,
                 time_spent_seconds=time_spent,
                 marked_for_review=bool(item.get("marked_for_review", False)),
-            )
+            ))
+        StudentAnswer.objects.bulk_create(new_rows)
+
+        # ── Score from what is STORED, not from the request ──────────────
+        # Decimal, not float, for the whole computation: the UI offers 0.33 as
+        # a penalty, and 3 × 0.33 in binary floating point is
+        # 0.9899999999999999. `question.marks` is an int, which Decimal
+        # absorbs exactly. `attempt.score` is a FloatField, so the final value
+        # is quantized to 2dp and converted ONCE, at the boundary.
+        score = Decimal("0")
+        for answer in attempt.answers.select_related("question"):
+            if answer.question.quiz_id != quiz.id:
+                continue
+            if answer.is_correct:
+                score += Decimal(answer.question.marks)
+            else:
+                score -= penalty
 
         # NOT floored at zero. A mock with negative marking can legitimately
         # score below 0, which is how the real exams work and is information
@@ -705,6 +758,7 @@ class QuizDetailTeacherSerializer(serializers.ModelSerializer):
     # Without them the picker loads empty and the next save writes an empty
     # `chapter_tags`, silently dropping every chapter the quiz was filed under
     # — a read gap that turns into data loss the moment the write side exists.
+    is_owner = serializers.SerializerMethodField()
     chapter_tags = serializers.SerializerMethodField()
 
     class Meta:
@@ -721,7 +775,14 @@ class QuizDetailTeacherSerializer(serializers.ModelSerializer):
             "reveal_answers", "reveal_answers_after", "sections",
             # Phase 3 chapter tagging, same reason.
             "chapter_tags", "no_specific_chapter", "chapter_note",
+            # Co-teachers of the subject may read this view; the preview must
+            # not offer them Edit / Submit, which the server refuses.
+            "is_owner",
         ]
+
+    def get_is_owner(self, obj):
+        request = self.context.get("request")
+        return bool(request and obj.created_by_id == request.user.id)
 
     def get_chapter_tags(self, obj):
         return serialize_tags(obj)
@@ -802,6 +863,10 @@ class QuizResultSerializer(serializers.Serializer):
     # The paper's full question count. `questions` below is answered-only, so
     # this is the only honest denominator for "N of M correct" / accuracy.
     questions_total = serializers.IntegerField(default=0)
+    # Negative marking as applied to this attempt (0 on practice).
+    negative_marks_per_wrong = serializers.FloatField(default=0)
+    wrong_count = serializers.IntegerField(default=0)
+    penalty_deducted = serializers.FloatField(default=0)
     questions = QuestionResultSerializer(many=True)
 
     # ── analytics (results + analytics screen) ──────────────────────────
@@ -886,6 +951,15 @@ class TeacherQuizAnalyticsSerializer(serializers.ModelSerializer):
     bank_changes_requested = serializers.IntegerField(read_only=True, default=0)
     bank_private = serializers.IntegerField(read_only=True, default=0)
     chapter_tags = serializers.SerializerMethodField()
+    # Edit, assign, duplicate and delete are all gated on created_by, while
+    # the list is scoped by staffing — so a co-teacher's quiz showed every
+    # action and each one 403'd (the builder lost the teacher's work on
+    # Save). The client hides owner-only actions on this.
+    is_owner = serializers.SerializerMethodField()
+
+    def get_is_owner(self, obj):
+        request = self.context.get("request")
+        return bool(request and obj.created_by_id == getattr(request.user, "id", None))
 
     def get_chapter_tags(self, obj):
         # Reads the `_prefetched_chapter_tags` attribute attach_chapter_tags()
@@ -917,7 +991,7 @@ class TeacherQuizAnalyticsSerializer(serializers.ModelSerializer):
             "chapter_tags", "no_specific_chapter",
             "batch_count", "time_limit_minutes", "max_attempts",
             "bank_accepted", "bank_suggested", "bank_changes_requested",
-            "bank_private",
+            "bank_private", "is_owner",
         ]
 
     def get_board_name(self, obj):
@@ -1159,9 +1233,36 @@ class AdminBankQuestionWriteSerializer(serializers.ModelSerializer):
             # in place but re-ordered? still correct?), so like
             # TeacherQuizSectionsView's section replace, the client always
             # sends the complete list and this treats it as authoritative.
-            instance.choices.all().delete()
+            #
+            # ...but applied so that UNCHANGED choices keep their ids. The
+            # form always sends the full list, even for an explanation-only
+            # edit, and a delete-and-recreate there nulled the selected
+            # choice of every open public attempt (PublicAttemptAnswer is
+            # SET_NULL) — a learner's correct answer then graded as blank.
+            # Choices are matched by text first; leftovers are re-used in
+            # place, so a reworded option keeps its id too.
+            existing = list(instance.choices.all())
+            remaining = list(choices_data)
+            kept = []
+            for choice in list(existing):
+                match = next((c for c in remaining if c["text"] == choice.text), None)
+                if match is not None:
+                    remaining.remove(match)
+                    existing.remove(choice)
+                    if choice.is_correct != bool(match.get("is_correct")):
+                        choice.is_correct = bool(match.get("is_correct"))
+                        choice.save(update_fields=["is_correct"])
+                    kept.append(choice)
+            for choice, data in zip(list(existing), list(remaining)):
+                choice.text = data["text"]
+                choice.is_correct = bool(data.get("is_correct"))
+                choice.save(update_fields=["text", "is_correct"])
+                existing.remove(choice)
+                remaining.remove(data)
+            for choice in existing:
+                choice.delete()
             Choice.objects.bulk_create([
-                Choice(question=instance, **choice) for choice in choices_data
+                Choice(question=instance, **choice) for choice in remaining
             ])
         return instance
 
@@ -1385,8 +1486,11 @@ class PracticeSetCardSerializer(serializers.ModelSerializer):
         source="exam_tag.label", read_only=True, default=None)
     # The number it can ACTUALLY serve today, not the target. Advertising 10
     # and serving 3 is the specific lie this field exists to prevent.
-    question_count = serializers.IntegerField(
-        source="available_count", read_only=True)
+    #
+    # Counted per distinct (subject, exam, difficulty) FILTER, not per card:
+    # the bare property ran one COUNT per set — 50-200 per page, from
+    # anonymous traffic — while most cards on a page share a filter.
+    question_count = serializers.SerializerMethodField()
     # Phase 6 made this real. It counts SUBMITTED attempts only — a row is
     # created the moment someone opens a set, and counting those would
     # advertise "312 attempts" for a set 312 people bounced off.
@@ -1402,6 +1506,14 @@ class PracticeSetCardSerializer(serializers.ModelSerializer):
             # the fixture's hand-set `fresh` flag.
             "created_at",
         ]
+
+    def get_question_count(self, obj):
+        cache = self.context.setdefault("_bank_counts", {}) if isinstance(
+            self.context, dict) else {}
+        key = (obj.subject_tag_id, obj.exam_tag_id, obj.difficulty)
+        if key not in cache:
+            cache[key] = obj.question_queryset().count()
+        return min(obj.question_count, cache[key])
 
     def get_attempt_count(self, obj):
         cached = getattr(obj, "submitted_attempts", None)

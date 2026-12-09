@@ -26,6 +26,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
+from . import cancellation as policy
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -49,8 +50,7 @@ SKILL_TOKEN_TTL = timedelta(hours=2)
 # (livestream/views.py:367) and `lapse_unheld_sessions`'s own LAPSE_GRACE of
 # 2h (skills/tasks.py:43), so a session the sweep is about to mark LAPSED is
 # not still handing out tokens in the meantime.
-SKILL_JOIN_LEAD = timedelta(minutes=15)
-SKILL_JOIN_GRACE = timedelta(hours=2)
+from .session_display import SKILL_JOIN_GRACE, SKILL_JOIN_LEAD, joinable, session_topic  # noqa: E402
 
 
 class SkillJoinThrottle(SimpleRateThrottle):
@@ -371,6 +371,10 @@ class TeacherReportNoShowView(APIView):
         from .teacher_views import free_slot
 
         sess = _teacher_session(request.user, session_id)
+        if sess.no_show:
+            # Idempotent — a second report must not move the mark's date and
+            # stretch the learner's booking pause.
+            return Response({"detail": "No-show reported.", "no_show": True})
         if sess.status not in (SkillSession.STATUS_CONFIRMED, SkillSession.STATUS_COMPLETED):
             raise ValidationError("Only a confirmed or completed session can be reported no-show.")
         now = timezone.now()
@@ -378,8 +382,13 @@ class TeacherReportNoShowView(APIView):
             raise ValidationError("Can't report a no-show before the session's scheduled time.")
         sess.no_show = True
         sess.no_show_reported_at = now
+        # Cancellation policy: a learner no-show is a mark against the
+        # learner (3 in 30 days pauses their bookings).
+        penalty_fields = policy.record_penalty(
+            sess, SkillSession.PENALTY_LEARNER, SkillSession.PENALTY_NO_SHOW, now)
         sess.status = SkillSession.STATUS_COMPLETED
-        sess.save(update_fields=["no_show", "no_show_reported_at", "status", "updated_at"])
+        sess.save(update_fields=["no_show", "no_show_reported_at", "status", "updated_at",
+                                 *penalty_fields])
 
         ep = sess.expert
         ep.sessions_count = SkillSession.objects.filter(
@@ -422,7 +431,7 @@ def _session_card(s, teacher_view=False):
         "scheduled_for": s.scheduled_for,
         "started_at":    s.started_at,
         "live":          is_live,
-        "joinable":      is_confirmed,
+        "joinable":      joinable(s),
         "duration_mins": s.duration_mins,
         "no_show":       s.no_show,
         # Reschedule handshake (WORKFLOW.md §3) — needed so the awaiting-
@@ -430,6 +439,7 @@ def _session_card(s, teacher_view=False):
         "proposed_scheduled_for": s.proposed_scheduled_for,
         "reschedule_reason":      s.reschedule_reason,
         "note":          s.note,
+        "topic":         session_topic(s.note),
         "teacher_note":  s.teacher_note if teacher_view else None,  # private, never to the student
         "meeting_url":   s.meeting_url,
         "payment_status":s.payment_status,
@@ -437,6 +447,8 @@ def _session_card(s, teacher_view=False):
         "amount":        s.amount,
         "created_at":    s.created_at,
         ("learner" if teacher_view else "expert"): {"id": who_id, "name": who_name},
+        # Cancellation policy (skills/cancellation.py).
+        **(policy.teacher_view(s) if teacher_view else policy.learner_view(s)),
     }
 
 

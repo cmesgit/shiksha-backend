@@ -313,7 +313,11 @@ class CounselorSlotsView(APIView):
             days = min(max(1, int(request.query_params.get("days", 14))), 30)
         except (TypeError, ValueError):
             days = 14
-        slots = services.bookable_slots(profile, days=days)
+        slots = services.bookable_slots(
+            profile, days=days,
+            min_lead=(services.REQUEST_MIN_LEAD
+                      if _booking_needs_approval() else None),
+        )
         return Response({
             "counselor_id": profile.id,
             "duration_minutes": profile.session_duration_minutes,
@@ -422,6 +426,15 @@ class CreateAppointmentView(APIView):
 
         when = data["scheduled_at"]
         duration = counselor.session_duration_minutes or 45
+        needs_approval = _booking_needs_approval()
+        if needs_approval and when < timezone.now() + services.REQUEST_MIN_LEAD:
+            # The slots endpoint already hides these; this catches a stale
+            # picker. A request this close to the start could only expire.
+            return Response(
+                {"detail": "Requests need at least 2 hours' notice so your "
+                           "counsellor can reply — pick a later time."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         # Lock the counselor row for the whole check-then-book critical
         # section — without this, two concurrent requests for the same
@@ -455,7 +468,7 @@ class CreateAppointmentView(APIView):
                 duration_minutes=duration,
                 student_note=data.get("student_note", ""),
                 status=(Appointment.STATUS_PENDING
-                        if _booking_needs_approval()
+                        if needs_approval
                         else Appointment.STATUS_CONFIRMED),
             )
 
@@ -469,13 +482,22 @@ class CreateAppointmentView(APIView):
 
         label = _appointment_label(appt)
         sms_when = timezone.localtime(appt.scheduled_at).strftime("%I:%M %p, %d %b")
+        pending = appt.status == Appointment.STATUS_PENDING
+        # A PENDING booking is a request, not a booking: it must not be
+        # announced as "confirmed", and must not fire the booking_confirmed
+        # SMS template (counseling.booked's). counseling.requested carries
+        # no SMS.
         notify(
             recipient=counselor.user,
             actor=request.user,
-            verb="counseling.booked",
-            title=f"New session booked: {lp.display_name}",
-            body=f"{lp.display_name} booked a session on {label}.",
-            link_url=f"/counselor/appointments/{appt.id}",
+            verb="counseling.requested" if pending else "counseling.booked",
+            title=(f"New request: {lp.display_name}" if pending
+                   else f"New session booked: {lp.display_name}"),
+            body=(f"{lp.display_name} asked for a session on {label}. "
+                  "Approve or decline it in Requests." if pending
+                  else f"{lp.display_name} booked a session on {label}."),
+            link_url=(f"/counselor/requests" if pending
+                      else f"/counselor/appointments/{appt.id}"),
             payload={"appointment_id": appt.id},
             audience_role="COUNSELOR",
             email=True,
@@ -483,9 +505,11 @@ class CreateAppointmentView(APIView):
         )
         notify(
             recipient=request.user,
-            verb="counseling.booked",
-            title="Appointment confirmed",
-            body=f"Your session with {counselor.display_name} is on {label}.",
+            verb="counseling.requested" if pending else "counseling.booked",
+            title="Session requested" if pending else "Appointment confirmed",
+            body=(f"You asked {counselor.display_name} for a session on {label}. "
+                  "We'll tell you as soon as they reply." if pending
+                  else f"Your session with {counselor.display_name} is on {label}."),
             link_url=f"/counseling/appointments/{appt.id}",
             payload={"appointment_id": appt.id},
             audience_role="STUDENT",
@@ -501,14 +525,15 @@ class CreateAppointmentView(APIView):
 
 
 class MyAppointmentsView(APIView):
-    """Appointments for EVERY learner profile on the account — the parent
-    sees their own and their dependents' sessions in one list."""
+    """Appointments visible to the profile in context — see
+    _visible_appointments_q. A parent in their own profile still sees the
+    sessions they booked for a child; a child sees only their own."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         qs = Appointment.objects.filter(
-            learner_profile_id__in=_account_learner_ids(request.user)
+            _visible_appointments_q(request)
         ).select_related("counselor", "learner_profile").prefetch_related(
             "counselor__specializations"
         )
@@ -545,7 +570,16 @@ class CancelAppointmentView(APIView):
                 {"detail": "Not your appointment."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        if appt.status != Appointment.STATUS_CONFIRMED:
+        was_pending = appt.status == Appointment.STATUS_PENDING
+        if was_pending and not is_booker:
+            # A counsellor answers a request with a reasoned decline, which
+            # is what the student's card renders — not a cancellation.
+            return Response(
+                {"detail": "This is still a request — decline it instead."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if appt.status not in (Appointment.STATUS_PENDING,
+                               Appointment.STATUS_CONFIRMED):
             return Response(
                 {"detail": f"This appointment is already {appt.status}."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -554,7 +588,8 @@ class CancelAppointmentView(APIView):
         appt.status = Appointment.STATUS_CANCELLED
         appt.cancel_reason = (request.data.get("reason") or "")[:300]
         appt.cancelled_by = request.user
-        appt.save(update_fields=["status", "cancel_reason", "cancelled_by"])
+        appt.save(update_fields=["status", "cancel_reason", "cancelled_by",
+                                 "updated_at"])
 
         label = _appointment_label(appt)
         sms_when = timezone.localtime(appt.scheduled_at).strftime("%I:%M %p, %d %b")
@@ -579,8 +614,12 @@ class CancelAppointmentView(APIView):
                 recipient=appt.counselor.user,
                 actor=request.user,
                 verb="counseling.cancelled",
-                title=f"Session cancelled: {appt.learner_profile.display_name}",
-                body=f"The session on {label} was cancelled by the student.",
+                title=(f"Request withdrawn: {appt.learner_profile.display_name}"
+                       if was_pending else
+                       f"Session cancelled: {appt.learner_profile.display_name}"),
+                body=(f"The request for {label} was withdrawn by the student."
+                      if was_pending else
+                      f"The session on {label} was cancelled by the student."),
                 link_url="/counselor/appointments",
                 payload={"appointment_id": appt.id},
                 audience_role="COUNSELOR",
@@ -617,8 +656,38 @@ def _owns_appointment(request, appt):
         return False
     active = get_active_profile(request)
     if active is not None and appt.learner_profile_id != active.id:
-        return False
+        # The one exception: the account holder, in their OWN profile,
+        # manages the sessions they booked for a child. A sibling in a
+        # dependent profile still cannot reach them.
+        return (active.relationship == active.RELATIONSHIP_SELF
+                and appt.booked_by_id == request.user.id)
     return True
+
+
+def _visible_appointments_q(request, prefix=""):
+    """Which appointments a student-side LIST may show. Same rule as
+    _owns_appointment, as a query — a list must never show what its own
+    detail/cancel endpoints would refuse.
+
+      * no learner profile in context → every profile on the account
+        (account-level parent view, the pre-existing behaviour);
+      * a dependent profile in context → only that profile's sessions
+        (siblings on one account used to see each other's sessions and
+        published reports);
+      * the account holder's own profile → their sessions plus any they
+        booked for someone else.
+    """
+    from accounts.auth_flow import get_active_profile
+
+    active = get_active_profile(request)
+    if active is None:
+        return Q(**{f"{prefix}learner_profile_id__in":
+                    _account_learner_ids(request.user)})
+    q = Q(**{f"{prefix}learner_profile_id": active.id})
+    if active.relationship == active.RELATIONSHIP_SELF:
+        q |= Q(**{f"{prefix}booked_by_id": request.user.id,
+                  f"{prefix}learner_profile__account_id": request.user.id})
+    return q
 
 
 def _assessment_for_student(request, appointment_id):
@@ -697,14 +766,14 @@ class SubmitAssessmentView(APIView):
 
 
 class MyReportsView(APIView):
-    """Published reports across all the account's learner profiles."""
+    """Published reports for the appointments this profile may see."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         qs = SessionReport.objects.filter(
+            _visible_appointments_q(request, prefix="appointment__"),
             is_published=True,
-            appointment__learner_profile_id__in=_account_learner_ids(request.user),
         ).select_related("appointment__learner_profile", "counselor").order_by("-published_at")
         serializer = SessionReportSerializer(
             qs, many=True, context={"request": request}
@@ -889,9 +958,15 @@ class SetMeetingLinkView(APIView):
 
     def post(self, request, appointment_id):
         appt = _own_appointment(request, appointment_id)
+        if appt.status not in (Appointment.STATUS_PENDING,
+                               Appointment.STATUS_CONFIRMED):
+            return Response(
+                {"detail": f"This session is {appt.status} — no link needed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         link = (request.data.get("meeting_link") or "").strip()
         appt.meeting_link = link
-        appt.save(update_fields=["meeting_link"])
+        appt.save(update_fields=["meeting_link", "updated_at"])
         if link:
             notify(
                 recipient=appt.booked_by,
@@ -914,11 +989,43 @@ class CompleteAppointmentView(APIView):
         if appt.status != Appointment.STATUS_CONFIRMED:
             return Response({"detail": f"Appointment is {appt.status}."},
                             status=status.HTTP_400_BAD_REQUEST)
+        if timezone.now() < appt.scheduled_at:
+            return Response(
+                {"detail": "This session hasn't started yet."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         no_show = request.data.get("no_show") in (True, "1", "true")
         appt.status = (
             Appointment.STATUS_NO_SHOW if no_show else Appointment.STATUS_COMPLETED
         )
-        appt.save(update_fields=["status"])
+        appt.save(update_fields=["status", "updated_at"])
+        label = _appointment_label(appt)
+        if no_show:
+            notify(
+                recipient=appt.booked_by,
+                actor=request.user,
+                verb="counseling.no_show",
+                title=f"Missed session with {appt.counselor.display_name}",
+                body=f"Your session on {label} was marked as missed. "
+                     "You can book another time whenever you're ready.",
+                link_url="/counseling/history",
+                payload={"appointment_id": appt.id},
+                audience_role="STUDENT",
+                learner_profile=appt.learner_profile,
+            )
+        else:
+            notify(
+                recipient=appt.booked_by,
+                actor=request.user,
+                verb="counseling.completed",
+                title=f"How was your session with {appt.counselor.display_name}?",
+                body="Your session is complete. Rate it to help other students "
+                     "— your counsellor's report will follow.",
+                link_url=f"/counseling/appointments/{appt.id}",
+                payload={"appointment_id": appt.id, "action": "review"},
+                audience_role="STUDENT",
+                learner_profile=appt.learner_profile,
+            )
         return Response({"detail": "Updated.", "status": appt.status})
 
 
@@ -1026,6 +1133,21 @@ class SessionReportView(APIView):
 
     def put(self, request, appointment_id):
         appt = _own_appointment(request, appointment_id)
+        # Drafting may start while the session is still upcoming (prep);
+        # publishing only once it actually happened. A pending, declined,
+        # cancelled or missed session never gets a report.
+        if appt.status not in (Appointment.STATUS_CONFIRMED,
+                               Appointment.STATUS_COMPLETED):
+            return Response(
+                {"detail": f"This session is {appt.status} — there is nothing to report on."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if (request.data.get("publish") in (True, "1", "true")
+                and appt.status != Appointment.STATUS_COMPLETED):
+            return Response(
+                {"detail": "Mark the session completed before publishing its report."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         report, _ = SessionReport.objects.get_or_create(
             appointment=appt, defaults={"counselor": request.counselor_profile}
         )
@@ -1213,6 +1335,24 @@ class AdminApplicationActionView(APIView):
             elif action == "suspend":
                 profile.status = CounselorProfile.STATUS_SUSPENDED
                 profile.is_listed = False
+                # A suspended counsellor can't open the console, so their
+                # future sessions would otherwise sit "confirmed" with
+                # nobody coming. Cancel them and tell each family.
+                stranded = list(
+                    Appointment.objects.select_for_update()
+                    .select_related("learner_profile", "booked_by")
+                    .filter(counselor=profile,
+                            status__in=(Appointment.STATUS_PENDING,
+                                        Appointment.STATUS_CONFIRMED),
+                            scheduled_at__gte=timezone.now())
+                )
+                for appt in stranded:
+                    appt.status = Appointment.STATUS_CANCELLED
+                    appt.cancel_reason = ("Your counsellor is no longer available. "
+                                          "Please book with another counsellor.")
+                    appt.cancelled_by = None
+                    appt.save(update_fields=["status", "cancel_reason",
+                                             "cancelled_by", "updated_at"])
             elif action == "relist":
                 profile.status = CounselorProfile.STATUS_APPROVED
                 profile.is_listed = True
@@ -1245,8 +1385,27 @@ class AdminApplicationActionView(APIView):
                 email=True,
             )
 
+        if action == "suspend":
+            for appt in stranded:
+                notify(
+                    recipient=appt.booked_by,
+                    verb="counseling.cancelled",
+                    title=f"Session with {profile.display_name} cancelled",
+                    body=(f"Your session on {_appointment_label(appt)} can't go ahead — "
+                          f"{appt.cancel_reason}"),
+                    link_url="/counseling/appointments",
+                    payload={"appointment_id": appt.id},
+                    audience_role="STUDENT",
+                    email=True,
+                    sms_vars={"title": f"with {profile.display_name}"[:30],
+                              "when": timezone.localtime(appt.scheduled_at)
+                                      .strftime("%I:%M %p, %d %b")},
+                    learner_profile=appt.learner_profile,
+                )
+
         return Response({"detail": f"{action} done.", "status": profile.status,
-                         "is_listed": profile.is_listed})
+                         "is_listed": profile.is_listed,
+                         "cancelled_appointments": len(stranded) if action == "suspend" else 0})
 
 
 class AdminAppointmentsView(APIView):
@@ -1374,13 +1533,17 @@ class RescheduleAppointmentView(APIView):
 
     def patch(self, request, appointment_id):
         appt = get_object_or_404(
-            Appointment.objects.filter(
-                Q(booked_by=request.user)
-                | Q(learner_profile__account=request.user)
-            ).distinct(),
+            Appointment.objects.select_related("counselor__user",
+                                               "learner_profile"),
             pk=appointment_id,
         )
-        if appt.status not in (Appointment.STATUS_CONFIRMED,):
+        # Profile-scoped like cancel — account ownership alone let a sibling
+        # move another child's session.
+        if not _owns_appointment(request, appt):
+            return Response({"detail": "Not your appointment."},
+                            status=status.HTTP_404_NOT_FOUND)
+        if appt.status not in (Appointment.STATUS_PENDING,
+                               Appointment.STATUS_CONFIRMED):
             return Response(
                 {"detail": "Only an upcoming session can be rescheduled."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1399,19 +1562,66 @@ class RescheduleAppointmentView(APIView):
         if new_at <= timezone.now():
             return Response({"detail": "Pick a time in the future."},
                             status=status.HTTP_400_BAD_REQUEST)
-
-        clash = Appointment.objects.filter(
-            counselor=appt.counselor, scheduled_at=new_at,
-        ).exclude(pk=appt.pk).exclude(status=Appointment.STATUS_CANCELLED).exists()
-        if clash:
+        was_pending = appt.status == Appointment.STATUS_PENDING
+        if was_pending and new_at < timezone.now() + services.REQUEST_MIN_LEAD:
             return Response(
-                {"detail": "That slot was just taken — pick another time."},
-                status=status.HTTP_409_CONFLICT,
+                {"detail": "Requests need at least 2 hours' notice so your "
+                           "counsellor can reply — pick a later time."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        previous = appt.scheduled_at
-        appt.scheduled_at = new_at
-        appt.save(update_fields=["scheduled_at", "updated_at"])
+        # Same rules and the same lock as a fresh booking. The old check
+        # only caught an identical start time, so a 10:30 move into a
+        # 10:00-10:45 session, or into a closed day, went through.
+        with transaction.atomic():
+            counselor = CounselorProfile.objects.select_for_update().get(
+                pk=appt.counselor_id)
+            appt = Appointment.objects.select_for_update().get(pk=appt.pk)
+            if appt.status not in (Appointment.STATUS_PENDING,
+                                   Appointment.STATUS_CONFIRMED):
+                return Response(
+                    {"detail": "Only an upcoming session can be rescheduled."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not services.inside_availability(counselor, new_at,
+                                                appt.duration_minutes):
+                return Response(
+                    {"detail": "That time is outside the counselor's availability."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if services.booking_conflict(counselor, new_at,
+                                         appt.duration_minutes,
+                                         exclude_id=appt.pk):
+                return Response(
+                    {"detail": "That slot was just taken — pick another time."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            previous = appt.scheduled_at
+            appt.scheduled_at = new_at
+            # A pending request stays a request: the counsellor agreed to
+            # nothing yet. A confirmed session stays confirmed — the new
+            # time came from the counsellor's own open slots.
+            appt.save(update_fields=["scheduled_at", "updated_at"])
+
+        new_label = _appointment_label(appt)
+        old_label = timezone.localtime(previous).strftime("%a %d %b, %I:%M %p")
+        notify(
+            recipient=appt.counselor.user,
+            actor=request.user,
+            verb="counseling.rescheduled",
+            title=(f"Request moved: {appt.learner_profile.display_name}"
+                   if was_pending else
+                   f"Session moved: {appt.learner_profile.display_name}"),
+            body=f"Moved from {old_label} to {new_label}.",
+            link_url=(f"/counselor/requests" if was_pending
+                      else f"/counselor/appointments/{appt.id}"),
+            payload={"appointment_id": appt.id,
+                     "previous_scheduled_at": previous.isoformat()},
+            audience_role="COUNSELOR",
+            sms_vars={"title": f"with {appt.learner_profile.display_name}"[:30],
+                      "when": timezone.localtime(new_at).strftime("%I:%M %p, %d %b")},
+        )
+
         data = AppointmentSerializer(appt, context={"request": request}).data
         # The spec's "context note for rescheduled sessions" needs the old
         # time; it is not stored, so it is returned with the write.
@@ -1448,54 +1658,248 @@ class CounselorRequestActionView(APIView):
 
     permission_classes = [IsAuthenticated, IsApprovedCounselor]
 
+    ACTIONS = ("approve", "decline")
+
     def post(self, request, appointment_id, action):
+        # Only the two named actions. Anything else used to fall through to
+        # the decline branch, so a typo'd URL rejected a real booking.
+        if action not in self.ACTIONS:
+            return Response({"detail": "Unknown action."},
+                            status=status.HTTP_404_NOT_FOUND)
         # IsApprovedCounselor attaches this — same idiom as every other
         # counsellor view in this file.
         profile = request.counselor_profile
-        appt = get_object_or_404(
-            Appointment, pk=appointment_id, counselor=profile,
-        )
-        if appt.status != Appointment.STATUS_PENDING:
-            return Response(
-                {"detail": "Only a pending request can be approved or declined."},
-                status=status.HTTP_400_BAD_REQUEST,
+        with transaction.atomic():
+            # Lock like booking does: approve re-checks the slot, and two
+            # tabs approving two overlapping requests must not both pass.
+            CounselorProfile.objects.select_for_update().get(pk=profile.pk)
+            appt = get_object_or_404(
+                Appointment.objects.select_for_update()
+                .select_related("learner_profile", "booked_by"),
+                pk=appointment_id, counselor=profile,
             )
-
-        if action == "approve":
-            # Re-check the slot: it has been sitting in a queue, and the
-            # counsellor may have booked over it in the meantime.
-            if services.booking_conflict(profile, appt.scheduled_at,
-                                         appt.duration_minutes,
-                                         exclude_id=appt.pk):
+            if appt.status != Appointment.STATUS_PENDING:
                 return Response(
-                    {"detail": "That slot is no longer free — ask the student "
-                               "to pick another time."},
-                    status=status.HTTP_409_CONFLICT,
-                )
-            appt.status = Appointment.STATUS_CONFIRMED
-            appt.save(update_fields=["status", "updated_at"])
-            verb, body = "counseling.booking_approved", "Your session is confirmed."
-        else:
-            reason = (request.data.get("reason") or "").strip()
-            if not reason:
-                return Response(
-                    {"detail": "Tell the student why — a reason is required."},
+                    {"detail": "Only a pending request can be approved or declined."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            appt.status = Appointment.STATUS_REJECTED
-            appt.cancel_reason = reason[:300]
-            appt.save(update_fields=["status", "cancel_reason", "updated_at"])
-            verb, body = "counseling.booking_declined", f"Session declined: {reason}"
 
-        try:
+            if action == "approve":
+                # Re-check the slot: it has been sitting in a queue, and the
+                # counsellor may have booked over it in the meantime.
+                if services.booking_conflict(profile, appt.scheduled_at,
+                                             appt.duration_minutes,
+                                             exclude_id=appt.pk):
+                    return Response(
+                        {"detail": "That slot is no longer free — ask the student "
+                                   "to pick another time."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                appt.status = Appointment.STATUS_CONFIRMED
+                appt.save(update_fields=["status", "updated_at"])
+            else:
+                reason = (request.data.get("reason") or "").strip()
+                if not reason:
+                    return Response(
+                        {"detail": "Tell the student why — a reason is required."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                appt.status = Appointment.STATUS_REJECTED
+                appt.cancel_reason = reason[:300]
+                appt.cancelled_by = request.user
+                appt.save(update_fields=["status", "cancel_reason",
+                                         "cancelled_by", "updated_at"])
+
+        label = _appointment_label(appt)
+        sms_when = timezone.localtime(appt.scheduled_at).strftime("%I:%M %p, %d %b")
+        # This call used to pass `user=` to a function whose first parameter
+        # is `recipient`; the TypeError was swallowed by a bare except, so no
+        # student was ever told their request was answered. It is no longer
+        # wrapped: notify() already degrades channel failures internally,
+        # and a programming error here must fail tests, not vanish.
+        if action == "approve":
             notify(
-                user=appt.booked_by, verb=verb,
-                title=_appointment_label(appt), body=body,
+                recipient=appt.booked_by,
+                actor=request.user,
+                verb="counseling.booking_approved",
+                title=f"Session confirmed with {profile.display_name}",
+                body=f"{profile.display_name} accepted your request for {label}.",
+                link_url=f"/counseling/appointments/{appt.id}",
                 payload={"appointment_id": appt.id},
+                audience_role="STUDENT",
+                sms_vars={"title": f"with {profile.display_name}"[:30],
+                          "when": sms_when},
+                learner_profile=appt.learner_profile,
             )
-        except Exception:
-            # A notification failure must not undo an approval the
-            # counsellor already saw succeed.
-            pass
+        else:
+            notify(
+                recipient=appt.booked_by,
+                actor=request.user,
+                verb="counseling.booking_declined",
+                title=f"{profile.display_name} can't take this session",
+                body=f"Your request for {label} was declined: {appt.cancel_reason}",
+                link_url="/counseling/history",
+                payload={"appointment_id": appt.id},
+                audience_role="STUDENT",
+                learner_profile=appt.learner_profile,
+            )
 
         return Response(AppointmentSerializer(appt, context={"request": request}).data)
+
+
+# =====================================================
+# In-app session room (decision D1) — see counseling/room.py
+# =====================================================
+
+class StudentJoinRoomView(APIView):
+    """POST /api/counseling/appointments/<id>/join/ — the learner side.
+    Same ownership rule as cancel/reschedule: a sibling on the account
+    cannot enter another child's session."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, appointment_id):
+        from . import room
+
+        appt = get_object_or_404(
+            Appointment.objects.select_related("counselor", "learner_profile"),
+            pk=appointment_id,
+        )
+        if not _owns_appointment(request, appt):
+            return Response({"detail": "Not your appointment."},
+                            status=status.HTTP_404_NOT_FOUND)
+        why = room.refusal(appt)
+        if why:
+            return Response({"detail": why}, status=status.HTTP_403_FORBIDDEN)
+        payload = room.mint(appt, request.user, as_counselor=False)
+        room.stamp_join(appt, as_counselor=False)
+        return Response(payload)
+
+
+class CounselorJoinRoomView(APIView):
+    """POST /api/counseling/counselor/appointments/<id>/join/ — the
+    counsellor side, for their own appointment only."""
+
+    permission_classes = [IsApprovedCounselor]
+
+    def post(self, request, appointment_id):
+        from . import room
+
+        appt = _own_appointment(request, appointment_id)
+        why = room.refusal(appt)
+        if why:
+            return Response({"detail": why}, status=status.HTTP_403_FORBIDDEN)
+        payload = room.mint(appt, request.user, as_counselor=True)
+        room.stamp_join(appt, as_counselor=True)
+        return Response(payload)
+
+
+# =====================================================
+# Case-scoped messaging (decision D2) — see counseling/messaging.py
+# =====================================================
+
+def _message_rows(qs, viewer_is_counselor):
+    return [{
+        "id": m.id,
+        "body": m.body,
+        "created_at": m.created_at,
+        "mine": m.from_counselor == viewer_is_counselor,
+        "read_at": m.read_at,
+    } for m in qs]
+
+
+def _messages_response(request, appt, as_counselor):
+    from . import messaging
+    from .models import CaseMessage
+
+    if not messaging.enabled():
+        return Response({"detail": "Messaging isn't switched on yet."},
+                        status=status.HTTP_404_NOT_FOUND)
+    counselor, lp = appt.counselor, appt.learner_profile
+    qs = messaging.thread(counselor, lp)
+
+    if request.method == "GET":
+        # Reading marks the OTHER side's messages read — never your own.
+        qs.filter(from_counselor=not as_counselor, read_at__isnull=True).update(
+            read_at=timezone.now())
+        return Response({
+            "results": _message_rows(qs.select_related(None), as_counselor),
+            "closed_reason": messaging.closed_reason(counselor, lp),
+            "counterpart": lp.display_name if as_counselor else counselor.display_name,
+        })
+
+    body = (request.data.get("body") or "").strip()
+    if not body:
+        return Response({"detail": "Write something first."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    if len(body) > messaging.MAX_LEN:
+        return Response({"detail": f"Keep it under {messaging.MAX_LEN} characters."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    why = messaging.closed_reason(counselor, lp)
+    if why:
+        return Response({"detail": why}, status=status.HTTP_403_FORBIDDEN)
+    if messaging.rate_limited(request.user):
+        return Response({"detail": "You're sending messages too quickly — wait a minute."},
+                        status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+    msg = CaseMessage.objects.create(
+        counselor=counselor, learner_profile=lp, sender=request.user,
+        from_counselor=as_counselor, body=body)
+    preview = body if len(body) <= 120 else body[:117] + "…"
+    if as_counselor:
+        notify(
+            recipient=appt.booked_by, actor=request.user,
+            verb="counseling.message",
+            title=f"New message from {counselor.display_name}",
+            body=preview,
+            link_url=f"/counseling/appointments/{appt.id}",
+            payload={"appointment_id": appt.id, "action": "messages"},
+            audience_role="STUDENT", learner_profile=lp,
+        )
+    else:
+        notify(
+            recipient=counselor.user, actor=request.user,
+            verb="counseling.message",
+            title=f"New message from {lp.display_name}",
+            body=preview,
+            link_url=f"/counselor/appointments/{appt.id}",
+            payload={"appointment_id": appt.id, "action": "messages"},
+            audience_role="COUNSELOR",
+        )
+    return Response(_message_rows([msg], as_counselor)[0],
+                    status=status.HTTP_201_CREATED)
+
+
+class StudentMessagesView(APIView):
+    """GET/POST /api/counseling/appointments/<id>/messages/ — the thread with
+    this appointment's counsellor, for the learner it belongs to."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _appt(self, request, appointment_id):
+        appt = get_object_or_404(
+            Appointment.objects.select_related("counselor__user", "learner_profile",
+                                               "booked_by"),
+            pk=appointment_id,
+        )
+        return appt if _owns_appointment(request, appt) else None
+
+    def get(self, request, appointment_id):
+        appt = self._appt(request, appointment_id)
+        if appt is None:
+            return Response({"detail": "Not your appointment."}, status=status.HTTP_404_NOT_FOUND)
+        return _messages_response(request, appt, as_counselor=False)
+
+    post = get
+
+
+class CounselorMessagesView(APIView):
+    """GET/POST /api/counseling/counselor/appointments/<id>/messages/."""
+
+    permission_classes = [IsApprovedCounselor]
+
+    def get(self, request, appointment_id):
+        appt = _own_appointment(request, appointment_id)
+        return _messages_response(request, appt, as_counselor=True)
+
+    post = get

@@ -1,0 +1,11 @@
+# A throwaway LiveKit dev server for the room harness. Key "devkey", secret "secret".
+#
+# Host networking so WebRTC's UDP candidates work without port mapping; that is Linux-only,
+# which is where this is meant to run. (On macOS/Windows Docker Desktop, run a native
+# livekit-server instead: see README.md.)
+services:
+  livekit:
+    image: livekit/livekit-server:latest
+    command: ["--dev", "--bind", "0.0.0.0", "--node-ip", "127.0.0.1"]
+    network_mode: host
+    restart: "no"

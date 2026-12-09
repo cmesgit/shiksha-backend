@@ -168,11 +168,14 @@ class SkillSessionCancelDeclineTests(TestCase):
         self.expert.refresh_from_db()
         self.assertNotIn("0-1", self.expert.availability_slots.get("booked", []))
 
-    def test_student_cannot_cancel_confirmed_session(self):
+    def test_student_cannot_cancel_a_confirmed_session_once_started(self):
+        # Confirmed sessions became cancellable under the cancellation policy
+        # (skills/tests_cancellation.py); one that has already started is not.
         session = SkillSession.objects.create(
             expert=self.expert, learner_profile=self.learner_profile,
             contact_mode="session", slot_key="0-1",
             status=SkillSession.STATUS_CONFIRMED,
+            started_at=timezone.now(),
         )
         client = self.client_for(self.student_user, active_profile=self.learner_profile)
         r = client.post(f"/api/skill/sessions/{session.id}/cancel/")

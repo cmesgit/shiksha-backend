@@ -126,6 +126,27 @@ def _enrollments_for_batches(course, batch_ids):
     return qs
 
 
+def _live_session_enrollments(course, batch_id):
+    """Active enrollments that can SEE a live class — and so the only correct
+    audience for any notification about one.
+
+    Deliberately NOT _enrollments_for. Assignments show an un-batched learner
+    every batch's items, so that helper widens to `batch IS NULL`. Live classes
+    do the opposite: StudentLiveSessionListView and _learner_may_access_session
+    (livestream/views.py) show an un-batched learner ONLY course-wide classes,
+    and the join gate 403s them with "not available to your batch". Using the
+    assignment rule here notified people about a class they could neither see
+    nor join — and session_created, filtering on course alone, notified EVERY
+    batch. Found in the 2026-12-08 audit, verified end to end on dev.
+    """
+    qs = (Enrollment.objects
+          .filter(course=course, status=Enrollment.STATUS_ACTIVE)
+          .select_related("user", "learner_profile"))
+    if batch_id is not None:
+        qs = qs.filter(batch_id=batch_id)
+    return qs
+
+
 def _bulk_notify_students(enrollments, obj, activity_type, title, due_date,
                           subject_id, subject_name, extra=None, verb=None,
                           link_url="", course_name=""):
@@ -535,11 +556,7 @@ def session_created(sender, instance, created, **kwargs):
     subject_id = subject.id if subject else None
     subject_name = subject.name if subject else ""
 
-    enrollments = (
-        Enrollment.objects
-        .filter(course=course, status=Enrollment.STATUS_ACTIVE)
-        .select_related("user", "learner_profile")
-    )
+    enrollments = _live_session_enrollments(course, instance.batch_id)
 
     _bulk_notify_students(
         enrollments=enrollments,

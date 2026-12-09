@@ -217,6 +217,14 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+    # Exactly one proxy (nginx) sits in front of Django on both boxes, and it
+    # sends `X-Forwarded-For $proxy_add_x_forwarded_for` — i.e. it APPENDS
+    # the real address to whatever the client sent. With NUM_PROXIES unset,
+    # DRF keyed every throttle on the WHOLE header, so a client sending a
+    # random X-Forwarded-For got a fresh bucket per request: the login,
+    # signup and public-quiz limits could all be bypassed. 1 = take the last
+    # entry, the one nginx wrote. Verified 2026-12-09: no CDN in front.
+    "NUM_PROXIES": 1,
     "DEFAULT_THROTTLE_RATES": {
         # Per-IP. Deliberately generous: schools and families share one NAT
         # address, so a tight per-IP cap locks out a whole class at 9am while
@@ -243,6 +251,14 @@ REST_FRAMEWORK = {
         # Explore library anti-abuse.
         "documents_upload": "30/hour",
         "documents_report": "30/hour",
+        # View / download counters. These are AllowAny by necessity — a
+        # visitor reading a public document is not signed in — and the
+        # default Browse sort is Trending, which ranks on view_count. The
+        # per-viewer dedup in documents/views.py is the real defence; this
+        # is the ceiling on how fast someone can work through many documents
+        # or rotate identities. Generous enough that a pupil clicking
+        # through a reading list never meets it.
+        "explore_count": "120/hour",
         # Quiz builder's AI question drafting — costs real money per call.
         "quiz_ai_generate": "10/hour",
         # Scholarship question-bank AI drafting — same reasoning as above.
@@ -294,6 +310,42 @@ SECURE_SSL_REDIRECT = True
 SESSION_COOKIE_SAMESITE = "None"
 CSRF_COOKIE_SAMESITE = "None"
 COOKIE_DOMAIN = os.getenv("COOKIE_DOMAIN", ".shikshacom.com")
+
+# ── Shiksha Remote: device credential trust (RC-007) ──────────────────────
+# deployment-rollout.md requires a "separate signing key for control/device
+# tokens", distinct from SimpleJWT's and LiveKit's. Unset falls back to a
+# value DERIVED from SECRET_KEY rather than SECRET_KEY itself, so a
+# deployment that forgets it still does not reuse the session-signing secret
+# verbatim — but production must set it.
+COLLABORATION_DEVICE_KEY = os.getenv("COLLABORATION_DEVICE_KEY", "")
+
+# 🔴 The Ed25519 PEM that signs control activation tickets and leases
+# (RC-008). Distinct from COLLABORATION_DEVICE_KEY by purpose: that one is a
+# symmetric HMAC key the server uses to recognise its own device tokens,
+# this is an asymmetric key a companion can PIN and verify without holding
+# any secret of ours. Unset falls back to a key DERIVED from SECRET_KEY, so
+# development works and a forgetful deployment still does not sign control
+# authority with the session secret verbatim — but production must set it,
+# and rotating SECRET_KEY while it is unset invalidates every live grant.
+COLLABORATION_CONTROL_SIGNING_KEY = os.getenv(
+    "COLLABORATION_CONTROL_SIGNING_KEY", ""
+)
+
+# 🔴 The canonical origin DPoP proofs are validated against (RFC 9449 `htu`).
+# Deliberately configured, never derived from Host/X-Forwarded-* — those are
+# attacker-influenced, and `htu` is the field that stops a proof captured for
+# one endpoint being replayed against another.
+COLLABORATION_CANONICAL_URL = os.getenv(
+    "COLLABORATION_CANONICAL_URL", "https://api.shikshacom.com"
+)
+
+# The oldest companion build allowed to connect. Empty means "no floor".
+# deployment-rollout.md makes this the server-side kill switch for a
+# vulnerable client — it can refuse a build, but it can never force an
+# unattended install.
+COLLABORATION_MINIMUM_COMPANION_VERSION = os.getenv(
+    "COLLABORATION_MINIMUM_COMPANION_VERSION", ""
+)
 
 # ── Google sign-in ───────────────────────────────────────────────────────
 # The OAuth 2.0 Web-application client id from Google Cloud. Empty by default:
@@ -400,6 +452,10 @@ FCM_DJANGO_SETTINGS = {
 }
 
 LIVEKIT_URL = os.getenv("LIVEKIT_URL")
+# Counsellor <-> learner messaging (counseling/messaging.py). Off until an
+# operator sets it; an env flag because global_settings migration numbers
+# are contested across branches.
+COUNSELLING_MESSAGING_ENABLED = os.getenv("COUNSELLING_MESSAGING_ENABLED", "").lower() in ("1", "true", "yes")
 LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET")
 BUNNY_LIBRARY_ID = os.getenv("BUNNY_LIBRARY_ID")
@@ -520,6 +576,10 @@ NOTIFY_REMINDER_SWEEP_MINUTES = 5
 CELERY_BEAT_SCHEDULE = globals().get("CELERY_BEAT_SCHEDULE", {})
 CELERY_BEAT_SCHEDULE["notifications-session-reminders"] = {
     "task": "notifications.send_session_reminders",
+    "schedule": NOTIFY_REMINDER_SWEEP_MINUTES * 60,
+}
+CELERY_BEAT_SCHEDULE["counseling-expire-stale-requests"] = {
+    "task": "counseling.expire_stale_requests",
     "schedule": NOTIFY_REMINDER_SWEEP_MINUTES * 60,
 }
 
