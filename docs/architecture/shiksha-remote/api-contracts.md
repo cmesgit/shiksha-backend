@@ -39,7 +39,7 @@ GET `csrf/` (B, exact Origin allowlist) returns `{csrf_token}` from Django `get_
 | POST `host-bindings/{id}/heartbeat/` | D bound device, local sharing still active | `{participant_sid,track_sid,capture_generation}` | `{expires_in:6,approved_grants:[grant_id]}` | every2s; descriptor/SID change closes binding |
 | DELETE `host-bindings/{id}/` | B owner or D device | no body | 204; terminate grants and stop capture | control UI unavailable when closed |
 | POST `ws-ticket/` | B with binding_id or D with host_binding_id; not both | `{binding_id?:uuid,host_binding_id?:uuid}` | `{ticket,expires_in:30,ws_url:'wss://api.shikshacom.com/ws/collaboration/v1/'}` | one-use; 10/min/principal |
-| GET `snapshot/?binding_id=<uuid>` | B owner binding | none | `{server_time,host_bindings:[public availability],grants:[own],transfers:[own]}` | 30/min/binding; excludes strangers' private requests |
+| GET `snapshot/?binding_id=<uuid>` | B owner binding | none | `{server_time,host_bindings:[public availability],grants:[own],transfers:[own],transfer_limits:{realtime_max_bytes,large_files,large_max_bytes|null}}` (`transfer_limits` added RC-019: a hint so the browser refuses an oversized file before hashing; the offer still enforces) | 30/min/binding; excludes strangers' private requests |
 
 Deleting a host binding is the API stop-sharing action. Companion may stop locally first and notify later. No browser API can cause unattended capture. `share` display descriptor reports native selection; it is not a command from a browser. Sharing is never enabled simply by polling or listing devices.
 

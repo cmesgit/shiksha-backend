@@ -132,7 +132,10 @@ ROUTES = [
    None, obj({"server_time": {"type": "string", "format": "date-time"},
               "host_bindings": {"type": "array", "items": ref("HostAvailability")},
               "grants": {"type": "array", "items": ref("Grant")},
-              "transfers": {"type": "array", "items": ref("Transfer")}})),
+              "transfers": {"type": "array", "items": ref("Transfer")},
+              "transfer_limits": obj({"realtime_max_bytes": {"type": "integer"},
+                                      "large_files": {"type": "boolean"},
+                                      "large_max_bytes": {"type": ["integer", "null"]}})})),
 
   # --- control grants ------------------------------------------------------
   ("post", "grants/", "B", "createGrant", "Controller requests assistance. Principals are derived server-side; the body carries no user IDs.",

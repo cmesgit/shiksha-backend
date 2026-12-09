@@ -2709,11 +2709,28 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Transfer'
+                  transfer_limits:
+                    type: object
+                    properties:
+                      realtime_max_bytes:
+                        type: integer
+                      large_files:
+                        type: boolean
+                      large_max_bytes:
+                        type:
+                        - integer
+                        - 'null'
+                    required:
+                    - realtime_max_bytes
+                    - large_files
+                    - large_max_bytes
+                    additionalProperties: false
                 required:
                 - server_time
                 - host_bindings
                 - grants
                 - transfers
+                - transfer_limits
                 additionalProperties: false
           headers:
             Cache-Control:

@@ -396,6 +396,23 @@ class GateTests(DurableTestBase):
 # ── Part links ────────────────────────────────────────────────────────────
 
 
+class TransferLimitsTests(DurableTestBase):
+
+    def test_with_storage_scanner_and_flag_the_snapshot_offers_large_files(self):
+        res = self.get(self.c_student, f"/snapshot/?binding_id={self.b_student}")
+        limits = res.json()["transfer_limits"]
+        self.assertTrue(limits["large_files"])
+        self.assertEqual(limits["large_max_bytes"],
+                         GlobalSettings.load().durable_transfer_max_bytes)
+
+    def test_switching_the_flag_off_takes_large_files_away(self):
+        conf = GlobalSettings.load()
+        conf.collaboration_durable_transfers_enabled = False
+        conf.save(update_fields=["collaboration_durable_transfers_enabled"])
+        res = self.get(self.c_student, f"/snapshot/?binding_id={self.b_student}")
+        self.assertFalse(res.json()["transfer_limits"]["large_files"])
+
+
 class PartLinkTests(DurableTestBase):
 
     def setUp(self):

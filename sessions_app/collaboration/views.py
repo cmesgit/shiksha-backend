@@ -428,7 +428,26 @@ def snapshot(request):
         "host_bindings": _visible_host_bindings(principal, record),
         "grants": _own_grants(principal, record),
         "transfers": _own_transfers(principal, record),
+        "transfer_limits": _transfer_limits(),
     })
+
+
+def _transfer_limits():
+    """What a file offer may be, so the browser refuses an oversized file
+    BEFORE hashing it (hashing 100 MB only to be told no wastes a minute).
+    The server still enforces every limit on the offer itself; this is a hint.
+    ``large_files`` is False until storage, a scanner and the admin flag are
+    ALL in place — until then the realtime 10 MB cap is the whole limit."""
+    from global_settings.models import GlobalSettings
+
+    from .transfers import MAX_REALTIME_BYTES, durable_enabled
+
+    large = durable_enabled()
+    return {
+        "realtime_max_bytes": MAX_REALTIME_BYTES,
+        "large_files": large,
+        "large_max_bytes": GlobalSettings.load().durable_transfer_max_bytes if large else None,
+    }
 
 
 def _visible_host_bindings(principal, record):

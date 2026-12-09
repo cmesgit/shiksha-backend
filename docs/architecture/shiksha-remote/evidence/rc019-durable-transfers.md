@@ -117,6 +117,10 @@ baseline recorded in CLAUDE.md. RC-019 added no failure.
 
 ## 5. To switch it on, later
 
+> **Owner, 2026-12-09: ClamAV installed-not-running, 10 MB for now.** The
+> step-by-step to-do is `../SCANNER-TODO.md`; the installer is
+> `scripts/operations/clamav.sh` (`install` / `status` / `enable`).
+
 > **Storage decided 2026-12-09: `local`** (owner: "do the free one"). It is now
 > the default; S3 stays in the code for later. Bunny was considered and
 > rejected *not on cost* (the account is already paid for): the `shiksha` zone

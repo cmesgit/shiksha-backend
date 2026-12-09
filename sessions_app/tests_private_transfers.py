@@ -25,6 +25,7 @@ from datetime import timedelta
 from unittest import mock
 
 from django.core.cache import cache
+from django.test import override_settings
 from django.utils import timezone
 
 from global_settings.models import GlobalSettings
@@ -172,6 +173,18 @@ class HappyPathTests(TransferTestBase):
         listed = res.json()["transfers"]
         self.assertEqual([x["id"] for x in listed], [t["id"]])
         self.assertEqual(sorted(listed[0]), sorted(t))
+
+
+class TransferLimitsSnapshotTests(TransferTestBase):
+    """The browser learns the cap up front (10 MB while there is no scanner)."""
+
+    def test_without_a_scanner_the_snapshot_says_10_mb_and_no_large_files(self):
+        with override_settings(COLLAB_CLAMD_ADDRESS=""):
+            res = self.get(self.c_student, f"/snapshot/?binding_id={self.b_student}")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["transfer_limits"], {
+            "realtime_max_bytes": 10 * 1024 * 1024,
+            "large_files": False, "large_max_bytes": None})
 
 
 class NoFileBytesTests(TransferTestBase):

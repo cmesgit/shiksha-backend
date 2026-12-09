@@ -741,7 +741,7 @@ class SnapshotTest(CollaborationTestBase):
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(
             sorted(res.json()),
-            ["grants", "host_bindings", "server_time", "transfers"])
+            ["grants", "host_bindings", "server_time", "transfer_limits", "transfers"])
 
     def test_snapshot_requires_a_binding_you_own(self):
         other = self.client_for(self.student2, sid="sess-2")
