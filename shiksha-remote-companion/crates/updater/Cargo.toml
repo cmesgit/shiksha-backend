@@ -1,0 +1,21 @@
+[package]
+name = "shiksha-companion-updater"
+description = "Verified updates (RC-028): signed manifest, anti-rollback, staged download. Platform-free; never executes anything."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "shiksha-release"
+path = "src/bin/shiksha-release.rs"
