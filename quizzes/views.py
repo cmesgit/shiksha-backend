@@ -2297,6 +2297,8 @@ class QuizResultView(APIView):
         # `result_questions` is answered-only by design, so blanks are the
         # paper's size minus what was answered — a timer expiry can leave the
         # whole paper blank, and S3's "Blank N" chip has to say so.
+        from .serializers import negative_marks_for
+        penalty_rate = negative_marks_for(quiz)
         answered_total = len(result_questions)
         blank_count = max(quiz.questions.count() - answered_total, 0)
         marked_count = sum(
@@ -2412,6 +2414,13 @@ class QuizResultView(APIView):
             # topic/difficulty breakdowns keep measuring what was attempted.
             "questions_total": quiz.questions.count(),
             "questions": result_questions,
+            # Negative marking, as it was applied: the per-wrong rate (0 on
+            # practice — negative_marks_for() owns that gate) and the total
+            # it cost. Without these a mock score of 3.5 next to "5 correct"
+            # looked like a scoring bug.
+            "negative_marks_per_wrong": float(penalty_rate),
+            "wrong_count": len(wrong_question_ids),
+            "penalty_deducted": float(penalty_rate * len(wrong_question_ids)),
             "class_avg_percent": class_avg_percent,
             "percentile": percentile,
             "scored_higher_than": scored_higher_than,
