@@ -125,6 +125,13 @@ POLICY = {
     # so it must not go out as a REQUIRED transactional confirmation the way
     # payments.receipt does. In-app + opt-out push only.
     "skill.paid":                 {"category": "payments", "email": OFF,      "sms": OFF,      "push": OPT_OUT},
+    # Cancellation policy (skills/cancellation.py). A teacher calling off a
+    # confirmed session is the same promise broken as a learner cancelling,
+    # so it earns the same channels as skill.cancelled.
+    "skill.expert_cancelled":     {"category": "bookings", "email": REQUIRED, "sms": REQUIRED, "push": REQUIRED, "sms_template": "booking_cancelled"},
+    "skill.learner_rescheduled":  {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": REQUIRED},
+    "skill.teacher_no_show":      {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "skill.refund_received":      {"category": "payments", "email": OFF,      "sms": OFF,      "push": OPT_OUT},
 
     # ── Group sessions ─────────────────────────────────────────────────
     "group.invite":       {"category": "classes",   "email": OPT_OUT, "sms": OFF,     "push": REQUIRED},

@@ -95,6 +95,11 @@ def free_slot(expert, slot_key):
     expert.save(update_fields=["availability_slots"])
 
 
+def _standing(ep):
+    from . import cancellation as policy
+    return policy.teacher_standing(ep)
+
+
 # ── Dashboard overview ────────────────────────────────────────────────────
 
 class TeacherDashboardView(APIView):
@@ -293,6 +298,10 @@ class TeacherDashboardView(APIView):
             "next_up":         next_up,
             "recent_reviews":  recent_reviews,
             "accepting_bookings": ep.accepting_bookings,
+            # Cancellation policy standing (skills/cancellation.py): strikes
+            # in the last 30 days and what they have triggered.
+            "cancel_notice_hours": ep.cancel_notice_hours,
+            "standing": _standing(ep),
             # S3 — the REAL completeness, not an invented "profile strength"
             # percentage. completeness() returns {is_complete, missing[]};
             # `missing` is a list of stable field keys the frontend maps to
@@ -609,17 +618,37 @@ class TeacherDeclineSessionView(APIView):
         # A pending REQUEST being declined is DECLINED (design's Requests tab
         # outcome); backing out of an already-CONFIRMED session is a
         # cancellation, not a decline — keep that distinction visible.
-        sess.status = (
-            SkillSession.STATUS_DECLINED
-            if sess.status == SkillSession.STATUS_REQUESTED
-            else SkillSession.STATUS_CANCELLED
-        )
-        sess.save(update_fields=["status", "updated_at"])
+        if sess.status == SkillSession.STATUS_REQUESTED:
+            sess.status = SkillSession.STATUS_DECLINED
+            sess.save(update_fields=["status", "updated_at"])
+            event = "declined"
+        else:
+            # Cancellation policy (skills/cancellation.py): inside the
+            # teacher's own notice window it is a strike, and a paid session
+            # is owed back either way.
+            from . import cancellation as policy
+            now = timezone.now()
+            late = policy.is_late(sess, now)
+            sess.status = SkillSession.STATUS_CANCELLED
+            sess.cancelled_by = SkillSession.CANCELLED_BY_EXPERT
+            sess.cancelled_at = now
+            sess.cancel_reason = str(request.data.get("reason") or "").strip()[:500]
+            sess.late_cancel = late
+            fields = ["status", "cancelled_by", "cancelled_at", "cancel_reason", "late_cancel", "updated_at"]
+            if sess.payment_status == SkillSession.PAYMENT_PAID:
+                sess.refund_due = True
+                fields.append("refund_due")
+            if late:
+                fields += policy.record_penalty(sess, SkillSession.PENALTY_EXPERT,
+                                                SkillSession.PENALTY_LATE_CANCEL, now)
+            sess.save(update_fields=fields)
+            event = "expert_cancelled"
         # Release the reserved availability slot back to the expert's grid.
         if sess.slot_key:
             free_slot(ep, sess.slot_key)
-        push_skill_bell(sess, "declined", actor=request.user)
-        return Response({"ok": True, "status": sess.status})
+        push_skill_bell(sess, event, actor=request.user)
+        return Response({"ok": True, "status": sess.status,
+                         "late_cancel": sess.late_cancel, "refund_due": sess.refund_due})
 
 
 # ── Expert profile update ─────────────────────────────────────────────────

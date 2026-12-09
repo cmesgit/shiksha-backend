@@ -47,6 +47,23 @@ _SKILL_NOTIFICATIONS = {
         lambda s: s.learner_profile.account,
         lambda s: f"💰 {s.expert.display_name()} marked your session as paid",
     ),
+    # Cancellation policy (skills/cancellation.py).
+    "expert_cancelled": (
+        lambda s: s.learner_profile.account,
+        lambda s: f"❌ {s.expert.display_name()} cancelled your session",
+    ),
+    "learner_rescheduled": (
+        lambda s: s.expert.user,
+        lambda s: f"📅 {s.learner_profile.display_name} moved their session to a new time",
+    ),
+    "teacher_no_show": (
+        lambda s: s.expert.user,
+        lambda s: f"⚠️ {s.learner_profile.display_name} reported that you didn't join the session",
+    ),
+    "refund_received": (
+        lambda s: s.expert.user,
+        lambda s: f"💰 {s.learner_profile.display_name} confirmed your refund arrived",
+    ),
 }
 
 
@@ -160,6 +177,34 @@ _NOTIFY_SPEC = {
         lambda s: f"New time declined: {s.learner_profile.display_name}",
         lambda s: (f"{s.learner_profile.display_name} kept the original time"
                    f"{_on(_when(s))} instead of the one you proposed."),
+    ),
+    "expert_cancelled": (
+        "skill.expert_cancelled",
+        lambda s: "Your session was cancelled",
+        lambda s: (f"{s.expert.display_name()} cancelled your "
+                   f"{_session_label(s)} session{_on(_when(s))}."
+                   + (" They've been asked to refund your payment." if s.refund_due else "")
+                   + " You can book another time or another teacher."),
+    ),
+    "learner_rescheduled": (
+        "skill.learner_rescheduled",
+        lambda s: f"Session moved: {s.learner_profile.display_name}",
+        lambda s: (f"{s.learner_profile.display_name} moved their "
+                   f"{_session_label(s)} session to{_on(_when(s)) or ' a new time'}. "
+                   f"It was an open slot on your grid."),
+    ),
+    "teacher_no_show": (
+        "skill.teacher_no_show",
+        lambda s: "A learner reported a missed session",
+        lambda s: (f"{s.learner_profile.display_name} reported that you didn't join the "
+                   f"{_session_label(s)} session{_on(_when(s))}. This counts as a strike."
+                   + (" Please refund their payment." if s.refund_due else "")),
+    ),
+    "refund_received": (
+        "skill.refund_received",
+        lambda s: "Refund confirmed",
+        lambda s: (f"{s.learner_profile.display_name} confirmed your refund for the "
+                   f"{_session_label(s)} session arrived."),
     ),
     "paid": (
         "skill.paid",
