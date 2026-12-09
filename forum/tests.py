@@ -8,7 +8,7 @@ from django.test import TestCase, Client
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User, Role, UserRole, Permission, RolePermission
-from forum.models import Follow, ForumCategory, ForumPost, Reply, Report
+from forum.models import Follow, ForumCategory, ForumProfile, ForumPost, Reply, Report
 from forum.moderation_views import _remove_content
 
 
@@ -289,3 +289,43 @@ class UpdateCommentTests(TestCase):
         self.assertEqual(r.status_code, 400)
         self.answer.refresh_from_db()
         self.assertEqual(self.answer.content, "original answer")
+
+    # --- an edit is a write: same gates as creating a reply -------------
+
+    def test_flagged_edit_refused_and_original_kept(self):
+        r = self._update(self.author, self.answer, "selling the leaked paper, dm me")
+        self.assertEqual(r.status_code, 400)
+        self.answer.refresh_from_db()
+        self.assertEqual(self.answer.content, "original answer")
+
+    def test_locked_thread_refuses_author_edit(self):
+        ForumPost.objects.filter(pk=self.post.pk).update(is_locked=True)
+        r = self._update(self.author, self.comment, "late edit")
+        self.assertEqual(r.status_code, 403)
+        self.comment.refresh_from_db()
+        self.assertEqual(self.comment.content, "original comment")
+
+    def test_locked_thread_still_editable_by_staff(self):
+        ForumPost.objects.filter(pk=self.post.pk).update(is_locked=True)
+        r = self._update(self.staff, self.comment, "moderated")
+        self.assertEqual(r.status_code, 200)
+
+    def test_banned_author_cannot_edit(self):
+        ForumProfile.objects.update_or_create(
+            user=self.author, defaults={"is_banned": True})
+        r = self._update(self.author, self.answer, "edit while banned")
+        self.assertEqual(r.status_code, 403)
+        self.answer.refresh_from_db()
+        self.assertEqual(self.answer.content, "original answer")
+
+    def test_removed_reply_cannot_be_edited_back(self):
+        Reply.objects.filter(pk=self.answer.pk).update(is_removed=True)
+        r = self._update(self.author, self.answer, "back again")
+        self.assertEqual(r.status_code, 404)
+
+    def test_edit_shows_on_thread_reload(self):
+        self._update(self.author, self.answer, "edited answer")
+        self._update(self.author, self.comment, "edited comment")
+        data = auth_client(self.author).get(f"/api/forum/threads/{self.post.id}/").json()
+        self.assertEqual(data["answers"][0]["content"], "edited answer")
+        self.assertEqual(data["comments"][0]["content"], "edited comment")
