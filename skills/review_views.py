@@ -7,6 +7,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework import status
 
 from accounts.auth_flow import get_active_profile
+from .session_display import session_topic
 from .models import SkillSession, ExpertProfile
 from .review_models import ExpertReview
 
@@ -56,7 +57,7 @@ def serialize_public_review(r):
         # SkillSession has no `topic` column; the booking note is what the
         # learner wrote when they requested the session, which is the closest
         # honest answer to "what was this about".
-        "topic":      (r.session.note or "").strip()[:60] if r.session_id else "",
+        "topic":      session_topic(r.session.note, default="", limit=60) if r.session_id else "",
         "listing":    str(r.session.listing_id) if (r.session_id and r.session.listing_id) else None,
         "reviewer":   (r.learner_profile.display_name
                        or r.learner_profile.full_name or "Student").split(" ")[0],
@@ -212,7 +213,7 @@ class StudentMyReviewsView(APIView):
                 "created_at":  r.created_at,
                 "expert_id":   str(r.expert_id),
                 "expert_name": r.expert.display_name(),
-                "topic":       (r.session.note[:60] if (r.session_id and r.session.note) else "1-on-1 session"),
+                "topic":       session_topic(r.session.note, limit=60) if r.session_id else "1-on-1 session",
             }
             for r in reviews
         ]

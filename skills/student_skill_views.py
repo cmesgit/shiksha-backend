@@ -12,6 +12,7 @@ Changes from original:
 import datetime
 from django.utils import timezone
 from . import cancellation as policy
+from .session_display import joinable, session_topic
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -124,13 +125,13 @@ class StudentSkillDashboardView(APIView):
                 "expert_teacher_id":  str(s.expert.teacher_profile_id),  # TeacherProfile UUID for chat
                 "expert_name":        expert_name,
                 "expert_img":         img,
-                "topic":              (s.note[:60] if s.note else "1-on-1 session"),
+                "topic":              session_topic(s.note, limit=60),
                 "when":               when_str,
                 "scheduled_for":      scheduled,
                 "dur":                f"{s.duration_mins} min",
                 "duration_mins":      s.duration_mins,
                 "live":               is_live,
-                "joinable":           is_confirmed,
+                "joinable":           joinable(s, now),
                 "started":            bool(s.started_at),
                 "status":             s.status,
                 "reviewed":           str(s.id) in reviewed_ids if is_past else None,
@@ -561,7 +562,7 @@ class SkillSessionDetailView(APIView):
         return Response({
             "id":             str(session.id),
             "booking_ref":    booking_ref,
-            "topic":          session.note or "1-on-1 session",
+            "topic":          session_topic(session.note, limit=200),
             "status":         session.status,
             "payment_status": session.payment_status,
             # Money is settled DIRECTLY with the expert; surface their payee

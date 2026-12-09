@@ -30,6 +30,7 @@ from .models import ExpertProfile, SkillSession
 from .course_models import SkillCourseEnrollment
 from .review_models import ExpertReview
 from . import profile_ops
+from .session_display import session_topic
 from .intro_video import needs_sync, sync_intro_video
 from .notifications import push_skill_bell
 
@@ -179,7 +180,7 @@ class TeacherDashboardView(APIView):
             next_up.append({
                 "id":            str(s.id),
                 "name":          name,
-                "topic":         (s.note[:80] if s.note else "Session"),
+                "topic":         session_topic(s.note, default="Session"),
                 "scheduled_for": s.scheduled_for,
                 "duration_mins": s.duration_mins,
                 "live":          is_live,
