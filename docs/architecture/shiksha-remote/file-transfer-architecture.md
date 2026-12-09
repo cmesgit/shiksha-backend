@@ -42,6 +42,13 @@ Realtime bytes are not server-scanned. UI says “Not malware scanned; only open
 
 ## Durable transfer (later phase)
 
+> **Built in RC-019 (9 Dec 2026), backend only, OFF.** Owner decisions: both a
+> local-disk and an S3-compatible backend exist, chosen per deployment; the
+> scanner is ClamAV over clamd and **no clamd host exists yet**, so durable
+> offers are refused until one is configured. The exact behaviour is in
+> `api-contracts.md` §"Durable routes as built"; evidence in
+> `evidence/rc019-durable-transfers.md`. No browser UI yet.
+
 Reuse existing private-storage abstraction/Nginx authorization patterns; existing Bunny CMS configuration is **not proof of private recipient-safe object storage**. RC-019 selects a configured private S3-compatible bucket or proves equivalent private access in current provider. No public CDN route for quarantine/recipient files. Object keys are random, not user names. Recipient acceptance precedes content upload here too. Course distribution remains in existing StudyMaterial/room-file flows and retains course/batch ACLs; do not turn a private transfer into room-wide material by changing a recipient field.
 
 `offered → accepted → uploading → scanning → ready → received`; reject/cancel/expire/fail terminal at any point. Server reserves full declared quota before issuing signed multipart URLs. Default100MiB/file,1GiB stored/account,7-day retention; configurable under existing admin policy. Multipart part URLs scoped to exact key/upload/part, expire5min; listing/completion/download remain authenticated. Storage lifecycle aborts incomplete uploads after24h. Enforce declared and actual length, detect MIME server-side, stream SHA-256 server-side, compare with offer; do not treat multipart ETag as digest. Abort on excess bytes or quota race.
