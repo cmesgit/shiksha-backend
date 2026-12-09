@@ -17,6 +17,7 @@ MIN_REVIEWS
 """
 from django.db.models import Count, F, Min, Prefetch, Q
 from django.db.models.functions import Coalesce
+from . import cancellation as policy
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -78,6 +79,9 @@ class ExpertListView(APIView):
             )
             .annotate(effective_price=Coalesce("from_price", "hourly_rate"))
         )
+        # Cancellation policy: a teacher with 3 strikes in 30 days is out of
+        # the directory (and so out of paid featuring) for 14 days.
+        qs = policy.exclude_hidden(policy.annotate_strikes(qs))
 
         # ── category ──────────────────────────────────────────────────────
         cat = p.get("cat") or p.get("category")

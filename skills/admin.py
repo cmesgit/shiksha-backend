@@ -115,7 +115,30 @@ class SkillPaymentRequestAdmin(admin.ModelAdmin):
 
 admin.site.register(SkillCategory)
 admin.site.register(ExpertProfile)
-admin.site.register(SkillSession)
+@admin.register(SkillSession)
+class SkillSessionAdmin(admin.ModelAdmin):
+    """Includes the cancellation-policy marks (skills/cancellation.py). Filter
+    by "Penalty against" to see every strike or learner mark; the waive action
+    clears one for a genuine emergency while keeping the record."""
+    list_display = ("__str__", "status", "scheduled_for", "cancelled_by", "late_cancel",
+                    "teacher_no_show", "no_show", "penalty_party", "penalty_kind",
+                    "penalty_at", "penalty_waived", "refund_due")
+    list_filter = ("status", "penalty_party", "penalty_kind", "penalty_waived",
+                   "cancelled_by", "late_cancel", "refund_due")
+    search_fields = ("id", "learner_profile__display_name",
+                     "expert__teacher_profile__user__email")
+    date_hierarchy = "created_at"
+    actions = ["waive_penalty", "restore_penalty"]
+
+    @admin.action(description="Waive the penalty on the selected sessions")
+    def waive_penalty(self, request, queryset):
+        n = queryset.exclude(penalty_party="").update(penalty_waived=True)
+        self.message_user(request, f"Waived {n} penalt{'y' if n == 1 else 'ies'}.")
+
+    @admin.action(description="Restore a waived penalty")
+    def restore_penalty(self, request, queryset):
+        n = queryset.exclude(penalty_party="").update(penalty_waived=False)
+        self.message_user(request, f"Restored {n} penalt{'y' if n == 1 else 'ies'}.")
 admin.site.register(SkillCourseSection)
 admin.site.register(SkillCourseLecture)
 admin.site.register(SkillCourseEnrollment)

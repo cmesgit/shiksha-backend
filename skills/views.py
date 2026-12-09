@@ -239,6 +239,25 @@ class StudentRegisterView(APIView):
 # SESSIONS + PAYMENT
 # =====================================================
 
+def _booking_paused_response(learner):
+    """A learner paused for repeated late cancellations / no-shows
+    (skills/cancellation.py) can't book until the pause lifts. 403 with a
+    machine-readable code and the date, so the client can say exactly when."""
+    from . import cancellation as policy
+    standing = policy.learner_standing(learner)
+    if not standing["paused_until"]:
+        return None
+    until = timezone.localtime(standing["paused_until"])
+    return Response({
+        "detail": (f"New bookings are paused until {until.strftime('%-d %b, %-I:%M %p')} "
+                   f"because of {standing['marks']} late cancellations or missed sessions "
+                   f"in the last 30 days."),
+        "code": "booking_paused",
+        "paused_until": standing["paused_until"],
+        "marks": standing["marks"],
+    }, status=status.HTTP_403_FORBIDDEN)
+
+
 class SessionRequestView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -249,6 +268,10 @@ class SessionRequestView(APIView):
         mismatch = profile_mismatch_response(request, request.data.get("active_profile_id"))
         if mismatch is not None:
             return mismatch
+
+        paused = _booking_paused_response(learner)
+        if paused is not None:
+            return paused
 
         serializer = SkillSessionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -302,6 +325,10 @@ class CreateOrderView(APIView):
         mismatch = profile_mismatch_response(request, request.data.get("active_profile_id"))
         if mismatch is not None:
             return mismatch
+
+        paused = _booking_paused_response(learner)
+        if paused is not None:
+            return paused
 
         expert_id = request.data.get("teacherId") or request.data.get("expert")
         if not expert_id:

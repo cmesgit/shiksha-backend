@@ -70,7 +70,10 @@ from .views_intro_video import (
     CreateIntroVideoSlotView, IntroVideoSignedUploadUrlView,
     SaveIntroVideoView, IntroVideoStatusView,
 )
-from .cancel_views import StudentCancelSessionView
+from .cancel_views import (
+    StudentCancelSessionView, StudentRescheduleSessionView,
+    StudentReportTeacherNoShowView, StudentRefundReceivedView,
+)
 from .reschedule_views import (
     TeacherRescheduleSessionView, StudentConfirmRescheduleView,
     StudentDeclineRescheduleView,
@@ -116,6 +119,10 @@ urlpatterns = [
     path("sessions/<uuid:session_id>/join/",         JoinSessionView.as_view()),
     path("sessions/<uuid:session_id>/review/",       SubmitReviewView.as_view()),
     path("sessions/<uuid:session_id>/cancel/",       StudentCancelSessionView.as_view()),
+    # Cancellation policy (skills/cancellation.py) — the learner's side.
+    path("sessions/<uuid:session_id>/reschedule/",      StudentRescheduleSessionView.as_view()),
+    path("sessions/<uuid:session_id>/report-no-show/",  StudentReportTeacherNoShowView.as_view()),
+    path("sessions/<uuid:session_id>/refund-received/", StudentRefundReceivedView.as_view()),
     path("sessions/<uuid:session_id>/confirm-reschedule/", StudentConfirmRescheduleView.as_view()),
     path("sessions/<uuid:session_id>/decline-reschedule/", StudentDeclineRescheduleView.as_view()),
     path("payments/create-order/",                   CreateOrderView.as_view()),

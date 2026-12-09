@@ -26,6 +26,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
+from . import cancellation as policy
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -371,6 +372,10 @@ class TeacherReportNoShowView(APIView):
         from .teacher_views import free_slot
 
         sess = _teacher_session(request.user, session_id)
+        if sess.no_show:
+            # Idempotent — a second report must not move the mark's date and
+            # stretch the learner's booking pause.
+            return Response({"detail": "No-show reported.", "no_show": True})
         if sess.status not in (SkillSession.STATUS_CONFIRMED, SkillSession.STATUS_COMPLETED):
             raise ValidationError("Only a confirmed or completed session can be reported no-show.")
         now = timezone.now()
@@ -378,8 +383,13 @@ class TeacherReportNoShowView(APIView):
             raise ValidationError("Can't report a no-show before the session's scheduled time.")
         sess.no_show = True
         sess.no_show_reported_at = now
+        # Cancellation policy: a learner no-show is a mark against the
+        # learner (3 in 30 days pauses their bookings).
+        penalty_fields = policy.record_penalty(
+            sess, SkillSession.PENALTY_LEARNER, SkillSession.PENALTY_NO_SHOW, now)
         sess.status = SkillSession.STATUS_COMPLETED
-        sess.save(update_fields=["no_show", "no_show_reported_at", "status", "updated_at"])
+        sess.save(update_fields=["no_show", "no_show_reported_at", "status", "updated_at",
+                                 *penalty_fields])
 
         ep = sess.expert
         ep.sessions_count = SkillSession.objects.filter(
@@ -437,6 +447,8 @@ def _session_card(s, teacher_view=False):
         "amount":        s.amount,
         "created_at":    s.created_at,
         ("learner" if teacher_view else "expert"): {"id": who_id, "name": who_name},
+        # Cancellation policy (skills/cancellation.py).
+        **(policy.teacher_view(s) if teacher_view else policy.learner_view(s)),
     }
 
 
