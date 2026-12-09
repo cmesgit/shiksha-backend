@@ -8,7 +8,10 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('accounts', '0043_teacheravailability'),
+        # 0042, not the newest: CaseMessage only needs LearnerProfile, and 0043
+        # (teacher availability) is not on prod, so depending on it would make
+        # this app's migrations un-releasable on their own.
+        ('accounts', '0042_user_last_context_user_last_profile_user_last_track'),
         ('counseling', '0011_appointment_room_attendance'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
