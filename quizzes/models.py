@@ -854,6 +854,18 @@ class StudentAnswer(models.Model):
     time_spent_seconds = models.PositiveIntegerField(default=0)
     marked_for_review = models.BooleanField(default=False)
 
+    class Meta:
+        constraints = [
+            # One answer per question per attempt. Submit used to score every
+            # item it was sent, so repeating each option per question scored
+            # full marks; the serializer now de-duplicates, and this makes it
+            # structural. 0 duplicate rows on dev or prod when added.
+            models.UniqueConstraint(
+                fields=["attempt", "question"],
+                name="uniq_studentanswer_attempt_question",
+            ),
+        ]
+
     def __str__(self):
         return f"Answer {self.question.id} - {self.attempt.student.email}"
 
