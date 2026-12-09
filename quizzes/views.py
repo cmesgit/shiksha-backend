@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import requests
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Prefetch
 from rest_framework.exceptions import PermissionDenied
 from rest_framework import generics
@@ -171,6 +171,11 @@ class TeacherUpdateQuizView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             raise ValidationError(
@@ -232,6 +237,11 @@ class AddQuestionView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             raise ValidationError(
@@ -304,6 +314,11 @@ class BulkAddQuestionsView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             raise ValidationError(
@@ -347,6 +362,11 @@ class BulkAddQuestionsView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             raise ValidationError(
@@ -519,6 +539,11 @@ class SubmitQuizForReviewView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         if not quiz.is_editable:
             if quiz.review_status == Quiz.REVIEW_PENDING:
@@ -590,6 +615,11 @@ class TeacherQuizAssignView(APIView):
         )
         if quiz.created_by != request.user:
             raise PermissionDenied("You did not create this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         serializer = QuizAssignSerializer(
             data=request.data, context={"quiz": quiz, "request": request},
@@ -666,6 +696,11 @@ class TeacherQuizSectionsView(APIView):
         quiz = get_object_or_404(Quiz.objects.select_related("subject"), pk=pk)
         if quiz.created_by != request.user:
             raise PermissionDenied("You did not create this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         payload = request.data.get("sections", [])
         if not isinstance(payload, list):
@@ -746,6 +781,11 @@ class TeacherDeleteQuizView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("You did not create this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         attempt_count = quiz.attempts.count()
 
@@ -801,6 +841,11 @@ class TeacherQuizDuplicateView(APIView):
 
         if quiz.created_by != request.user:
             raise PermissionDenied("Not authorized for this quiz.")
+        # Ownership alone is a standing grant (CLAUDE.md, academy rule 11):
+        # a teacher whose assignment ended could still edit, assign and
+        # delete live quizzes. Owning AND still teaching the subject.
+        if not teaches_subject(request.user, quiz.subject):
+            raise PermissionDenied("You no longer teach this subject.")
 
         new_quiz = Quiz.objects.create(
             subject=quiz.subject,
@@ -1992,12 +2037,19 @@ class CheckAnswerView(APIView):
         if existing:
             raise PermissionDenied("This question has already been answered.")
 
-        StudentAnswer.objects.create(
-            attempt=attempt, question=question,
-            selected_choice=choice,
-            is_correct=choice.is_correct,
-            time_spent_seconds=time_spent,
-        )
+        # Two near-simultaneous taps both pass the check above; the unique
+        # (attempt, question) constraint then refuses the second, which must
+        # read as "already answered", not a 500.
+        try:
+            with transaction.atomic():
+                StudentAnswer.objects.create(
+                    attempt=attempt, question=question,
+                    selected_choice=choice,
+                    is_correct=choice.is_correct,
+                    time_spent_seconds=time_spent,
+                )
+        except IntegrityError:
+            raise PermissionDenied("This question has already been answered.")
 
         correct_choice = next(
             (c for c in question.choices.all() if c.is_correct), None
@@ -2033,7 +2085,11 @@ class QuizDetailView(APIView):
         # Ownership is already enforced immediately below, and the student
         # branch is untouched.
         if _in_teacher_context(request):
-            if quiz.created_by != request.user:
+            # Reading the key is open to any CURRENT teacher of the subject —
+            # the list already shows co-teachers' quizzes, and the owner-only
+            # gate made "View quiz" error for every one of them.
+            if quiz.created_by != request.user and not teaches_subject(
+                    request.user, quiz.subject):
                 raise PermissionDenied("Not authorized for this quiz.")
 
             from .serializers import QuizDetailTeacherSerializer
@@ -2241,6 +2297,8 @@ class QuizResultView(APIView):
         # `result_questions` is answered-only by design, so blanks are the
         # paper's size minus what was answered — a timer expiry can leave the
         # whole paper blank, and S3's "Blank N" chip has to say so.
+        from .serializers import negative_marks_for
+        penalty_rate = negative_marks_for(quiz)
         answered_total = len(result_questions)
         blank_count = max(quiz.questions.count() - answered_total, 0)
         marked_count = sum(
@@ -2271,11 +2329,21 @@ class QuizResultView(APIView):
                 previous_percent = round(prev.score * 100.0 / quiz.total_marks, 1)
 
         # ── class average + percentile across all submitted attempts ──────
-        all_scores = list(
+        # ONE score per learner: their FIRST submitted attempt, so a classmate
+        # retaking ten times does not count ten times (this used to pool
+        # every attempt of everyone). For the viewer it is the attempt being
+        # viewed, so "you vs the class" compares like with like.
+        rows = (
             QuizAttempt.objects
             .filter(quiz=quiz, status=QuizAttempt.STATUS_SUBMITTED)
-            .values_list("score", flat=True)
+            .order_by("attempt_number", "submitted_at")
+            .values_list("learner_profile_id", "student_id", "score")
         )
+        by_learner = {}
+        for lp_id, student_id, score in rows:
+            by_learner.setdefault(lp_id or f"u{student_id}", score)
+        by_learner[attempt.learner_profile_id or f"u{attempt.student_id}"] = attempt.score
+        all_scores = list(by_learner.values())
         class_avg_percent = 0.0
         percentile = 0.0
         scored_higher_than = 0.0
@@ -2346,6 +2414,13 @@ class QuizResultView(APIView):
             # topic/difficulty breakdowns keep measuring what was attempted.
             "questions_total": quiz.questions.count(),
             "questions": result_questions,
+            # Negative marking, as it was applied: the per-wrong rate (0 on
+            # practice — negative_marks_for() owns that gate) and the total
+            # it cost. Without these a mock score of 3.5 next to "5 correct"
+            # looked like a scoring bug.
+            "negative_marks_per_wrong": float(penalty_rate),
+            "wrong_count": len(wrong_question_ids),
+            "penalty_deducted": float(penalty_rate * len(wrong_question_ids)),
             "class_avg_percent": class_avg_percent,
             "percentile": percentile,
             "scored_higher_than": scored_higher_than,
@@ -3758,9 +3833,17 @@ class AdminQuizReviewView(APIView):
         else:
             quiz.review_status = Quiz.REVIEW_REJECTED
             quiz.review_note = reason
+            # Product decision 2026-12-09: a rejected quiz comes down. The
+            # teacher gets it back as an editable draft (REJECTED is
+            # editable) and must re-assign it to make it live again.
+            # Attempts already made are kept. False→True is the only
+            # transition the post_save notifier reacts to, so this notifies
+            # no one.
+            quiz.is_assigned = False
 
         quiz.save(update_fields=[
             "review_status", "review_note", "reviewed_by", "reviewed_at",
+            "is_assigned",
         ])
 
         return Response(AdminQuizDetailSerializer(quiz).data)
