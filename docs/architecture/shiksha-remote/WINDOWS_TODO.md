@@ -319,6 +319,16 @@ meaningfully refuse.
   any control begins, and the indicator reads by hover. Options if this must be
   closed: try NVDA (it may differ); or play a short system sound when control
   starts and ends (audible to everyone, needs no focus).
+  **Sound — DONE 2026-12-09.**
+  - When control begins (the indicator opens, before any authority exists),
+    the owner's own "DeviceConnect" sound plays. When it ends, however it ends
+    (the `GrantGuard` is dropped), "DeviceDisconnect" plays.
+  - Both come from the owner's sound scheme (`PlaySoundW`, alias, async, no
+    fallback beep), so they are familiar, follow the system volume, and are
+    silent if sounds are off.
+  - Heard by the person (`manual consent-physical`): both sounds, at Allow and
+    when the indicator closed.
+  - Still not spoken by a screen reader; NVDA untried.
 - **Not run:** display scaling. The person skipped it. The windows were only
   ever seen at this machine's 125% (120 DPI), where they lay out correctly.
   Note: the code sizes from `GetDpiForSystem`, which changes only after a

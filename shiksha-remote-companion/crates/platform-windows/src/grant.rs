@@ -100,6 +100,29 @@ mod native {
     };
     use std::sync::Arc;
 
+    // ── Sounds: control begins, control ends ──
+    //
+    // The indicator never takes focus, so a screen reader does not announce it (tried and
+    // recorded in WINDOWS_TODO 1.5). A sound reaches everyone without focus: the owner's own
+    // "device connected / disconnected" sounds, from their sound scheme, so they are familiar,
+    // follow the system volume and are silent if the owner has turned sounds off.
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundW(sound: *const u16, module: isize, flags: u32) -> i32;
+    }
+    const SND_ASYNC: u32 = 0x0001;
+    const SND_NODEFAULT: u32 = 0x0002;
+    const SND_ALIAS: u32 = 0x0001_0000;
+
+    fn play_system_sound(alias: &str) {
+        let w: Vec<u16> = alias.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: a NUL-terminated alias; asynchronous, so this never blocks the caller.
+        unsafe {
+            PlaySoundW(w.as_ptr(), 0, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+        }
+    }
+
     #[derive(Debug, PartialEq, Eq)]
     pub enum AskError {
         /// The dialog refused to open (policy unknown, public broadcast, grant live…).
@@ -226,12 +249,20 @@ mod native {
             // The indicator comes before any authority exists.
             let status = StatusWindow::open(self.latch.clone(), status_text(&name, &shortcut))
                 .map_err(AskError::NoIndicator)?;
+            play_system_sound("DeviceConnect");
 
             Ok(Approved {
                 decision,
                 refused_approvals: res.refused_approvals,
                 guard: GrantGuard { status, base_text: status_text(&name, &shortcut), monitor, chord: self.chord.clone(), physical: self.physical.clone() },
             })
+        }
+    }
+
+    impl Drop for GrantGuard {
+        /// Control has ended (however it ended): say so out loud.
+        fn drop(&mut self) {
+            play_system_sound("DeviceDisconnect");
         }
     }
 
