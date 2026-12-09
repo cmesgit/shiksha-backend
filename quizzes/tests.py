@@ -1185,11 +1185,15 @@ class TeacherQuizRosterProfileSplitTest(TestCase):
             is_active=True, is_primary=True,
         )
         cls.riya = LearnerProfile.objects.create(
-            account=cls.parent, display_name="Riya", full_name="Riya Sharma",
+            account=cls.parent, display_name="Riya",
+            # full_name is DERIVED from first/last in LearnerProfile.save().
+            first_name="Riya", last_name="Sharma",
             is_default=True,
         )
         cls.arjun = LearnerProfile.objects.create(
-            account=cls.parent, display_name="Arjun", full_name="Arjun Sharma",
+            account=cls.parent, display_name="Arjun",
+            # full_name is DERIVED from first/last in LearnerProfile.save().
+            first_name="Arjun", last_name="Sharma",
             is_default=False,
         )
 
@@ -1302,7 +1306,8 @@ class TeacherAttemptDetailContextGateTest(TestCase):
         )
         cls.classmate_profile = LearnerProfile.objects.create(
             account=cls.classmate, display_name="Classmate",
-            full_name="Priya Verma", is_default=True,
+            # full_name is DERIVED from first/last in LearnerProfile.save().
+            first_name="Priya", last_name="Verma", is_default=True,
         )
 
         cls.course = Course.objects.create(title="Maths")
@@ -3219,6 +3224,13 @@ class QuizAssignmentDecouplingTest(TestCase):
         cls.batch_c = Batch.objects.create(course=cls.course, name="11-C", code="11C")
         TeachingAssignment.objects.create(
             batch=cls.batch_a, subject=cls.subject, teacher=cls.teacher, is_active=True,
+        )
+        # The course-wide + batch PAIR is how 171 of 172 staffed subjects are
+        # held on prod, and it is what entitles this teacher to assign to
+        # 11-B or course-wide. (Batch-only teachers: see
+        # QuizAssignBatchAuthorityTest.)
+        TeachingAssignment.objects.create(
+            batch=None, subject=cls.subject, teacher=cls.teacher, is_active=True,
         )
 
         # A wholly unrelated course, for the cross-course rejection test.

@@ -142,6 +142,10 @@ def build_summary(account, recent_limit=5, rec_limit=3):
         "best_subject": best,
         "weak_subject": weak,
         "recent": [_recent_row(a) for a in attempts[:recent_limit]],
+        # EVERY set this account has submitted. The "Completed" tick on the
+        # grid used to read `recent`, which is capped at five, so a sixth
+        # finished set showed as not done.
+        "completed_slugs": sorted({a.practice_set.slug for a in attempts}),
         "recommendations": _recommendations(attempts, weak, rec_limit),
     }
 
@@ -224,7 +228,18 @@ def _recommendations(attempts, weak, limit):
         .select_related("subject_tag", "subject_tag__cover_image")
         .order_by("display_order", "title")
     )
-    candidates = [c for c in candidates if c.available_count > 0]
+    # One COUNT per distinct filter, not per published set (this ran the
+    # count for every published set on every summary call).
+    counts = {}
+
+    def available(c):
+        key = (c.subject_tag_id, c.exam_tag_id, c.difficulty)
+        if key not in counts:
+            counts[key] = c.question_queryset().count()
+        c._available = min(c.question_count, counts[key])
+        return c._available
+
+    candidates = [c for c in candidates if available(c) > 0]
 
     picked, seen = [], set()
 
@@ -270,7 +285,8 @@ def _rec_row(practice_set, why, note):
         "cover_image": cover.file.url if cover and cover.file else None,
         "why": why,
         "note": note,
-        "question_count": practice_set.available_count,
+        "question_count": getattr(practice_set, "_available", None)
+        if hasattr(practice_set, "_available") else practice_set.available_count,
         "minutes": practice_set.minutes,
         "difficulty": practice_set.difficulty,
     }
