@@ -35,10 +35,15 @@
 # ADMIN (is_staff — mirrors the teacher-approvals pattern)
 #   GET  /counseling/admin/applications/?status=
 #   POST /counseling/admin/applications/<id>/action/   approve · reject ·
-#                                                      suspend · relist
+#                                                      suspend · relist · reopen
 #        400s when the action doesn't apply to the row's current status —
 #        see AdminApplicationActionView.LEGAL_FROM for the transition table.
-#   GET  /counseling/admin/appointments/?status=&search=   (+ stats)
+#   GET  /counseling/admin/appointments/?status=&search=&counselor=&page=&page_size=
+#   GET  /counseling/admin/appointments/<id>/            (+ published report)
+#   POST /counseling/admin/appointments/<id>/cancel/     {reason}
+#   POST /counseling/admin/appointments/<id>/reassign/   {counselor_id, reason?}
+#   POST /counseling/admin/leads/<contact_id>/assign/    {counselor_id, note?}
+#   (counsellor) GET /counseling/counselor/leads/
 #
 # Every event notifies through the site-wide notifications app
 # (verbs "counseling.*"); bookings and published reports also email.
@@ -1198,6 +1203,8 @@ class AdminApplicationsView(APIView):
                 status=CounselorProfile.STATUS_PENDING).count(),
             "approved": CounselorProfile.objects.filter(
                 status=CounselorProfile.STATUS_APPROVED).count(),
+            "rejected": CounselorProfile.objects.filter(
+                status=CounselorProfile.STATUS_REJECTED).count(),
         }
         return Response({
             "results": AdminCounselorApplicationSerializer(qs, many=True).data,
@@ -1207,7 +1214,7 @@ class AdminApplicationsView(APIView):
 
 
 class AdminApplicationActionView(APIView):
-    """approve · reject · suspend · relist. Approve grants the COUNSELOR
+    """approve · reject · suspend · relist · reopen. Approve grants the COUNSELOR
     role; suspend hides from the directory and blocks the counselor
     console (status gate) without deleting anything.
 
@@ -1224,11 +1231,17 @@ class AdminApplicationActionView(APIView):
     # Which statuses each action may act FROM. Decided per action, and these
     # match the buttons CounselorApprovals.jsx offers on each tab:
     #
-    #   approve   pending, rejected    Re-approving after a decline is a real
-    #                                  admin path (the Rejected tab offers
-    #                                  it). NOT from `approved` — that is the
-    #                                  double-click that emails twice. NOT
-    #                                  from `suspended`; `relist` is that.
+    #   approve   pending              NOT from `rejected` (Phase 6): a
+    #                                  declined application is `reopen`ed
+    #                                  back into the Pending queue and
+    #                                  reviewed again with its details on
+    #                                  screen, never approved in one click
+    #                                  from the Rejected tab. NOT from
+    #                                  `approved` — that is the double-click
+    #                                  that emails twice. NOT from
+    #                                  `suspended`; `relist` is that.
+    #   reopen    rejected             Back to pending for re-review. Grants
+    #                                  nothing; the approve that follows does.
     #   reject    pending, suspended   The ordinary decline, plus the terminal
     #                                  step for someone already paused. NOT
     #                                  from `approved`: un-approving a live
@@ -1246,13 +1259,13 @@ class AdminApplicationActionView(APIView):
     # approve and reject are the only two that notify, and neither can now
     # run twice on a row without an intervening state change in between.
     LEGAL_FROM = {
-        "approve": (CounselorProfile.STATUS_PENDING,
-                    CounselorProfile.STATUS_REJECTED),
+        "approve": (CounselorProfile.STATUS_PENDING,),
         "reject": (CounselorProfile.STATUS_PENDING,
                    CounselorProfile.STATUS_SUSPENDED),
         "suspend": (CounselorProfile.STATUS_APPROVED,),
         "relist": (CounselorProfile.STATUS_SUSPENDED,
                    CounselorProfile.STATUS_APPROVED),
+        "reopen": (CounselorProfile.STATUS_REJECTED,),
     }
     ACTIONS = tuple(LEGAL_FROM)
 
@@ -1262,6 +1275,9 @@ class AdminApplicationActionView(APIView):
     REFUSALS = {
         ("approve", CounselorProfile.STATUS_APPROVED):
             "This counsellor is already approved.",
+        ("approve", CounselorProfile.STATUS_REJECTED):
+            "This application was rejected — reopen it for review first, "
+            "then approve it from the Pending tab.",
         ("approve", CounselorProfile.STATUS_SUSPENDED):
             "This counsellor is suspended — use 'relist' to put them back "
             "in the directory.",
@@ -1279,8 +1295,7 @@ class AdminApplicationActionView(APIView):
         ("relist", CounselorProfile.STATUS_PENDING):
             "This application hasn't been approved yet — approve it instead.",
         ("relist", CounselorProfile.STATUS_REJECTED):
-            "This application was rejected — approve it to put them in the "
-            "directory.",
+            "This application was rejected — reopen it for review first.",
     }
 
     def _refusal(self, action, current):
@@ -1358,6 +1373,9 @@ class AdminApplicationActionView(APIView):
             elif action == "relist":
                 profile.status = CounselorProfile.STATUS_APPROVED
                 profile.is_listed = True
+            elif action == "reopen":
+                profile.status = CounselorProfile.STATUS_PENDING
+                profile.is_listed = False
 
             profile.review_note = note
             profile.reviewed_by = request.user
@@ -1387,6 +1405,17 @@ class AdminApplicationActionView(APIView):
                 email=True,
             )
 
+        elif action == "reopen":
+            notify(
+                recipient=profile.user,
+                actor=request.user,
+                verb="counseling.application",
+                title="Your counsellor application is being reviewed again",
+                body="Our team has reopened your application and will get back to you.",
+                link_url="/counselor/apply",
+                payload={"counselor_profile_id": profile.id},
+            )
+
         if action == "suspend":
             for appt in stranded:
                 notify(
@@ -1411,15 +1440,34 @@ class AdminApplicationActionView(APIView):
 
 
 class AdminAppointmentsView(APIView):
+    """Every appointment in every status, paginated.
+
+    `?page=` (1-based) and `?page_size=` (default 50, max 200). It used to
+    return the first 200 rows and nothing else, so on a busy month the
+    oldest sessions simply weren't reachable from the console.
+    """
+
     permission_classes = [IsAdmin]
+
+    PAGE_SIZE = 50
+    MAX_PAGE_SIZE = 200
+
+    def _int(self, raw, default, lo, hi):
+        try:
+            return min(max(lo, int(raw)), hi)
+        except (TypeError, ValueError):
+            return default
 
     def get(self, request):
         qs = Appointment.objects.select_related(
-            "counselor", "learner_profile", "booked_by"
-        ).prefetch_related("counselor__specializations")
+            "counselor", "learner_profile", "booked_by", "report"
+        ).prefetch_related("counselor__specializations").order_by("-scheduled_at", "-id")
         status_f = request.query_params.get("status")
         if status_f:
             qs = qs.filter(status=status_f)
+        counselor_f = request.query_params.get("counselor")
+        if counselor_f and str(counselor_f).isdigit():
+            qs = qs.filter(counselor_id=int(counselor_f))
         search = (request.query_params.get("search") or "").strip()
         if search:
             qs = qs.filter(
@@ -1431,17 +1479,347 @@ class AdminAppointmentsView(APIView):
         stats = {
             "upcoming": Appointment.objects.filter(
                 status=Appointment.STATUS_CONFIRMED, scheduled_at__gte=now).count(),
+            "pending": Appointment.objects.filter(
+                status=Appointment.STATUS_PENDING).count(),
             "completed": Appointment.objects.filter(
                 status=Appointment.STATUS_COMPLETED).count(),
             "counselors": CounselorProfile.objects.filter(
                 status=CounselorProfile.STATUS_APPROVED).count(),
         }
+        total = qs.count()
+        page_size = self._int(request.query_params.get("page_size"),
+                              self.PAGE_SIZE, 1, self.MAX_PAGE_SIZE)
+        num_pages = max(1, -(-total // page_size))
+        page = self._int(request.query_params.get("page"), 1, 1, num_pages)
+        lo = (page - 1) * page_size
         return Response({
             "results": AdminAppointmentSerializer(
-                qs[:200], many=True, context={"request": request}).data,
-            "count": qs.count(),
+                qs[lo:lo + page_size], many=True, context={"request": request}).data,
+            "count": total,
+            "page": page,
+            "page_size": page_size,
+            "num_pages": num_pages,
             "stats": stats,
         })
+
+
+def _admin_appointment(appointment_id, lock=False):
+    qs = Appointment.objects.select_related(
+        "counselor__user", "learner_profile", "booked_by")
+    if lock:
+        qs = qs.select_for_update()
+    return qs.filter(pk=appointment_id).first()
+
+
+class AdminAppointmentDetailView(APIView):
+    """One appointment for the admin, with its PUBLISHED report and review.
+
+    Never the counsellor's private notes, and never a draft report — the
+    admin sees what the family sees, no more.
+    """
+
+    permission_classes = [IsAdmin]
+
+    def get(self, request, appointment_id):
+        appt = _admin_appointment(appointment_id)
+        if appt is None:
+            return Response({"detail": "Appointment not found."},
+                            status=status.HTTP_404_NOT_FOUND)
+        data = AdminAppointmentSerializer(appt, context={"request": request}).data
+        report = SessionReport.objects.filter(
+            appointment=appt, is_published=True).select_related(
+            "counselor", "appointment__learner_profile").first()
+        data["report"] = (SessionReportSerializer(
+            report, context={"request": request}).data if report else None)
+        data["cancelled_by_email"] = (appt.cancelled_by.email
+                                      if appt.cancelled_by_id else "")
+        return Response(data)
+
+
+class AdminCancelAppointmentView(APIView):
+    """An admin cancels a pending or confirmed appointment, with a reason
+    that BOTH sides are told."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request, appointment_id):
+        reason = (request.data.get("reason") or "").strip()[:300]
+        if not reason:
+            return Response(
+                {"detail": "Give a reason — the student and counsellor are both told it."},
+                status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            appt = _admin_appointment(appointment_id, lock=True)
+            if appt is None:
+                return Response({"detail": "Appointment not found."},
+                                status=status.HTTP_404_NOT_FOUND)
+            if appt.status not in services.HOLDING_STATUSES:
+                return Response(
+                    {"detail": f"This appointment is already {appt.get_status_display().lower()}.",
+                     "status": appt.status},
+                    status=status.HTTP_400_BAD_REQUEST)
+            was_pending = appt.status == Appointment.STATUS_PENDING
+            appt.status = Appointment.STATUS_CANCELLED
+            appt.cancel_reason = reason
+            appt.cancelled_by = request.user
+            appt.save(update_fields=["status", "cancel_reason", "cancelled_by",
+                                     "updated_at"])
+
+        # After the commit: a notification can't be un-sent.
+        label = _appointment_label(appt)
+        sms_when = timezone.localtime(appt.scheduled_at).strftime("%I:%M %p, %d %b")
+        what = "request" if was_pending else "session"
+        notify(
+            recipient=appt.booked_by,
+            actor=request.user,
+            verb="counseling.cancelled",
+            title=f"Session with {appt.counselor.display_name} cancelled",
+            body=(f"Your {what} on {label} was cancelled by the ShikshaCom team. "
+                  f'Reason: "{reason}"'),
+            link_url="/counseling/appointments",
+            payload={"appointment_id": appt.id},
+            audience_role="STUDENT",
+            email=True,
+            sms_vars={"title": f"with {appt.counselor.display_name}"[:30],
+                      "when": sms_when},
+            learner_profile=appt.learner_profile,
+        )
+        notify(
+            recipient=appt.counselor.user,
+            actor=request.user,
+            verb="counseling.cancelled",
+            title=f"Session cancelled: {appt.learner_profile.display_name}",
+            body=(f"The {what} on {label} was cancelled by the ShikshaCom team. "
+                  f'Reason: "{reason}"'),
+            link_url="/counselor/appointments",
+            payload={"appointment_id": appt.id},
+            audience_role="COUNSELOR",
+            sms_vars={"title": f"with {appt.learner_profile.display_name}"[:30],
+                      "when": sms_when},
+        )
+        return Response({"detail": "Appointment cancelled.", "status": appt.status})
+
+
+class AdminReassignAppointmentView(APIView):
+    """Move an upcoming pending/confirmed appointment to another approved
+    counsellor at the SAME time.
+
+    The new counsellor must be free then under the same rules as a fresh
+    booking (weekly hours, time off, no overlap) — an admin override that
+    double-books someone is a second problem, not a fix. Status is kept: a
+    request stays a request (now in the new counsellor's queue), a confirmed
+    session stays confirmed. The old counsellor's meeting link is cleared;
+    their private notes and message thread stay theirs (both are keyed to
+    the counsellor, so the new one never sees them).
+    """
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request, appointment_id):
+        target_id = request.data.get("counselor_id")
+        try:
+            target_id = int(target_id)
+        except (TypeError, ValueError):
+            return Response({"detail": "Pick the counsellor to move it to."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        reason = (request.data.get("reason") or "").strip()[:300]
+
+        with transaction.atomic():
+            appt = _admin_appointment(appointment_id, lock=True)
+            if appt is None:
+                return Response({"detail": "Appointment not found."},
+                                status=status.HTTP_404_NOT_FOUND)
+            if appt.status not in services.HOLDING_STATUSES:
+                return Response(
+                    {"detail": "Only a pending or confirmed session can be reassigned."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            if appt.scheduled_at <= timezone.now():
+                return Response(
+                    {"detail": "This session has already started — it can't be reassigned."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            if target_id == appt.counselor_id:
+                return Response(
+                    {"detail": "That is already this session's counsellor."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            # Same lock order as a booking: the counsellor row first.
+            target = (CounselorProfile.objects.select_for_update()
+                      .select_related("user").filter(pk=target_id).first())
+            if target is None or target.status != CounselorProfile.STATUS_APPROVED:
+                return Response(
+                    {"detail": "Sessions can only move to an approved counsellor."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            if not services.inside_availability(target, appt.scheduled_at,
+                                                appt.duration_minutes):
+                return Response(
+                    {"detail": f"{target.display_name} isn't available at that time "
+                               "(outside their hours, or a day off)."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            if services.booking_conflict(target, appt.scheduled_at,
+                                         appt.duration_minutes):
+                return Response(
+                    {"detail": f"{target.display_name} already has a session then."},
+                    status=status.HTTP_409_CONFLICT)
+            previous = appt.counselor
+            appt.counselor = target
+            appt.meeting_link = ""
+            appt.counselor_joined_at = None
+            appt.save(update_fields=["counselor", "meeting_link",
+                                     "counselor_joined_at", "updated_at"])
+
+        label = _appointment_label(appt)
+        is_request = appt.status == Appointment.STATUS_PENDING
+        why = f' Reason: "{reason}"' if reason else ""
+        learner = appt.learner_profile.display_name
+        notify(
+            recipient=appt.booked_by,
+            actor=request.user,
+            verb="counseling.reassigned",
+            title=f"Your counsellor is now {target.display_name}",
+            body=(f"Your {'request' if is_request else 'session'} on {label} moved from "
+                  f"{previous.display_name} to {target.display_name}. The time is "
+                  "unchanged." + why),
+            link_url="/counseling/appointments",
+            payload={"appointment_id": appt.id,
+                     "previous_counselor_id": previous.id},
+            audience_role="STUDENT",
+            email=True,
+            learner_profile=appt.learner_profile,
+        )
+        notify(
+            recipient=target.user,
+            actor=request.user,
+            verb="counseling.reassigned",
+            title=(f"New request: {learner}" if is_request
+                   else f"Session assigned to you: {learner}"),
+            body=(f"The ShikshaCom team moved {learner}'s "
+                  f"{'request' if is_request else 'session'} on {label} to you."
+                  + (" Accept or decline it in Requests." if is_request else "")
+                  + why),
+            link_url=("/counselor/requests" if is_request
+                      else f"/counselor/appointments/{appt.id}"),
+            payload={"appointment_id": appt.id},
+            audience_role="COUNSELOR",
+        )
+        notify(
+            recipient=previous.user,
+            actor=request.user,
+            verb="counseling.reassigned",
+            title=f"Session moved to another counsellor: {learner}",
+            body=(f"The ShikshaCom team moved {learner}'s session on {label} "
+                  f"to {target.display_name}. You don't need to do anything." + why),
+            link_url="/counselor/appointments",
+            payload={"appointment_id": appt.id},
+            audience_role="COUNSELOR",
+        )
+        return Response(AdminAppointmentSerializer(
+            appt, context={"request": request}).data)
+
+
+# =====================================================
+# ADMIN — leads (decision D4)
+# =====================================================
+
+class AdminAssignLeadView(APIView):
+    """POST /counseling/admin/leads/<contact_id>/assign/ {counselor_id, note}
+
+    Hands an ADMISSIONS contact enquiry to an approved counsellor and tells
+    them, with the visitor's contact details — the visitor has no account,
+    so a counsellor can only reach them by phone or email. Re-posting moves
+    the lead to another counsellor. Other topics are refused: support and
+    partnership enquiries are not counselling work.
+    """
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request, contact_id):
+        from content.models import ContactMessage
+        from .models import CounsellingLead
+
+        try:
+            target_id = int(request.data.get("counselor_id"))
+        except (TypeError, ValueError):
+            return Response({"detail": "Pick a counsellor."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        note = (request.data.get("note") or "").strip()[:300]
+
+        with transaction.atomic():
+            contact = (ContactMessage.objects.select_for_update()
+                       .filter(pk=contact_id).first())
+            if contact is None:
+                return Response({"detail": "Enquiry not found."},
+                                status=status.HTTP_404_NOT_FOUND)
+            if contact.topic != ContactMessage.Topic.ADMISSIONS:
+                return Response(
+                    {"detail": "Only admissions enquiries can go to a counsellor."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            target = (CounselorProfile.objects.select_related("user")
+                      .filter(pk=target_id).first())
+            if target is None or target.status != CounselorProfile.STATUS_APPROVED:
+                return Response(
+                    {"detail": "Leads can only go to an approved counsellor."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            lead = CounsellingLead.objects.filter(contact=contact).first()
+            if lead is not None and lead.counselor_id == target.id:
+                return Response(
+                    {"detail": f"This enquiry is already with {target.display_name}."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            if lead is None:
+                lead = CounsellingLead(contact=contact)
+            lead.counselor = target
+            lead.assigned_by = request.user
+            lead.note = note
+            lead.save()
+            if contact.status == ContactMessage.Status.NEW:
+                contact.status = ContactMessage.Status.IN_PROGRESS
+                contact.save(update_fields=["status"])
+
+        reach = " · ".join(x for x in (contact.phone, contact.email) if x)
+        notify(
+            recipient=target.user,
+            actor=request.user,
+            verb="counseling.lead_assigned",
+            title=f"New admissions enquiry: {contact.name}",
+            body=(f"{contact.name} ({contact.get_role_display()}) asked for help "
+                  f"with admissions. Contact: {reach or 'not given'}.\n\n"
+                  f'"{contact.message[:500]}"'
+                  + (f"\n\nNote from the team: {note}" if note else "")),
+            # The console has no Leads screen yet; the bell item carries
+            # everything needed to act (GET counselor/leads/ lists them).
+            link_url="/counselor/notifications",
+            payload={"contact_id": contact.id, "lead_id": lead.id},
+            audience_role="COUNSELOR",
+        )
+        return Response(_lead_row(lead), status=status.HTTP_200_OK)
+
+
+def _lead_row(lead):
+    c = lead.contact
+    return {
+        "id": lead.id,
+        "contact_id": c.id,
+        "name": c.name,
+        "email": c.email,
+        "phone": c.phone,
+        "role": c.get_role_display(),
+        "message": c.message,
+        "received_at": c.created_at,
+        "assigned_at": lead.assigned_at,
+        "counselor_id": lead.counselor_id,
+        "counselor_name": lead.counselor.display_name,
+        "note": lead.note,
+    }
+
+
+class CounselorLeadsView(APIView):
+    """GET /counseling/counselor/leads/ — the enquiries assigned to me."""
+
+    permission_classes = [IsApprovedCounselor]
+
+    def get(self, request):
+        from .models import CounsellingLead
+        qs = (CounsellingLead.objects.filter(counselor=request.counselor_profile)
+              .select_related("contact", "counselor")[:200])
+        return Response({"results": [_lead_row(x) for x in qs]})
 
 
 # =====================================================

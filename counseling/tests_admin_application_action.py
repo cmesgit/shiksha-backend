@@ -232,18 +232,37 @@ class LegalTransitionsTest(ActionTestBase):
     """The transitions that MUST keep working. A blanket "must be pending"
     guard would have passed every test above and broken all of these."""
 
-    def test_approve_after_reject_is_allowed_and_restores_the_role(self):
-        """CounselorApprovals.jsx offers Approve on the Rejected tab."""
+    def test_a_rejected_application_is_reopened_then_approved(self):
+        """Phase 6: a rejected application goes back to Pending for a real
+        re-review — one-click Approve from the Rejected tab is gone — and
+        the approve that follows still grants the role."""
         self.act("approve")
         self.act("suspend")
         self.act("reject")
         self.assertFalse(self.role_is_active())
 
-        r = self.act("approve")
+        refused = self.act("approve")
+        self.assertEqual(refused.status_code, 400, refused.data)
+        self.assertIn("reopen", refused.data["detail"])
+        self.assertEqual(self.status_now(), CounselorProfile.STATUS_REJECTED)
+        self.assertFalse(self.role_is_active())
 
+        r = self.act("reopen")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(self.status_now(), CounselorProfile.STATUS_PENDING)
+        self.assertFalse(self.role_is_active(), "reopen must not grant the role")
+        self.assertEqual(self.notifications("counseling.application").count(), 1)
+
+        r = self.act("approve")
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(self.status_now(), CounselorProfile.STATUS_APPROVED)
         self.assertTrue(self.role_is_active())
+
+    def test_reopen_only_applies_to_a_rejected_application(self):
+        self.assertEqual(self.act("reopen").status_code, 400)   # pending
+        self.act("approve")
+        self.assertEqual(self.act("reopen").status_code, 400)   # approved
+        self.assertEqual(self.status_now(), CounselorProfile.STATUS_APPROVED)
 
     def test_relist_on_an_already_approved_profile_is_allowed(self):
         """The one genuinely repeatable action. The Django admin can clear
@@ -315,6 +334,7 @@ class TransitionTableInvariantTest(APITestCase):
         produces = {
             "approve": CounselorProfile.STATUS_APPROVED,
             "reject": CounselorProfile.STATUS_REJECTED,
+            "reopen": CounselorProfile.STATUS_PENDING,
         }
         for action, result in produces.items():
             with self.subTest(action=action):
@@ -426,6 +446,7 @@ class RoleApprovalStampTest(ActionTestBase):
         self.assertIsNotNone(first_by)
         self.act("suspend")
         self.act("reject")
+        self.act("reopen")   # Phase 6: rejected → pending → approve
 
         self.assertEqual(
             self.act("approve", as_user=self.other_admin).status_code, 200)

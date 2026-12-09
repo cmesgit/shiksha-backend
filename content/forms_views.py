@@ -40,16 +40,27 @@ from .models import ContactMessage, NewsletterSubscriber
 class ContactMessageSerializer(serializers.ModelSerializer):
     role_label = serializers.CharField(source="get_role_display", read_only=True)
     topic_label = serializers.CharField(source="get_topic_display", read_only=True)
+    # Admissions enquiries can be handed to a counsellor (counselling Phase 6,
+    # D4) — the row lives in counseling.CounsellingLead; null when unassigned.
+    counselling_lead = serializers.SerializerMethodField()
 
     class Meta:
         model = ContactMessage
         fields = ("id", "name", "email", "phone", "role", "role_label",
                   "topic", "topic_label", "message", "status", "handled_note",
-                  "created_at")
+                  "created_at", "counselling_lead")
         # Everything a visitor sent is immutable: an admin works the enquiry,
         # they do not edit what was said. Only the two handling fields move.
         read_only_fields = ("name", "email", "phone", "role", "topic",
                             "message", "created_at")
+
+    def get_counselling_lead(self, obj):
+        lead = getattr(obj, "counselling_lead", None)
+        if lead is None:
+            return None
+        return {"counselor_id": lead.counselor_id,
+                "counselor_name": lead.counselor.display_name,
+                "assigned_at": lead.assigned_at, "note": lead.note}
 
 
 def _contact_counts():
@@ -154,7 +165,9 @@ class AdminContactSubmissionsView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def get(self, request):
-        qs = ContactMessage.objects.all().order_by("-created_at")
+        qs = (ContactMessage.objects.all()
+              .select_related("counselling_lead__counselor")
+              .order_by("-created_at"))
         st = (request.query_params.get("status") or "").strip()
         if st:
             qs = qs.filter(status=st)

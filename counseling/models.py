@@ -630,3 +630,34 @@ class CaseMessage(models.Model):
     def __str__(self):
         who = "counsellor" if self.from_counselor else "student"
         return f"{self.counselor_id}/{self.learner_profile_id} {who}: {self.body[:40]}"
+
+
+class CounsellingLead(models.Model):
+    """An admissions enquiry handed to a counsellor (Phase 6, decision D4).
+
+    "Talk to a counsellor" falls back to a lead form while no counsellor is
+    live; those land as `content.ContactMessage` rows with topic=admissions,
+    which nobody but an admin ever saw. An admin assigns one here and the
+    counsellor is told (bell + email) with the visitor's contact details.
+
+    One row per enquiry: re-assigning moves it, it does not fan out. Kept in
+    this app rather than as a column on ContactMessage so `content` does not
+    grow a dependency on `counseling`.
+    """
+
+    contact = models.OneToOneField(
+        "content.ContactMessage", on_delete=models.CASCADE,
+        related_name="counselling_lead")
+    counselor = models.ForeignKey(
+        CounselorProfile, on_delete=models.CASCADE, related_name="leads")
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+        blank=True, related_name="+")
+    note = models.CharField(max_length=300, blank=True, default="")
+    assigned_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-assigned_at"]
+
+    def __str__(self):
+        return f"Lead {self.contact_id} → {self.counselor_id}"
