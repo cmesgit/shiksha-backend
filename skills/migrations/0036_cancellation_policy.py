@@ -6,7 +6,6 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('accounts', '0043_teacheravailability'),
         ('skills', '0035_expertprofile_accepting_bookings'),
     ]
 
