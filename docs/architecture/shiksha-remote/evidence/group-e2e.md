@@ -244,8 +244,17 @@ re-attributed — the SDK does not say who sent them), and holding `ready`
   `pump::send_with_retry` retries a revoke after 0.5, 1, 2, 4 and 8 s (about
   15.5 s in all) when the server could not be reached, answered 5xx, 408 or
   429, or no access token was usable; any other 4xx, or a 2xx, ends it at once.
-  It is bounded because one thread sends every revoke. The `api_outage` round
-  with the outage lifted inside that window would show it live.
+  It is bounded because one thread sends every revoke. **Driven live on Windows
+  2026-12-09** (`E2E_SCENARIOS=api_outage` in `e2e/run.py`; the app's API goes
+  through `relay.py --all`, which cuts it while the browsers' API is untouched):
+  the gate closed 3.0 s after the cut (`stale_lease`), the API came back 2 s
+  later, and the app logged `revoke of a grant reached the server after 3
+  retries`; the grant is `failed (disconnected)` with `ended_by = device` at
+  21:20:21.49, 1.5 s after the restore — the app's revoke, not the server's
+  own sweep. Side effect seen: the ~5 s outage also ended the **share**
+  (`share ended: ServerClosed`; the host binding's heartbeats lapsed), so a
+  short API blip costs the owner their share, not only the grant. Recorded,
+  not changed.
 * **The controller is told `stale_lease`, not "the owner stopped it".** On an
   owner terminate the companion learns of it from the refused lease, so the
   controller's `stopped` reason is `stale_lease`. Pre-existing; affects only

@@ -127,8 +127,11 @@ already closed, a few milliseconds before the chord completes; the chord then en
 `run.py` expected the grant's reason to be `local_stop` and failed on that. It now accepts either
 reason for a human press and judges the chord by `share ended: Stopped` instead (the synthetic
 `E2E_AUTO_CHORD=1` path still expects `local_stop`). Consequence worth knowing: the controller is
-told `local_activity`, not "the owner pressed Stop"; wording only. **Not checked here:** held keys
-or buttons released by a human chord (this round held none). **Rerun with the new verdicts, a
+told `local_activity`, not "the owner pressed Stop"; wording only. **Held keys — DONE
+2026-12-09** (`E2E_SCENARIOS=held`): the controller holds Right Shift by injection (confirmed down
+with `GetAsyncKeyState`), the person presses the chord with *Left* Shift, and Right Shift is
+released afterwards (ALL PASS, 6/6), so the release came from the companion, not the person's own
+key-up. Held mouse buttons on a human chord: not run. **Rerun with the new verdicts, a
 second human press: ALL PASS (5/5)** — moved, grant ended `local_activity`, cursor did not follow,
 share closed, app logged `share ended: Stopped`.
 

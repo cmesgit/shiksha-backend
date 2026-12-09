@@ -16,9 +16,12 @@ from livekit import api as lkapi, rtc  # noqa: E402
 
 WORK = os.environ.get("E2E_WORK", os.path.join(HERE, "work"))  # seed.json in, app.log out
 APP = os.environ.get("E2E_APP", os.path.join(HERE, "..", "target", "debug", "shiksha-companion.exe"))
-API_BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000") + "/api/sessions/collaboration/v1"
+# The app's API base. `api_outage` points it at relay.py (E2E_APP_BASE); the backend's
+# COLLABORATION_CANONICAL_URL must then name the relay too, since it is the DPoP `htu`.
+API_BASE = os.environ.get("E2E_APP_BASE", os.environ.get("E2E_BASE", "http://127.0.0.1:8000")) + "/api/sessions/collaboration/v1"
 TRUST = os.environ["E2E_TRUST_KEY"]
-CUT = os.environ.get("E2E_RELAY_CUT", os.path.join(WORK, "relay.cut"))  # relay.py's cut file  # from `manage.py print_control_public_key`
+CUT = os.environ.get("E2E_RELAY_CUT", os.path.join(WORK, "relay.cut"))  # relay.py's cut file
+API_CUT = os.environ.get("E2E_API_CUT", os.path.join(WORK, "api.cut"))  # the API relay's cut file  # from `manage.py print_control_public_key`
 LK_URL, LK_KEY, LK_SECRET = "ws://127.0.0.1:7880", "devkey", "secret"
 APPLOG = os.path.join(WORK, "app.log")
 T_STATUS, T_INPUT, T_MOTION = "shiksha.rc.status.v1", "shiksha.rc.input.v1", "shiksha.rc.motion.v1"
@@ -152,6 +155,7 @@ async def main():
     log("device paired", json.dumps(d)[:200])
     app = subprocess.Popen([APP, "--api-base", API_BASE, "--dev-http", "--trust-key", TRUST],
                            stdout=logf, stderr=subprocess.STDOUT)
+    APPS.append(app)
     log("app running pid", app.pid)
     await asyncio.sleep(4)
 
@@ -192,7 +196,7 @@ async def main():
         """how: owner (browser terminates), silent (controller stops heartbeating),
         chord (a person presses the Stop chord)."""
         status.update(ready=False, nonces=[], stopped=None, errors=[], packets=0)
-        gcaps = caps + ["keyboard.physical"] if how in ("keys", "refusals") else caps
+        gcaps = caps + ["keyboard.physical"] if how in ("keys", "refusals", "held") else caps
         r = await th(ctrl.post, "/grants/", {"controller_binding_id": cb_id, "host_binding_id": hb_id, "capabilities": gcaps})
         log(f"[{how}] grant request", show(r))
         g = r.json()
@@ -255,6 +259,17 @@ async def main():
         pos, exp, ok = await move(0.25, 0.25)
         log(f"[{how}] MOVE expected {exp} cursor {pos} {'PASS' if ok else 'FAIL'}")
         verdicts[f"{how}: moved"] = ok
+
+        if how == "held":
+            # Hold Right Shift by injection (harmless: it types nothing), as a controller
+            # mid-drag or mid-shortcut would. The person's chord uses LEFT Shift, so their own
+            # release cannot be what lets it go.
+            held.append("ShiftRight")
+            await send("key", {"code": "ShiftRight", "down": True}, True)
+            await asyncio.sleep(0.6)
+            down = bool(ctypes.windll.user32.GetAsyncKeyState(0xA1) & 0x8000)
+            log(f"[held] Right Shift down while held: {down}")
+            verdicts["held: Right Shift is down while the controller holds it"] = down
 
         if how in ("keys", "refusals", "nocap"):
             # Type into our own window, never the person's: a focused Tk box that logs its text.
@@ -367,6 +382,41 @@ async def main():
             ex = (round(0.6 * (sw - 1)), round(0.6 * (sh - 1)))
             log(f"[{how}] during the outage: sent moves to {ex}, cursor at {at}")
             verdicts["reconnect: moves sent during the outage did not land"] = abs(at[0] - ex[0]) > 20 or abs(at[1] - ex[1]) > 20
+        elif how == "api_outage":
+            # The companion's API is cut (the browsers' is not). Its lease cannot renew, so the
+            # gate must close within about one lease; its revoke then fails, and must reach the
+            # server by retrying once the API is back (pump::send_with_retry).
+            open(API_CUT, "w").close()
+            log(f"[{how}] CUT the app's API")
+            t_end = time.time()
+            try:
+                await wait_until("the gate to close (status stopped)", lambda: status["stopped"] is not None, 15)
+                took = time.time() - t_end
+                log(f"[{how}] stopped {status['stopped']} {took:.1f}s after the cut")
+                verdicts["api_outage: the gate closed within 5 s of the cut"] = took <= 5.0
+            except RuntimeError:
+                log(f"[{how}] the app did NOT report stopped within 15 s")
+                verdicts["api_outage: the gate closed within 5 s of the cut"] = False
+            await asyncio.sleep(2.0)  # let the first revoke attempts fail against the cut
+            os.remove(API_CUT)
+            log(f"[{how}] RESTORED the app's API")
+
+            def landed():
+                txt = open(APPLOG, "r", errors="ignore").read()
+                m = re.search(r"revoke of a grant reached the server after (\d+) retries", txt)
+                if m:
+                    return int(m.group(1))
+                return -1 if "revoke of a grant failed" in txt else None
+            try:
+                n = await wait_until("the revoke to land or fail", landed, 25)
+            except RuntimeError:
+                n = None
+            log(f"[{how}] revoke result: {n} (retries; -1 = failed, None = nothing logged)")
+            verdicts["api_outage: the revoke reached the server by retrying"] = bool(n and n > 0)
+            g3 = (await th(ctrl.get, f"/grants/{gid}/")).json()
+            g3 = g3.get("grant", g3)
+            log(f"[{how}] grant on the server: {g3.get('state')} ({g3.get('reason')}, ended_by {g3.get('ended_by')})")
+            verdicts["api_outage: the grant is ended on the server"] = g3.get("state") not in ("active", "ready", "approved", "paused")
         elif how == "silent":
             beating["on"] = False
             log(f"[{how}] controller stops heartbeating now")
@@ -386,16 +436,22 @@ async def main():
                     await asyncio.sleep(0.05)
                 t_end = time.time()
             else:
-                prompt("[chord] NOW press Ctrl+Alt+Shift+F12 (the Stop chord) once.")
-        if how == "reconnect":
-            pass  # judged above, from the server and the cursor
+                prompt(f"[{how}] NOW press Ctrl+Alt+Shift+F12 (the Stop chord) once" + (" -- use the LEFT Shift key." if how == "held" else "."))
+        if how in ("reconnect", "api_outage"):
+            pass  # judged above
         else:
-          await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how == "chord" else 10)
+          await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how in ("chord", "held") else 10)
           took = (time.time() - t_end) if t_end else None
           log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
-        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop", "reconnect": "disconnected"}[how]
-        if how == "reconnect":
+        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop", "held": "local_stop", "reconnect": "disconnected", "api_outage": "stale_lease"}[how]
+        if how in ("reconnect", "api_outage"):
             pass
+        elif how == "held":
+            await asyncio.sleep(0.3)
+            up = not (ctypes.windll.user32.GetAsyncKeyState(0xA1) & 0x8000)
+            log(f"[held] stopped {status['stopped']}; Right Shift released: {up}")
+            verdicts["held: Right Shift is released after the person's chord"] = up
+            verdicts["held: the grant ended local_activity or local_stop"] = status["stopped"] in ("local_activity", "local_stop")
         elif how == "chord" and not os.environ.get("E2E_AUTO_CHORD"):
             # A person presses Ctrl, Alt and Shift by hand before F12, and a real key press
             # during a grant ends it as local_activity by design, a few ms before the chord
@@ -443,6 +499,14 @@ async def main():
     if "silent" in only:
         st = await scenario("silent")
         verdicts["silent: the share survives the grant ending"] = st == "ready"
+    if "api_outage" in only:
+        st = await scenario("api_outage")
+        log(f"[api_outage] share state: {st}")
+    if "held" in only:
+        await scenario("held")
+        await asyncio.sleep(3)
+        logged = "share ended: Stopped" in open(APPLOG, "r", errors="ignore").read()
+        verdicts["held: the app ended the share as Stopped (the chord registered)"] = logged
     if "reconnect" in only:
         st = await scenario("reconnect")
         log(f"[reconnect] share state: {st}")
@@ -469,4 +533,14 @@ async def main():
     app.terminate()
 
 
-asyncio.run(main())
+
+# Every app this run started. A round that crashes must not leave one behind: a leftover holds
+# the Stop chord (the next app then refuses control: AlreadyRegistered), and two apps refreshing
+# with one device credential look like a stolen token, so the server revokes the device.
+APPS = []
+try:
+    asyncio.run(main())
+finally:
+    for a in APPS:
+        if a.poll() is None:
+            a.terminate()
