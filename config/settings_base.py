@@ -370,6 +370,9 @@ CORS_ALLOW_CREDENTIALS = True
 # e2e harness uses `requests`, which does not preflight, and same-origin dev
 # setups do not either. `x-csrftoken` is already in `default_headers`.
 CORS_ALLOW_HEADERS = list(default_headers) + ["authorization", "idempotency-key"]
+# The browser reads each uploaded part's ETag back to complete a durable
+# transfer (RC-019); without this a cross-origin response hides the header.
+CORS_EXPOSE_HEADERS = ["etag"]
 
 LOGGING = {
     "version": 1,
@@ -586,6 +589,34 @@ CELERY_BEAT_SCHEDULE["notifications-session-reminders"] = {
 RESEARCH_PRIVATE_ROOT = os.getenv("RESEARCH_PRIVATE_ROOT", str(BASE_DIR / "private_research"))
 RESEARCH_PUBLIC_URL = os.getenv("RESEARCH_PUBLIC_URL", "https://shikshacom.com")
 RESEARCH_ADMIN_URL = os.getenv("RESEARCH_ADMIN_URL", "https://admin.shikshacom.com")
+
+# ── Shiksha Remote durable private transfers (RC-019) ──────────────────────
+# Quarantine storage for large private files. Owner decision 2026-12-09: both
+# backends exist and deployment picks one. Empty = durable transfers refused.
+#   "local" — a private directory on this box, NEVER under MEDIA_ROOT (a
+#             system check refuses that). Parts are PUT through Django; the
+#             download goes out through nginx's internal /internal-transfers/
+#             location (nginx/default.conf) when MEDIA_SERVED_BY_NGINX.
+#   "s3"    — a PRIVATE S3-compatible bucket (DigitalOcean Spaces). The browser
+#             PUTs each part straight to a 5-minute presigned URL; downloads
+#             are a 60-second presigned GET. 🔴 Never point this at the Bunny
+#             `shiksha` zone: it is shared by dev and prod and sits behind a
+#             public CDN.
+COLLAB_DURABLE_STORAGE = os.getenv("COLLAB_DURABLE_STORAGE", "")
+COLLAB_DURABLE_ROOT = os.getenv("COLLAB_DURABLE_ROOT", str(BASE_DIR / "private_transfers"))
+COLLAB_DURABLE_S3_BUCKET = os.getenv("COLLAB_DURABLE_S3_BUCKET", "")
+COLLAB_DURABLE_S3_ENDPOINT_URL = os.getenv("COLLAB_DURABLE_S3_ENDPOINT_URL", "")
+COLLAB_DURABLE_S3_REGION = os.getenv("COLLAB_DURABLE_S3_REGION", "")
+COLLAB_DURABLE_S3_ACCESS_KEY_ID = os.getenv("COLLAB_DURABLE_S3_ACCESS_KEY_ID", "")
+COLLAB_DURABLE_S3_SECRET_ACCESS_KEY = os.getenv("COLLAB_DURABLE_S3_SECRET_ACCESS_KEY", "")
+COLLAB_DURABLE_S3_PREFIX = os.getenv("COLLAB_DURABLE_S3_PREFIX", "quarantine/")
+# The malware scanner: a clamd address, "unix:///run/clamav/clamd.ctl" or
+# "tcp://10.0.0.5:3310". Empty = no scanner = durable transfers refused, and
+# anything already uploaded stays quarantined (fail closed). clamd.conf needs
+# StreamMaxLength >= durable_transfer_max_bytes, AlertExceedsMax yes and
+# AlertEncrypted yes — see docs/architecture/shiksha-remote/evidence/rc019-*.md.
+COLLAB_CLAMD_ADDRESS = os.getenv("COLLAB_CLAMD_ADDRESS", "")
+COLLAB_CLAMD_TIMEOUT_SECONDS = int(os.getenv("COLLAB_CLAMD_TIMEOUT_SECONDS", "120"))
 
 # Research Hub v2; legacy submissions retain their stored v1 requirements.
 RESEARCH_DEFAULT_REVIEWS = 2
