@@ -8,7 +8,7 @@ from django.test import TestCase, Client
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User, Role, UserRole, Permission, RolePermission
-from forum.models import Follow, ForumCategory, ForumPost, Reply, Report
+from forum.models import Follow, ForumCategory, ForumProfile, ForumPost, Reply, Report
 from forum.moderation_views import _remove_content
 
 
@@ -230,3 +230,102 @@ class ForumHardeningTests(TestCase):
         self.assertEqual(
             client.post(f"/api/forum/categories/{followed[0]['id']}/follow/").status_code,
             200)
+
+
+class UpdateCommentTests(TestCase):
+    """Editing an existing answer/comment (`Reply`, either `kind`). Delete
+    already existed for both; edit did not exist at all before this."""
+
+    def setUp(self):
+        self.author = User.objects.create(
+            email="uc-au@t.com", username="uc-au", is_verified=True)
+        self.other = User.objects.create(
+            email="uc-ot@t.com", username="uc-ot", is_verified=True)
+        self.staff = User.objects.create(
+            email="uc-st@t.com", username="uc-st", is_verified=True, is_staff=True)
+        self.post = ForumPost.objects.create(
+            author=self.author, title="A question", content="body",
+            kind=ForumPost.KIND_QUESTION)
+        self.answer = Reply.objects.create(
+            post=self.post, author=self.author, content="original answer",
+            kind=Reply.KIND_ANSWER)
+        self.comment = Reply.objects.create(
+            post=self.post, author=self.author, content="original comment",
+            kind=Reply.KIND_COMMENT, reply_to=self.answer)
+
+    def _update(self, user, reply, content):
+        return auth_client(user).patch(
+            f"/api/forum/comments/{reply.id}/update/",
+            data=json.dumps({"content": content}),
+            content_type="application/json")
+
+    def test_owner_can_edit_answer(self):
+        r = self._update(self.author, self.answer, "edited answer")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["content"], "edited answer")
+        self.answer.refresh_from_db()
+        self.assertEqual(self.answer.content, "edited answer")
+
+    def test_owner_can_edit_comment(self):
+        r = self._update(self.author, self.comment, "edited comment")
+        self.assertEqual(r.status_code, 200)
+        self.comment.refresh_from_db()
+        self.assertEqual(self.comment.content, "edited comment")
+
+    def test_non_owner_cannot_edit(self):
+        r = self._update(self.other, self.answer, "hijacked")
+        self.assertEqual(r.status_code, 403)
+        self.answer.refresh_from_db()
+        self.assertEqual(self.answer.content, "original answer")
+
+    def test_staff_can_edit_others_reply(self):
+        r = self._update(self.staff, self.answer, "moderated edit")
+        self.assertEqual(r.status_code, 200)
+        self.answer.refresh_from_db()
+        self.assertEqual(self.answer.content, "moderated edit")
+
+    def test_blank_content_rejected(self):
+        r = self._update(self.author, self.answer, "")
+        self.assertEqual(r.status_code, 400)
+        self.answer.refresh_from_db()
+        self.assertEqual(self.answer.content, "original answer")
+
+    # --- an edit is a write: same gates as creating a reply -------------
+
+    def test_flagged_edit_refused_and_original_kept(self):
+        r = self._update(self.author, self.answer, "selling the leaked paper, dm me")
+        self.assertEqual(r.status_code, 400)
+        self.answer.refresh_from_db()
+        self.assertEqual(self.answer.content, "original answer")
+
+    def test_locked_thread_refuses_author_edit(self):
+        ForumPost.objects.filter(pk=self.post.pk).update(is_locked=True)
+        r = self._update(self.author, self.comment, "late edit")
+        self.assertEqual(r.status_code, 403)
+        self.comment.refresh_from_db()
+        self.assertEqual(self.comment.content, "original comment")
+
+    def test_locked_thread_still_editable_by_staff(self):
+        ForumPost.objects.filter(pk=self.post.pk).update(is_locked=True)
+        r = self._update(self.staff, self.comment, "moderated")
+        self.assertEqual(r.status_code, 200)
+
+    def test_banned_author_cannot_edit(self):
+        ForumProfile.objects.update_or_create(
+            user=self.author, defaults={"is_banned": True})
+        r = self._update(self.author, self.answer, "edit while banned")
+        self.assertEqual(r.status_code, 403)
+        self.answer.refresh_from_db()
+        self.assertEqual(self.answer.content, "original answer")
+
+    def test_removed_reply_cannot_be_edited_back(self):
+        Reply.objects.filter(pk=self.answer.pk).update(is_removed=True)
+        r = self._update(self.author, self.answer, "back again")
+        self.assertEqual(r.status_code, 404)
+
+    def test_edit_shows_on_thread_reload(self):
+        self._update(self.author, self.answer, "edited answer")
+        self._update(self.author, self.comment, "edited comment")
+        data = auth_client(self.author).get(f"/api/forum/threads/{self.post.id}/").json()
+        self.assertEqual(data["answers"][0]["content"], "edited answer")
+        self.assertEqual(data["comments"][0]["content"], "edited comment")
