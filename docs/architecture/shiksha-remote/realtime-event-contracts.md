@@ -13,8 +13,49 @@ Use **existing** `localParticipant.publishData` with explicit one-element `desti
 | `shiksha.rc.status.v1` | reliable | ready, challenge, ack, stopped, error | ≤20/s; native→bound controller; ≤4096 bytes |
 | `shiksha.file.receipt.v1` | reliable | received, failed, cancelled | one bound peer; also persist lifecycle via REST |
 | `shiksha.file.bytes.v1` | byte stream | selected file bytes only | accepted transfer ID and exact receiver identity required |
+| `shiksha.collab.bind.v1` | reliable | bind-who, bind-is | one named identity per message, never a broadcast; ≤256 bytes; ≤1/s per peer |
 
 LiveKit reliable delivery is best effort, not durable delivery after disconnect. Packet recommendations are documented in [S1](sources.md). Application ceilings above are stricter. RPC is useful for optional diagnostics, but has per-call timeout/overhead; never use RPC as consent authority or per-pointer transport. New upstream data tracks are unnecessary for the pinned MVP, especially their subscription semantics. Do not upgrade SDK just to adopt them.
+
+## Browser↔browser binding discovery (ratified 9 Dec 2026)
+
+`POST transfers/` requires `recipient_binding_id`, and **no REST route returns another
+principal's binding id** — `GET snapshot/` returns host bindings, the caller's own grants and
+the caller's own transfers, and nothing about who else is bound. That is deliberate: a route
+listing the room's bindings would hand every member a roster of identifiers on every poll,
+whether or not anyone was about to send anything.
+
+So the two browsers ask each other, on `shiksha.collab.bind.v1`, and the exchange is the
+smallest thing that can work:
+
+```json
+→ {"v":1,"t":"bind-who"}
+← {"v":1,"t":"bind-is","binding_id":"00000000-0000-4000-8000-000000000003"}
+```
+
+Rules, all of which are refusals in the receiver and not conventions:
+
+* **Directed, never a room broadcast.** Each message carries exactly one `destinationIdentities`
+  entry, as the transport-selection rule above already requires. The ask is sent only once a
+  person has picked that one participant to send a file to, which keeps the behaviour inside
+  "offers/requests privately target involved users, no full-room toast"
+  (`frontend-ux-specification.md`).
+* **An answer is only ever your own id, only to the asker.** A tab with no binding does not
+  reply at all; the asker's ~4 s timeout is what the sender is told about, in words.
+* **Unsolicited `bind-is` is discarded.** A reply is matched to an outstanding ask for that
+  identity or dropped, so a peer cannot push a binding id nobody asked for.
+* **Server-origin data (no participant) is never answered**, per the transport rule above.
+* **A binding id is an identifier, not a bearer credential.** Every REST route re-checks
+  ownership against the authenticated principal (`_require_binding`, `bindings.owned_by`), so
+  knowing someone's id permits exactly one thing the owner has already allowed anyone in the
+  room to do: offer them a file, which they must then accept.
+* A participant who disconnects has their cached id forgotten; a rejoin re-asks.
+
+The alternative considered and **not** taken was a REST route,
+`GET collaboration/v1/participants/`, returning the room's bindings to anyone bound to it. It
+remains the fallback if a sender ever has to address someone whose tab is not answering. The
+browser implementation is `askForBinding` in `shared/src/collaboration/useFileTransfers.js`;
+this section is the source of truth for the topic and both frames.
 
 ## Controller input envelope
 
