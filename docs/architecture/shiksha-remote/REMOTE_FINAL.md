@@ -119,6 +119,9 @@ a scheduled classroom = the opposite lie), so both are covered by tests.
 
 ## 3.4 RC-016 — validate end-to-end group assistance
 
+> **2026-12-09: Linux half done** — see [evidence/group-e2e.md](evidence/group-e2e.md) (14-round
+> sweep green, two server fixes, the first-packet flake explained). Left: the Windows half, §7 there.
+
 ## 3.5 Deploy
 
 🔴 Not a merge button. `sessions_app/collaboration/` is on neither `main` nor

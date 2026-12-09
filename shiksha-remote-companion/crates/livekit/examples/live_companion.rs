@@ -422,13 +422,90 @@ fn main() {
 
     // ── 6. The pump: packets in, injection out ──────────────────────────
     let (out_tx, out_rx) = tokio::sync::mpsc::channel::<Effects>(64);
-    let revokes = Arc::new(Mutex::new(Vec::<(String, StopReason)>::new()));
+    // Revokes go to the server, as the app's `pump::spawn_revoker` sends them. Before
+    // this they were only collected here, so a grant the core had ended stayed
+    // `active` on the server and the owner's page kept saying "being controlled" —
+    // a harness artefact the app does not have, and one that hid what the server
+    // records for every ending except the browser's own terminate.
+    let (revoke_tx, revoke_rx) = std::sync::mpsc::channel::<(String, StopReason)>();
+    let revoke_tx = Mutex::new(revoke_tx);
+    // Queued vs settled, so the run does not exit with a revoke still in flight (a
+    // frozen API holds one for up to HTTP_TIMEOUT; the app's process would live on).
+    let revokes_queued = Arc::new(AtomicUsize::new(0));
+    let revokes_settled = Arc::new(AtomicUsize::new(0));
+    {
+        let (secret, base, access) = (secret.clone(), base.clone(), access.clone());
+        let settled = revokes_settled.clone();
+        std::thread::spawn(move || {
+            let mut api = DeviceApi::new(
+                ApiConfig { canonical_base: base },
+                ReqwestHttp::new(false, HTTP_TIMEOUT).expect("http client"),
+                Proofs {
+                    signer: Box::new(P256Key::from_secret_bytes(&secret).expect("device key")),
+                    hasher: Box::new(Sha256Hasher),
+                    entropy: Box::new(OsEntropy),
+                    offset: ClockOffset::default(),
+                },
+                Box::new(unix_now),
+            );
+            while let Ok((gid, reason)) = revoke_rx.recv() {
+                let version = api.get_grant(&access, &gid).map(|g| g.version).unwrap_or(0);
+                let wire = share_api::server_reason(reason);
+                match api.terminate(&access, &gid, wire, version) {
+                    Ok(_) => emit("REVOKE_SENT", &format!("{gid} {wire}")),
+                    // Like the app's revoker: one attempt, no retry. Reported, so a
+                    // lost revoke is visible rather than silent.
+                    Err(e) => emit("REVOKE_FAILED", &format!("{gid} {wire} {e:?}")),
+                }
+                settled.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+    }
     let room = Arc::new(room);
     {
-        let (room, driver, revokes) = (room.clone(), driver.clone(), revokes.clone());
+        let (room, driver) = (room.clone(), driver.clone());
+        let queued = revokes_queued.clone();
         rt.spawn(async move {
+            // E2E_DATA_TRACE=1: log what the SDK hands us before the core sees it —
+            // sender, SID, topic and sequence number only, never a payload's content.
+            // For the first-packet flake (RESUME-DESIGN.md): it tells "never arrived"
+            // apart from "arrived under a sender the core does not recognise".
+            let room_events = if std::env::var("E2E_DATA_TRACE").is_ok() {
+                let (fwd_tx, fwd_rx) = tokio::sync::mpsc::unbounded_channel();
+                let mut src = room_events;
+                tokio::spawn(async move {
+                    let t0 = Instant::now();
+                    while let Some(ev) = src.recv().await {
+                        match &ev {
+                            livekit::RoomEvent::DataReceived { payload, topic, participant, .. } => {
+                                let seq = serde_json::from_slice::<serde_json::Value>(payload)
+                                    .ok()
+                                    .and_then(|v| v.get("seq").and_then(|x| x.as_u64()));
+                                let who = participant.as_ref().map(|p| format!(
+                                    "{}@{}", p.identity().as_str(), p.sid().as_str()))
+                                    .unwrap_or_else(|| "NONE".into());
+                                eprintln!("DATA_IN +{}ms topic={} seq={:?} from={}",
+                                    t0.elapsed().as_millis(), topic.as_deref().unwrap_or(""), seq, who);
+                            }
+                            livekit::RoomEvent::ParticipantConnected(p) => eprintln!(
+                                "DATA_IN +{}ms participant_connected {}@{}",
+                                t0.elapsed().as_millis(), p.identity().as_str(), p.sid().as_str()),
+                            _ => {}
+                        }
+                        if fwd_tx.send(ev).is_err() {
+                            break;
+                        }
+                    }
+                });
+                fwd_rx
+            } else {
+                room_events
+            };
             lk_run(&room, room_events, driver, out_rx,
-                   Box::new(move |g, r| revokes.lock().unwrap().push((g, r)))).await;
+                   Box::new(move |g, r| {
+                       queued.fetch_add(1, Ordering::SeqCst);
+                       let _ = revoke_tx.lock().unwrap().send((g, r));
+                   })).await;
         });
     }
     // The activation's status packets (ready + first challenge) go out the same
@@ -456,11 +533,40 @@ fn main() {
             (driver.clone(), out_tx.clone(), stop_all.clone(), access.clone(), ready.grant_id.clone());
         let renewals = renewals.clone();
         let trust = trust.clone();
+        // 🔴 The tick has its OWN thread, as the app's watchdog does ("independent of
+        // every network thread", `app/src/main.rs`). It used to share this one with the
+        // blocking lease call, so a hung API (up to HTTP_TIMEOUT) also froze the tick,
+        // and an outage test measured the harness rather than the product.
+        {
+            let (driver, tx, stop) = (driver.clone(), tx.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(50));
+                    watchdog_step(&driver, &tx);
+                }
+            });
+        }
+        // Opt-in trace for the fault rounds: what the adapter has done and whether the
+        // gate is open, four times a second. Off by default so the other rounds are
+        // byte-for-byte the output they always were.
+        if std::env::var("E2E_TRACE").is_ok() {
+            let (driver, stop) = (driver.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(250));
+                    let d = runtime::lock_driver(&driver);
+                    let n = d.companion().adapter().injected().len();
+                    let open = d.companion().is_controlled();
+                    drop(d);
+                    emit("STATE", &format!("{n} {}", if open { "open" } else { "closed" }));
+                }
+            });
+        }
         std::thread::spawn(move || {
             let mut last = Instant::now();
+            let mut last_refusal = String::new();
             while !stop.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(50));
-                watchdog_step(&driver, &tx);
                 if last.elapsed() < Duration::from_millis(800) {
                     continue;
                 }
@@ -492,6 +598,16 @@ fn main() {
                     },
                     Err(e) => {
                         eprintln!("lease: {e:?}");
+                        // Why the server said no, once per distinct answer, so a fault round
+                        // can check the refusal is the one its fault should cause.
+                        let code = match &e {
+                            ApiError::Server { code, .. } => code.clone(),
+                            _ => "transport".to_string(),
+                        };
+                        if code != last_refusal {
+                            emit("LEASE_REFUSED", &code);
+                            last_refusal = code;
+                        }
                         // `not_active` is what a paused grant answers too. Ask which it is, as
                         // the real runtime does, so a pause is held instead of read as a loss.
                         if matches!(&e, ApiError::Server { code, .. } if code == "not_active")
@@ -505,6 +621,37 @@ fn main() {
                         }
                     }
                 }
+            }
+        });
+    }
+    // The share keeps heartbeating while a grant is live, as the app's share loop does
+    // (`app/src/share.rs`, every 2 s). It used to stop once a grant was approved, so the
+    // host binding went stale a few seconds into every grant and the next lease was
+    // refused `binding_stale` — invisible in rounds that end quickly, and the first thing
+    // any longer one tripped over. `resume` keeps its own loop below, which needs the
+    // reply's `resume` list, so it is left exactly as it was.
+    if env("E2E_SCENARIO", "owner") != "resume" {
+        let (secret, base, access, stop) =
+            (secret.clone(), base.clone(), access.clone(), stop_all.clone());
+        let (hb_id, hb_sid, hb_track) =
+            (pending.id.clone(), companion_sid.clone(), track_sid.clone());
+        std::thread::spawn(move || {
+            let mut api = DeviceApi::new(
+                ApiConfig { canonical_base: base },
+                ReqwestHttp::new(false, HTTP_TIMEOUT).expect("http client"),
+                Proofs {
+                    signer: Box::new(P256Key::from_secret_bytes(&secret).expect("device key")),
+                    hasher: Box::new(Sha256Hasher),
+                    entropy: Box::new(OsEntropy),
+                    offset: ClockOffset::default(),
+                },
+                Box::new(unix_now),
+            );
+            while !stop.load(Ordering::SeqCst) {
+                if let Err(e) = share_api::heartbeat(&mut api, &access, &hb_id, &hb_sid, &hb_track, 1) {
+                    step(&format!("host heartbeat: {e:?}"));
+                }
+                std::thread::sleep(Duration::from_secs(2));
             }
         });
     }
@@ -690,6 +837,14 @@ fn main() {
     let after = runtime::lock_driver(&driver).companion().adapter().injected().len();
     step(&format!("gate closed; actions {before} -> {after}"));
     emit("ENDED", &format!("{scenario} {before} {after}"));
+
+    // Let any revoke the ending produced reach the server before the process goes.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while revokes_settled.load(Ordering::SeqCst) < revokes_queued.load(Ordering::SeqCst)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
 
     stop_all.store(true, Ordering::SeqCst);
     stop_screen.store(true, Ordering::SeqCst);

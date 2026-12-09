@@ -1,0 +1,8 @@
+# livekit-server --dev --config livekit-webhook.yaml --node-ip 127.0.0.1
+# For RC-016's attendance check (E2E_WEBHOOKS=1): LiveKit posts room and participant
+# events to the e2e backend, signed with the dev key — the same pair `settings_e2e`
+# verifies with. Change the port if daphne is not on 8100.
+webhook:
+  api_key: devkey
+  urls:
+    - http://127.0.0.1:8100/api/livestream/webhook/

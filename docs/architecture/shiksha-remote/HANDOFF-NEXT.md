@@ -7,6 +7,13 @@ and the traps. When this page and `git log` disagree, trust `git log`. Older det
 
 ## 0. 🔴 START HERE
 
+🔴 **2026-12-09: RC-016's Linux half is done** — every role pairing and five fault rounds
+(kill switch, room deadline, controller drop, API outage, companion crash) against real Django +
+real LiveKit with webhooks. It found and fixed two server bugs (`3a5765df`, `d4a54908`) and
+explained the first-packet flake (a core fix is *proposed*, not made — safety path). What RC-016
+still needs is the **Windows half**: real OS control, two real browsers, held keys on a kill,
+audio. Evidence and the list: [evidence/group-e2e.md](evidence/group-e2e.md).
+
 🔴 **2026-12-05: one job is open — Resume needs a Windows session** (review + drive the real
 dialog, then flip `PAUSE_SUPPORTED`). Full guide:
 [WINDOWS-GUIDE-RESUME.md](WINDOWS-GUIDE-RESUME.md) (summary: first block of [WINDOWS_TODO.md](WINDOWS_TODO.md)). Design and what is proven: [RESUME-DESIGN.md](RESUME-DESIGN.md).
