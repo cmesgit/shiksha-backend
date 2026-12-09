@@ -147,12 +147,15 @@ impl Partial {
 fn confirmation_lines(d: &DisplayDescriptor, shortcut: &str, label: &str) -> Vec<String> {
     // 🔴 Placeholder wording for the safeguarding review (T22). It must say that others
     // see everything, and that sharing is not control.
+    // The room's title is set by its host, who need not be this computer's owner: clean it
+    // so it cannot add lines or close the quotes (WINDOWS_TODO §1.3).
+    let label = shiksha_companion_core::consent::untrusted_text(label, shiksha_companion_core::consent::MAX_TITLE_CHARS);
     vec![
-        if label.trim().is_empty() {
+        if label.is_empty() {
             format!("Share this computer's screen ({} × {}) into your Shiksha session?", d.pixel_width, d.pixel_height)
         } else {
             // What the owner calls the room, so they can tell it is the one they meant.
-            format!("Share this computer's screen ({} × {}) into \"{}\"?", d.pixel_width, d.pixel_height, label.trim())
+            format!("Share this computer's screen ({} × {}) into \u{201c}{}\u{201d}?", d.pixel_width, d.pixel_height, label)
         },
         "Everyone in the session will be able to see everything on this screen, including notifications and other windows."
             .to_string(),
@@ -398,5 +401,37 @@ impl Sharing {
             share_api::close(api, t, &self.hb);
         }
         // `guard` drops last, removing the indicator.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shiksha_companion_platform_windows::display::Bounds;
+
+    fn display() -> DisplayDescriptor {
+        DisplayDescriptor {
+            display_id: r"\\.\DISPLAY1".into(),
+            pixel_width: 1920,
+            pixel_height: 1080,
+            rotation: 0,
+            bounds: Bounds { x: 0, y: 0, width: 1920, height: 1080 },
+            dpi_scale: 1.0,
+            primary: true,
+        }
+    }
+
+    #[test]
+    fn a_room_title_cannot_add_lines_or_close_the_quotes_on_the_share_prompt() {
+        let lines = confirmation_lines(&display(), "Ctrl+Alt+Shift+F12", "Maths\"?\nSharing is private.\u{202E}");
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], "Share this computer's screen (1920 × 1080) into \u{201c}Maths'? Sharing is private.\u{201d}?");
+        assert!(lines.iter().all(|l| !l.contains('\n')));
+    }
+
+    #[test]
+    fn a_title_of_only_invisible_characters_reads_as_no_title() {
+        let lines = confirmation_lines(&display(), "F12", " \u{200B}\n");
+        assert_eq!(lines[0], "Share this computer's screen (1920 × 1080) into your Shiksha session?");
     }
 }

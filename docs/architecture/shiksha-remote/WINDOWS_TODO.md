@@ -121,6 +121,16 @@ seconds mid-grant and confirm control does not silently resume on reconnect.
 
 ### 1.3 `room_label` is untrusted text on the consent prompt
 
+**DONE in code 2026-12-09** (Windows machine, unit-tested; the rendered native window was not
+looked at). `core::consent::untrusted_text` cleans every name and title someone else chose before
+it reaches a native dialog: line breaks and control characters become spaces, bidi overrides,
+isolates and zero-width characters are dropped, quote marks become `'` so the text cannot close
+our quotes, and it is cut to 60 characters (names) or 80 (titles). It is applied once in
+`ConsentDialog::open` (controller name and context, meeting title, device and display labels; a
+name that is empty after cleaning is refused `NoName`), in `pairing_copy`, and in
+`app/src/share.rs`'s `confirmation_lines`. What is still open: a person looking at the real window
+with a hostile topic, and the T22 wording review.
+
 The only attacker-influenceable string on the native dialog — the whole safety
 surface. `GroupSession.topic` is set by the room's host, who need not be the
 device owner, and it is now shown at `host_bindings.py:174` →

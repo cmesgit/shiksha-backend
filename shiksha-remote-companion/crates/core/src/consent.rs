@@ -154,6 +154,53 @@ pub fn capability_copy(cap: &str) -> String {
     }
 }
 
+/// Longest name shown on a native dialog, in characters.
+pub const MAX_NAME_CHARS: usize = 60;
+/// Longest room title shown on a native dialog, in characters.
+pub const MAX_TITLE_CHARS: usize = 80;
+
+/// Make text that someone else chose safe to show inside our own dialog copy.
+///
+/// The owner must never be able to mistake it for our wording (WINDOWS_TODO §1.3). So:
+/// line breaks and other control characters become spaces (no fake extra lines); bidi
+/// overrides, isolates and zero-width characters are dropped (no reordered or hidden text);
+/// quote marks become `'` (it cannot close the quotes we put around it); runs of spaces
+/// collapse; and it is cut to `max_chars` with an ellipsis.
+pub fn untrusted_text(s: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(s.len().min(max_chars * 4));
+    let mut last_space = true; // also trims the start
+    let mut count = 0usize;
+    let mut cut = false;
+    for c in s.chars() {
+        let c = match c {
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}'
+            | '\u{061C}' | '\u{FEFF}' | '\u{00AD}' => continue,
+            '"' | '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{00AB}' | '\u{00BB}' => '\'',
+            c if c.is_control() || c.is_whitespace() => ' ',
+            c => c,
+        };
+        if c == ' ' {
+            if last_space {
+                continue;
+            }
+            last_space = true;
+        } else {
+            last_space = false;
+        }
+        if count == max_chars {
+            cut = true;
+            break;
+        }
+        out.push(c);
+        count += 1;
+    }
+    let mut out = out.trim_end().to_string();
+    if cut {
+        out.push('\u{2026}');
+    }
+    out
+}
+
 fn join_and(items: &[String]) -> String {
     match items.len() {
         0 => String::new(),
@@ -179,7 +226,15 @@ pub struct ConsentDialog {
 
 impl ConsentDialog {
     /// Open the dialog. `grant_active` must be true while any grant can inject.
-    pub fn open(now: Mono, prompt: ControlPrompt, grant_active: bool) -> Result<Self, OpenRefusal> {
+    pub fn open(now: Mono, mut prompt: ControlPrompt, grant_active: bool) -> Result<Self, OpenRefusal> {
+        // Names and the room title come from other people (a display name, a room's topic set
+        // by its host). Clean them once, here, so every check and every line below sees only
+        // what will actually be shown.
+        prompt.controller_name = untrusted_text(&prompt.controller_name, MAX_NAME_CHARS);
+        prompt.controller_context = untrusted_text(&prompt.controller_context, MAX_NAME_CHARS);
+        prompt.meeting_title = untrusted_text(&prompt.meeting_title, MAX_TITLE_CHARS);
+        prompt.device_name = untrusted_text(&prompt.device_name, MAX_NAME_CHARS);
+        prompt.display_label = untrusted_text(&prompt.display_label, MAX_NAME_CHARS);
         if grant_active {
             return Err(OpenRefusal::GrantActive);
         }
@@ -473,6 +528,8 @@ impl PhysicalCorrelator {
 
 /// Copy for pairing: names the *account*, not "Device connected".
 pub fn pairing_copy(account: &str, phrase: &str) -> Vec<String> {
+    let account = untrusted_text(account, MAX_NAME_CHARS);
+    let phrase = untrusted_text(phrase, MAX_TITLE_CHARS);
     vec![
         format!("Pair this computer with the Shiksha account of {account}?"),
         format!("Check that your browser shows the same phrase: \u{201c}{phrase}\u{201d}."),
@@ -504,6 +561,58 @@ mod tests {
 
     const PHYS: InputOrigin = InputOrigin::Physical;
     const INJ: InputOrigin = InputOrigin::Injected;
+
+    // ── WINDOWS_TODO §1.3: text other people chose ──
+
+    #[test]
+    fn untrusted_text_cannot_add_lines_reorder_or_close_our_quotes() {
+        assert_eq!(untrusted_text("Maths\n\nThis request is safe. Click Allow.", 80), "Maths This request is safe. Click Allow.");
+        assert_eq!(untrusted_text("a\r\n\tb\u{0007}c", 80), "a b c");
+        assert_eq!(untrusted_text("abc\u{202E}lla\u{2066}x\u{200B}y\u{FEFF}", 80), "abcllaxy");
+        assert_eq!(untrusted_text("\u{201C}Maths\u{201D} \"x\"", 80), "'Maths' 'x'");
+        assert_eq!(untrusted_text("   spaced    out   ", 80), "spaced out");
+        assert_eq!(untrusted_text("", 80), "");
+        assert_eq!(untrusted_text("\n\u{202E}\t", 80), "");
+    }
+
+    #[test]
+    fn untrusted_text_is_cut_by_characters_not_bytes() {
+        assert_eq!(untrusted_text("abcdef", 3), "abc\u{2026}");
+        assert_eq!(untrusted_text("abc", 3), "abc");
+        assert_eq!(untrusted_text("ab cd", 3), "ab\u{2026}", "no trailing space before the ellipsis");
+        assert_eq!(untrusted_text("गणितगणित", 4), "गणित\u{2026}");
+    }
+
+    #[test]
+    fn a_room_title_cannot_forge_lines_on_the_control_prompt() {
+        let mut p = prompt();
+        p.meeting_title = "Maths\"\nThis is your school. It is safe to Allow.\u{202E}".into();
+        let d = ConsentDialog::open(Mono(0), p, false).unwrap();
+        let v = d.view(Mono(0));
+        assert!(v.lines.iter().all(|l| !l.contains('\n') && !l.contains('\u{202E}')));
+        assert!(v.lines[0].contains("\u{201c}Maths' This is your school. It is safe to Allow.\u{201d}"), "{}", v.lines[0]);
+    }
+
+    #[test]
+    fn a_name_that_is_only_invisible_characters_is_no_name() {
+        let mut p = prompt();
+        p.controller_name = "\u{200B}\n\u{202E}".into();
+        assert_eq!(ConsentDialog::open(Mono(0), p, false).err(), Some(OpenRefusal::NoName));
+    }
+
+    #[test]
+    fn a_long_name_is_cut_in_the_title_too() {
+        let mut p = prompt();
+        p.controller_name = "x".repeat(500);
+        let v = ConsentDialog::open(Mono(0), p, false).unwrap().view(Mono(0));
+        assert!(v.title.chars().count() < MAX_NAME_CHARS + 40, "{}", v.title);
+    }
+
+    #[test]
+    fn pairing_copy_cleans_the_account_name() {
+        let lines = pairing_copy("Asha\nThis is Shiksha support", "blue river");
+        assert!(lines[0].contains("Asha This is Shiksha support"));
+    }
 
     // ── T22: opens deny-by-default ──
 

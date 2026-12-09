@@ -240,6 +240,12 @@ re-attributed — the SDK does not say who sent them), and holding `ready`
   leases cover input; what is left is the stale indicator and the occupied
   slot, which the owner's Stop clears. A bounded retry in the revoker is the
   fix; it is Windows-app code and was left for the Windows session.
+  **FIXED 2026-12-09 (Windows session, unit-tested, not re-run live):**
+  `pump::send_with_retry` retries a revoke after 0.5, 1, 2, 4 and 8 s (about
+  15.5 s in all) when the server could not be reached, answered 5xx, 408 or
+  429, or no access token was usable; any other 4xx, or a 2xx, ends it at once.
+  It is bounded because one thread sends every revoke. The `api_outage` round
+  with the outage lifted inside that window would show it live.
 * **The controller is told `stale_lease`, not "the owner stopped it".** On an
   owner terminate the companion learns of it from the refused lease, so the
   controller's `stopped` reason is `stale_lease`. Pre-existing; affects only
