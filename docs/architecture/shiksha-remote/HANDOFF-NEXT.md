@@ -115,8 +115,9 @@ Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: 
   or any real key press ends control (`local_activity`) by design. That is the safety feature.
 * Launch the app **visible**. A hidden window hides its first dialog.
 * Do not press the Stop chord yourself unless the run asks: `E2E_AUTO_CHORD=1` presses it with
-  synthetic keys (a human press during a live grant did not register in two attempts and has not
-  been investigated).
+  synthetic keys. A human press does register (2026-12-09), but its modifier keys end the grant
+  as `local_activity` a few ms before the chord completes; `run.py` now judges a human chord by
+  the share ending `Stopped` (WINDOWS_TODO §1.1).
 * The keyboard rounds type into a small window the run opens (`e2e/keytarget.py`), never into
   your own windows.
 
@@ -147,7 +148,7 @@ Branch: `docs/shiksha-remote-plan-on-dev` (backend repo). Last verified commit: 
 |---|---|
 | App reconnecting mid-grant | SDK reconnect must end authority; untested live. |
 | Two displays | Only the primary display is shared; selection UI not written (`AppInput::retarget` exists). |
-| Human Stop-chord press during a live grant | Proven with synthetic keys only. Worth one manual check. |
+| Human Stop-chord press during a live grant | ✅ 2026-12-09: registers (share ended `Stopped`); the grant itself ends `local_activity` first, from the modifier keys. See WINDOWS_TODO §1.1. |
 | Accessibility passes | Keyboard-only and screen-reader use of consent/status/pairing windows; high DPI and per-monitor DPI changes. |
 | Elevated (administrator) window in front | Positive side of the warning untested. |
 | Cursor in the captured video; CPU/encoder cost over a class length | Nobody has looked. |

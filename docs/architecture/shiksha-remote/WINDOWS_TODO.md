@@ -114,6 +114,24 @@ and buttons are released, and the server is told to revoke. If it does not
 register, find out why — a Stop that works only when a script presses it is not
 a Stop.
 
+**DONE 2026-12-09 — a human press registers.** `E2E_SCENARIOS=chord python e2e/run.py` on this
+Windows PC, a person pressing Ctrl+Alt+Shift+F12 on the real keyboard during a live grant (after a
+pointer move landed, `MOVE … PASS`). Result: the controller saw `stopped local_activity` at once,
+the cursor no longer followed, and the app logged `share ended: Stopped` with the share `closed` on
+the server. `EndReason::Stopped` comes only from the owner latch moving (`ShareGuard::stop_requested`),
+which only the chord or the status window's Stop button does — so the chord registered.
+
+**Why earlier attempts looked like "did not register":** a person presses Ctrl, Alt and Shift
+before F12, and a real key press during a grant ends it as `local_activity` by design. The gate is
+already closed, a few milliseconds before the chord completes; the chord then ends the whole share.
+`run.py` expected the grant's reason to be `local_stop` and failed on that. It now accepts either
+reason for a human press and judges the chord by `share ended: Stopped` instead (the synthetic
+`E2E_AUTO_CHORD=1` path still expects `local_stop`). Consequence worth knowing: the controller is
+told `local_activity`, not "the owner pressed Stop"; wording only. **Not checked here:** held keys
+or buttons released by a human chord (this round held none). **Rerun with the new verdicts, a
+second human press: ALL PASS (5/5)** — moved, grant ended `local_activity`, cursor did not follow,
+share closed, app logged `share ended: Stopped`.
+
 ### 1.2 App reconnecting mid-grant
 
 SDK reconnect **must end authority**. Untested live. Kill the network for a few

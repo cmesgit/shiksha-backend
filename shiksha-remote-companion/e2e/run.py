@@ -356,7 +356,14 @@ async def main():
         took = (time.time() - t_end) if t_end else None
         log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
         want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop"}[how]
-        verdicts[f"{how}: reason {want}"] = status["stopped"] == want
+        if how == "chord" and not os.environ.get("E2E_AUTO_CHORD"):
+            # A person presses Ctrl, Alt and Shift by hand before F12, and a real key press
+            # during a grant ends it as local_activity by design, a few ms before the chord
+            # completes. Either reason means the gate closed; whether the CHORD itself
+            # registered is judged below, from the share ending as Stopped.
+            verdicts["chord (human): the grant ended local_activity or local_stop"] = status["stopped"] in ("local_activity", "local_stop")
+        else:
+            verdicts[f"{how}: reason {want}"] = status["stopped"] == want
         beating["on"] = False
         hbtask.cancel()
         await asyncio.sleep(1.5)
@@ -391,6 +398,15 @@ async def main():
         await asyncio.sleep(3)
         st = share_state()
         verdicts["chord: the owner's Stop ends the share too"] = st != "ready"
+        # Only the owner's Stop (chord or status button) moves the owner latch, and only that
+        # ends a share as `Stopped`; a grant ending for local_activity leaves the share up.
+        logged = False
+        for _ in range(20):
+            logged = "share ended: Stopped" in open(APPLOG, "r", errors="ignore").read()
+            if logged:
+                break
+            await asyncio.sleep(0.5)
+        verdicts["chord: the app ended the share as Stopped (the owner latch moved)"] = logged
         log(f"[chord] share state 3 s later: {st}")
 
     print("==== VERDICTS ====", flush=True)
