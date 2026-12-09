@@ -70,6 +70,25 @@ def _track_report(teacher):
     }
 
 
+def _counsellor_report(user):
+    """Where this account stands on the counselling track.
+
+    Counselling is the third track on the "Teach on ShikshaCom" screen, but
+    it is NOT a TeacherProfile track: a counsellor is a
+    counseling.CounselorProfile, applied for in the counsellor console and
+    reviewed in the admin's counsellor approvals. So it is reported here
+    beside `tracks`, read-only, and never accepted by POST — the console
+    owns the application form.
+
+    `status` is "none" when the account has never applied, otherwise the
+    profile's own status (pending · approved · rejected · suspended).
+    """
+    profile = getattr(user, "counselor_profile", None)
+    if profile is None:
+        return {"status": "none", "is_listed": False}
+    return {"status": profile.status, "is_listed": bool(profile.is_listed)}
+
+
 class TeacherIdentityView(APIView):
     """Start teaching, or add the track you don't hold yet."""
 
@@ -79,6 +98,7 @@ class TeacherIdentityView(APIView):
         teacher = getattr(request.user, "teacher_profile", None)
         body = _track_report(teacher)
         body["teacher"] = serialize_teacher(teacher)
+        body["counsellor"] = _counsellor_report(request.user)
         return Response(body, status=status.HTTP_200_OK)
 
     def post(self, request):
