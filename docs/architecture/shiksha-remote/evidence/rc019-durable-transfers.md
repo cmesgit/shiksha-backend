@@ -117,6 +117,17 @@ baseline recorded in CLAUDE.md. RC-019 added no failure.
 
 ## 5. To switch it on, later
 
+> **Storage decided 2026-12-09: `local`** (owner: "do the free one"). It is now
+> the default; S3 stays in the code for later. Bunny was considered and
+> rejected *not on cost* (the account is already paid for): the `shiksha` zone
+> is public and shared dev/prod; Bunny's S3 API is closed preview and reportedly
+> returns no `ETag` on PUT, which the part upload needs; and its native API has
+> only a master key, so every byte would pass through Django twice.
+> On a box: the folder is `<repo>/private_transfers` (gitignored, created 700);
+> docker-compose mounts it into backend, celery and (read-only) nginx at
+> `/private_transfers`, which matches the nginx alias. A host-run gunicorn
+> needs `COLLAB_DURABLE_ROOT` = the directory nginx aliases.
+
 1. **Scanner.** A clamd reachable from the app box. `clamd.conf`:
    `StreamMaxLength 110M` (≥ max file), `AlertExceedsMax yes`,
    `AlertEncrypted yes`, `MaxScanSize`/`MaxFileSize`/`MaxRecursion`/`MaxFiles`

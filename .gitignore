@@ -18,6 +18,9 @@ z
 .settings.py
 # Media uploads
 media/
+# RC-019 quarantine (COLLAB_DURABLE_ROOT default): unscanned uploads, possibly
+# malware. Never commit it.
+private_transfers/
 
 # Virtual environment
 venv/

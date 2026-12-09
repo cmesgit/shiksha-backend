@@ -12,6 +12,8 @@ services:
       # django static & media
       - ./static:/static
       - ./media:/media
+      # RC-019 quarantine: served ONLY via the internal /internal-transfers/
+      - ./private_transfers:/private_transfers:ro
 
       # 🔥 frontend builds (Vite → dist)
       - ./shiksha-frontend/dist:/usr/share/nginx/html/main
@@ -32,6 +34,7 @@ services:
       # 🔥 shared with nginx
       - ./static:/app/static
       - ./media:/app/media
+      - ./private_transfers:/app/private_transfers
     depends_on:
       - postgres
       - redis
@@ -41,6 +44,9 @@ services:
     command: celery -A config worker -l info
     env_file:
       - .env
+    volumes:
+      # the scan and the sweep read and delete quarantined files
+      - ./private_transfers:/app/private_transfers
     depends_on:
       - redis
 

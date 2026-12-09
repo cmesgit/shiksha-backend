@@ -204,7 +204,15 @@ class LocalStorage:
 
     def create_upload(self, key, size_bytes):
         try:
-            os.makedirs(os.path.join(self._dir(key), "parts"), mode=0o700, exist_ok=False)
+            # makedirs applies ``mode`` to the leaf only; the root itself must
+            # be 700 too, or every quarantined file name is listable by any
+            # local user.
+            os.makedirs(self.root, mode=0o700, exist_ok=True)
+            fan_out = os.path.join(self.root, key[:2])
+            if not os.path.isdir(fan_out):
+                os.makedirs(fan_out, mode=0o700, exist_ok=True)
+            os.mkdir(self._dir(key), 0o700)          # exists already = refuse, as before
+            os.mkdir(os.path.join(self._dir(key), "parts"), 0o700)
         except OSError as exc:
             raise StorageUnavailable(f"cannot create upload directory: {exc.__class__.__name__}")
         return secrets.token_urlsafe(24)

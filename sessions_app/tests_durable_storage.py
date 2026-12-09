@@ -244,6 +244,24 @@ class SelectionTests(SimpleTestCase):
             self.assertEqual(storage.get_storage("s3").name, "s3")
             self.assertEqual(storage.get_storage("local").name, "local")
 
+    def test_the_owner_chosen_default_is_local_disk(self):
+        # Owner decision 2026-12-09. Read the shipped default, not the test
+        # settings: an env var or override would hide a regression here.
+        import importlib, os as _os
+        from unittest import mock
+        with mock.patch.dict(_os.environ, {}, clear=False):
+            _os.environ.pop("COLLAB_DURABLE_STORAGE", None)
+            import config.settings_base as base
+            self.assertEqual(importlib.reload(base).COLLAB_DURABLE_STORAGE, "local")
+
+    def test_the_local_quarantine_root_is_private_to_the_app_user(self):
+        import os as _os, stat, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _os.path.join(tmp, "private_transfers")
+            storage.LocalStorage(root=root).create_upload(KEY, 10)
+            self.assertEqual(stat.S_IMODE(_os.stat(root).st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(_os.stat(_os.path.join(root, KEY[:2], KEY)).st_mode) & 0o077, 0)
+
     def test_part_arithmetic(self):
         P = storage.PART_SIZE
         self.assertEqual(storage.part_count(1), 1)

@@ -592,7 +592,8 @@ RESEARCH_ADMIN_URL = os.getenv("RESEARCH_ADMIN_URL", "https://admin.shikshacom.c
 
 # ── Shiksha Remote durable private transfers (RC-019) ──────────────────────
 # Quarantine storage for large private files. Owner decision 2026-12-09: both
-# backends exist and deployment picks one. Empty = durable transfers refused.
+# backends exist; the OWNER CHOSE "local" on 2026-12-09 (free, no new account;
+# Bunny's S3 API is closed-preview and sends no ETag). Empty = refused.
 #   "local" — a private directory on this box, NEVER under MEDIA_ROOT (a
 #             system check refuses that). Parts are PUT through Django; the
 #             download goes out through nginx's internal /internal-transfers/
@@ -602,7 +603,9 @@ RESEARCH_ADMIN_URL = os.getenv("RESEARCH_ADMIN_URL", "https://admin.shikshacom.c
 #             are a 60-second presigned GET. 🔴 Never point this at the Bunny
 #             `shiksha` zone: it is shared by dev and prod and sits behind a
 #             public CDN.
-COLLAB_DURABLE_STORAGE = os.getenv("COLLAB_DURABLE_STORAGE", "")
+# Defaulting to "local" switches NOTHING on: durable offers still need
+# COLLAB_CLAMD_ADDRESS and collaboration_durable_transfers_enabled.
+COLLAB_DURABLE_STORAGE = os.getenv("COLLAB_DURABLE_STORAGE", "local")
 COLLAB_DURABLE_ROOT = os.getenv("COLLAB_DURABLE_ROOT", str(BASE_DIR / "private_transfers"))
 COLLAB_DURABLE_S3_BUCKET = os.getenv("COLLAB_DURABLE_S3_BUCKET", "")
 COLLAB_DURABLE_S3_ENDPOINT_URL = os.getenv("COLLAB_DURABLE_S3_ENDPOINT_URL", "")
