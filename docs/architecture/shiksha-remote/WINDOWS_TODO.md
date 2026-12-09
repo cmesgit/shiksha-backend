@@ -128,8 +128,25 @@ isolates and zero-width characters are dropped, quote marks become `'` so the te
 our quotes, and it is cut to 60 characters (names) or 80 (titles). It is applied once in
 `ConsentDialog::open` (controller name and context, meeting title, device and display labels; a
 name that is empty after cleaning is refused `NoName`), in `pairing_copy`, and in
-`app/src/share.rs`'s `confirmation_lines`. What is still open: a person looking at the real window
-with a hostile topic, and the T22 wording review.
+`app/src/share.rs`'s `confirmation_lines`.
+
+**Driven on the real window 2026-12-09** (`cargo run -p shiksha-companion-platform-windows --example
+manual -- consent-hostile`; the name has a zero-width character, a line break and 30 repeats, the
+context has CRLF, and the title has a stray `"`, blank lines, a fake "safe to click Allow" sentence
+and a U+202E override). Seen on screen: every paragraph is ours; the hostile text sits inside the
+first one, between our curly quotes, with `'` where its `"` was; the reversed text reads left to
+right (`wollA kcilC`); the name is cut with `…` in both the title bar and the body. Screenshot:
+[evidence/consent-hostile-title-2026-12-09.png](evidence/consent-hostile-title-2026-12-09.png). (A
+real click on Allow after the dwell was accepted, as it should be; this mode does nothing with it.)
+
+**Still open, and not something escaping can fix (for T22):**
+* The hostile sentence is still *readable* as a sentence inside the quotes ("This request is from
+  your school. It is safe to click Allow."). Clean text is not true text. Options for the
+  safeguarding review: label it as the host's ("in the room its host named '…'"), cut titles much
+  shorter (e.g. 40), or leave the title off the control dialog.
+* The title bar fits about 60 characters, so a 60-character name pushes "to control this
+  computer?" out of it. A shorter name cap in the title alone (e.g. 24) would keep the question
+  visible.
 
 The only attacker-influenceable string on the native dialog — the whole safety
 surface. `GroupSession.topic` is set by the room's host, who need not be the
