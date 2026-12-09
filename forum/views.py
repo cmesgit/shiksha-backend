@@ -42,6 +42,7 @@ from .serializers import (
     CommentSerializer,
     ReplySerializer,
     CreateCommentSerializer,
+    UpdateCommentSerializer,
     PublicForumProfileSerializer,
     UpdateForumProfileSerializer,
     UserReplySerializer,
@@ -575,6 +576,57 @@ class CreateCommentView(APIView):
             CommentSerializer(reply, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class UpdateCommentView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, comment_id):
+        # A moderator-removed reply stays removed: editing must not be a way
+        # to bring it back into view, so it is simply not found here.
+        reply = get_object_or_404(
+            Reply.objects.select_related("post"), pk=comment_id, is_removed=False,
+        )
+        # Same owner-or-staff gate as DeleteCommentView, for both `kind`s
+        # (answer and comment are both `Reply` rows).
+        if reply.author != request.user and not request.user.is_staff:
+            return Response(
+                {"detail": "You can only edit your own comments."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # An edit is a write, so it passes the same gates as CreateCommentView:
+        # a banned/suspended author and a locked thread can't change text.
+        # Staff moderating someone else's reply are not held to the author's
+        # ban.
+        if reply.author_id == request.user.id:
+            banned = _ban_error(request.user)
+            if banned is not None:
+                return banned
+        locked = _lock_error(reply.post)
+        if locked is not None and not request.user.is_staff:
+            return locked
+
+        serializer = UpdateCommentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        content = serializer.validated_data["content"]
+
+        # Without this, posting clean text and editing abuse in afterwards
+        # would skip the scanner entirely. A flagged edit is refused and the
+        # published text is left as it was; it is not queued, because the
+        # review queue approves by CREATING a reply, not by updating one.
+        if forum_moderation.scan_content("", content):
+            return Response(
+                {"detail": "This edit couldn't be saved because it may break the forum rules. Your original post is unchanged."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        reply.content = content
+        reply.save(update_fields=["content", "updated_at"])
+
+        reply = Reply.objects.filter(pk=reply.pk).annotate(
+            upvote_count=Count("upvotes", distinct=True),
+        ).select_related("author").first()
+        return Response(CommentSerializer(reply, context={"request": request}).data)
 
 
 class DeleteCommentView(APIView):
