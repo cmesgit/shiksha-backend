@@ -7,9 +7,20 @@ and the traps. When this page and `git log` disagree, trust `git log`. Older det
 
 ## 0. 🔴 START HERE
 
+🔴 **2026-12-09: RC-018 (the browser half of private transfers) is built, unit-tested and
+building green in all three web apps — and NOT yet driven in a real browser.** Branches
+`rc018/private-transfers` (shared) and `feat/rc018-private-transfers` (the three app repos),
+cut from each repo's `Dev`. 36 new tests; teacher-dashboard `vitest run` 104 → 140 passing with
+no new failures. 🔴 **It carries ONE open decision for the contract owner**: `POST transfers/`
+needs `recipient_binding_id` and no route returns anybody else's binding id, so the two tabs
+ask each other over the LiveKit data channel (directed, never a broadcast). The alternative is
+a new `GET participants/` route. Both are written up, with the one function that would change:
+[evidence/rc018-private-transfer-ui.md](evidence/rc018-private-transfer-ui.md) §1.
+**Next: a real two-browser run of it**, then RC-019 (durable transfers).
+
 🔴 **2026-12-09: RC-017 is done** (private file transfer consent service; owner decisions:
 anyone→anyone in the room, risky types warned not blocked, 10 MiB realtime cap kept, Windows-safe
-names). Ships OFF behind `collaboration_transfers_enabled`. Next is RC-018, the browser half.
+names). Ships OFF behind `collaboration_transfers_enabled`. The browser half is RC-018, above.
 Evidence: [evidence/rc017-private-transfers.md](evidence/rc017-private-transfers.md).
 
 🔴 **2026-12-09: RC-016's Linux half is done** — every role pairing and five fault rounds
