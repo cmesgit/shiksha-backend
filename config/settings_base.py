@@ -354,7 +354,22 @@ CSRF_COOKIE_DOMAIN = COOKIE_DOMAIN
 FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "https://www.shikshacom.com")
 
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_HEADERS = list(default_headers) + ["authorization"]
+# 🔴 `idempotency-key` is not optional, and leaving it out breaks the whole
+# collaboration (Shiksha Remote) browser plane in every deployed environment.
+#
+# Every unsafe route there requires an `Idempotency-Key` header
+# (api-contracts.md; `collaboration/auth.py::idempotency_guard`), and the app
+# is served from a DIFFERENT origin than this API everywhere it is deployed —
+# www/app/teacher.shikshacom.com against api.shikshacom.com. A cross-origin
+# request carrying a non-safelisted header is preflighted, and the browser
+# refuses to send it at all unless that header is named here. The call then
+# fails as a CORS error with no request reaching Django, so there is nothing
+# in the server log to find.
+#
+# Nothing caught this until RC-018 drove the real app in a real browser: the
+# e2e harness uses `requests`, which does not preflight, and same-origin dev
+# setups do not either. `x-csrftoken` is already in `default_headers`.
+CORS_ALLOW_HEADERS = list(default_headers) + ["authorization", "idempotency-key"]
 
 LOGGING = {
     "version": 1,
