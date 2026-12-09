@@ -3,6 +3,7 @@ from django.contrib import admin
 
 from .guide_models import CareerGuide, GuideChapter, GuideSection
 from .models import (
+    CaseMessage,
     Appointment, AssessmentResponse, AssessmentTemplate, AvailabilitySlot,
     CounselingIntake, CounselorProfile, SessionNote, SessionReport,
     Specialization,
@@ -63,3 +64,20 @@ class GuideSectionAdmin(admin.ModelAdmin):
     list_display = ("guide", "chapter", "order", "title", "kind", "audience")
     list_filter = ("kind", "audience")
     search_fields = ("title", "guide__title")
+
+
+@admin.register(CaseMessage)
+class CaseMessageAdmin(admin.ModelAdmin):
+    """Read-only oversight of counsellor <-> learner messages (D2). Staff can
+    read a thread when a family raises a concern; nobody edits one here."""
+
+    list_display = ("created_at", "counselor", "learner_profile", "from_counselor", "body")
+    list_filter = ("from_counselor",)
+    search_fields = ("body", "counselor__display_name", "learner_profile__display_name")
+    readonly_fields = [f.name for f in CaseMessage._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

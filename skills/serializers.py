@@ -127,6 +127,9 @@ class ExpertCardSerializer(serializers.ModelSerializer):
     is_free        = serializers.SerializerMethodField()
     default_listing_id = serializers.SerializerMethodField()
     open_slots_week = serializers.SerializerMethodField()
+    # Cancellation policy (skills/cancellation.py): the window this teacher
+    # holds learners to, and whether they themselves cancel often.
+    cancels_often = serializers.SerializerMethodField()
 
     class Meta:
         model = ExpertProfile
@@ -151,6 +154,7 @@ class ExpertCardSerializer(serializers.ModelSerializer):
             # multi-skill
             "listings", "from_rate", "price_is_from", "is_free",
             "default_listing_id", "open_slots_week",
+            "cancel_notice_hours", "cancels_often",
         ]
 
     def get_listings(self, obj):
@@ -225,6 +229,10 @@ class ExpertCardSerializer(serializers.ModelSerializer):
         server will charge for if the client sends no `listing`."""
         row = obj.default_listing()
         return str(row.id) if row else None
+
+    def get_cancels_often(self, obj):
+        from .cancellation import cancels_often
+        return cancels_often(obj)
 
     def get_open_slots_week(self, obj):
         grid = obj.availability_slots or {}

@@ -217,6 +217,14 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+    # Exactly one proxy (nginx) sits in front of Django on both boxes, and it
+    # sends `X-Forwarded-For $proxy_add_x_forwarded_for` — i.e. it APPENDS
+    # the real address to whatever the client sent. With NUM_PROXIES unset,
+    # DRF keyed every throttle on the WHOLE header, so a client sending a
+    # random X-Forwarded-For got a fresh bucket per request: the login,
+    # signup and public-quiz limits could all be bypassed. 1 = take the last
+    # entry, the one nginx wrote. Verified 2026-12-09: no CDN in front.
+    "NUM_PROXIES": 1,
     "DEFAULT_THROTTLE_RATES": {
         # Per-IP. Deliberately generous: schools and families share one NAT
         # address, so a tight per-IP cap locks out a whole class at 9am while
@@ -462,6 +470,10 @@ FCM_DJANGO_SETTINGS = {
 }
 
 LIVEKIT_URL = os.getenv("LIVEKIT_URL")
+# Counsellor <-> learner messaging (counseling/messaging.py). Off until an
+# operator sets it; an env flag because global_settings migration numbers
+# are contested across branches.
+COUNSELLING_MESSAGING_ENABLED = os.getenv("COUNSELLING_MESSAGING_ENABLED", "").lower() in ("1", "true", "yes")
 LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET")
 BUNNY_LIBRARY_ID = os.getenv("BUNNY_LIBRARY_ID")
@@ -582,6 +594,10 @@ NOTIFY_REMINDER_SWEEP_MINUTES = 5
 CELERY_BEAT_SCHEDULE = globals().get("CELERY_BEAT_SCHEDULE", {})
 CELERY_BEAT_SCHEDULE["notifications-session-reminders"] = {
     "task": "notifications.send_session_reminders",
+    "schedule": NOTIFY_REMINDER_SWEEP_MINUTES * 60,
+}
+CELERY_BEAT_SCHEDULE["counseling-expire-stale-requests"] = {
+    "task": "counseling.expire_stale_requests",
     "schedule": NOTIFY_REMINDER_SWEEP_MINUTES * 60,
 }
 

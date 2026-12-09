@@ -70,11 +70,16 @@ from .views_intro_video import (
     CreateIntroVideoSlotView, IntroVideoSignedUploadUrlView,
     SaveIntroVideoView, IntroVideoStatusView,
 )
-from .cancel_views import StudentCancelSessionView
+from .cancel_views import (
+    StudentCancelSessionView, StudentRescheduleSessionView,
+    StudentReportTeacherNoShowView, StudentRefundReceivedView,
+)
 from .reschedule_views import (
     TeacherRescheduleSessionView, StudentConfirmRescheduleView,
     StudentDeclineRescheduleView,
 )
+
+from .strikes_admin_views import AdminStrikeActionView, AdminStrikesView
 
 urlpatterns = [
     # ── Payment mode (free / manual_upi / razorpay) ──────────────────────────
@@ -116,6 +121,10 @@ urlpatterns = [
     path("sessions/<uuid:session_id>/join/",         JoinSessionView.as_view()),
     path("sessions/<uuid:session_id>/review/",       SubmitReviewView.as_view()),
     path("sessions/<uuid:session_id>/cancel/",       StudentCancelSessionView.as_view()),
+    # Cancellation policy (skills/cancellation.py) — the learner's side.
+    path("sessions/<uuid:session_id>/reschedule/",      StudentRescheduleSessionView.as_view()),
+    path("sessions/<uuid:session_id>/report-no-show/",  StudentReportTeacherNoShowView.as_view()),
+    path("sessions/<uuid:session_id>/refund-received/", StudentRefundReceivedView.as_view()),
     path("sessions/<uuid:session_id>/confirm-reschedule/", StudentConfirmRescheduleView.as_view()),
     path("sessions/<uuid:session_id>/decline-reschedule/", StudentDeclineRescheduleView.as_view()),
     path("payments/create-order/",                   CreateOrderView.as_view()),
@@ -173,6 +182,9 @@ urlpatterns = [
 
     # ── Admin ─────────────────────────────────────────────────────────────────
     path("admin/sessions/",                                      AdminSessionListView.as_view()),
+    # Cancellation policy: strikes / late-cancellation marks (strikes_admin_views.py)
+    path("admin/strikes/",                                       AdminStrikesView.as_view()),
+    path("admin/strikes/<uuid:session_id>/",                     AdminStrikeActionView.as_view()),
     path("admin/experts/",                                       AdminExpertListView.as_view()),
     # Not a uuid, so it can't collide with <uuid:expert_id> below.
     path("admin/experts/list-teacher/",                          AdminExpertListTeacherView.as_view()),

@@ -80,6 +80,15 @@ POLICY = {
     "counseling.meeting_link": {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": REQUIRED},
     "counseling.report":       {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": OPT_OUT},
     "counseling.assessment":   {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": OPT_OUT},
+    # A request (approval on) is not a booking: no booking_confirmed SMS.
+    "counseling.requested":        {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "counseling.booking_approved": {"category": "bookings", "email": REQUIRED, "sms": REQUIRED, "push": REQUIRED, "sms_template": "booking_confirmed"},
+    "counseling.booking_declined": {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "counseling.expired":          {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "counseling.rescheduled":      {"category": "bookings", "email": REQUIRED, "sms": REQUIRED, "push": REQUIRED, "sms_template": "booking_rescheduled"},
+    "counseling.completed":        {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": OPT_OUT},
+    "counseling.no_show":          {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": OPT_OUT},
+    "counseling.message":          {"category": "social",   "email": OFF,      "sms": OFF,      "push": OPT_OUT},
     "counseling.reminder_24h": {"category": "reminders", "email": OPT_OUT, "sms": OFF,      "push": REQUIRED},
     "counseling.reminder_1h":  {"category": "reminders", "email": OPT_OUT, "sms": REQUIRED, "push": REQUIRED, "sms_template": "session_reminder"},
     # counselor onboarding (account-level, email only)
@@ -116,6 +125,13 @@ POLICY = {
     # so it must not go out as a REQUIRED transactional confirmation the way
     # payments.receipt does. In-app + opt-out push only.
     "skill.paid":                 {"category": "payments", "email": OFF,      "sms": OFF,      "push": OPT_OUT},
+    # Cancellation policy (skills/cancellation.py). A teacher calling off a
+    # confirmed session is the same promise broken as a learner cancelling,
+    # so it earns the same channels as skill.cancelled.
+    "skill.expert_cancelled":     {"category": "bookings", "email": REQUIRED, "sms": REQUIRED, "push": REQUIRED, "sms_template": "booking_cancelled"},
+    "skill.learner_rescheduled":  {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": REQUIRED},
+    "skill.teacher_no_show":      {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "skill.refund_received":      {"category": "payments", "email": OFF,      "sms": OFF,      "push": OPT_OUT},
 
     # ── Group sessions ─────────────────────────────────────────────────
     "group.invite":       {"category": "classes",   "email": OPT_OUT, "sms": OFF,     "push": REQUIRED},

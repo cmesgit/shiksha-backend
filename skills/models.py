@@ -168,6 +168,16 @@ class ExpertProfile(models.Model):
     # keeps today's behaviour.
     accepting_bookings = models.BooleanField(default=True)
 
+    # Cancellation notice window, in hours. A learner who cancels a CONFIRMED
+    # session with less notice than this has made a late cancellation (the
+    # teacher may keep any payment), and a teacher who cancels inside it takes
+    # a strike. The rules live in skills/cancellation.py; this is only the
+    # teacher's choice of window, shown on their profile before anyone books.
+    CANCEL_NOTICE_CHOICES = [(6, "6 hours"), (12, "12 hours"), (24, "24 hours"), (48, "48 hours")]
+    cancel_notice_hours = models.PositiveSmallIntegerField(
+        choices=CANCEL_NOTICE_CHOICES, default=12,
+    )
+
     is_listed = models.BooleanField(
         default=False,
         help_text="Approved expert appears in the directory. FREE — never gated "
@@ -553,6 +563,44 @@ class SkillSession(models.Model):
     no_show = models.BooleanField(default=False)
     no_show_reported_at = models.DateTimeField(null=True, blank=True)
 
+    # ── Cancellation & penalties (skills/cancellation.py) ───────────────
+    # Who called the session off, when, why, and whether it was inside the
+    # teacher's notice window. Recorded at the moment of cancelling, so a
+    # teacher changing their window later never rewrites history.
+    CANCELLED_BY_LEARNER = "learner"
+    CANCELLED_BY_EXPERT = "expert"
+    CANCELLED_BY_CHOICES = [(CANCELLED_BY_LEARNER, "Learner"), (CANCELLED_BY_EXPERT, "Teacher")]
+    cancelled_by = models.CharField(max_length=10, choices=CANCELLED_BY_CHOICES, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=500, blank=True)
+    late_cancel = models.BooleanField(default=False)
+    # The learner's one free move of a confirmed session to another open
+    # slot. One per session, so it can't be used to hold a slot forever.
+    learner_rescheduled = models.BooleanField(default=False)
+    # Learner-reported: the TEACHER didn't turn up. The counterpart of
+    # `no_show` above, which only ever described the learner.
+    teacher_no_show = models.BooleanField(default=False)
+    teacher_no_show_reported_at = models.DateTimeField(null=True, blank=True)
+    # Payment is direct, so the platform can't refund anything itself. When a
+    # paid session is called off in a way that entitles the learner to their
+    # money back, `refund_due` asks the teacher to return it, and the learner
+    # records when it arrived.
+    refund_due = models.BooleanField(default=False)
+    refund_received_at = models.DateTimeField(null=True, blank=True)
+    # The penalty this session carries, if any. One row can hold at most one
+    # mark, against one party. Counted over a rolling 30 days; an admin can
+    # waive it (genuine emergencies) without erasing what happened.
+    PENALTY_LEARNER = "learner"
+    PENALTY_EXPERT = "expert"
+    PENALTY_PARTY_CHOICES = [(PENALTY_LEARNER, "Learner"), (PENALTY_EXPERT, "Teacher")]
+    PENALTY_LATE_CANCEL = "late_cancel"
+    PENALTY_NO_SHOW = "no_show"
+    PENALTY_KIND_CHOICES = [(PENALTY_LATE_CANCEL, "Late cancellation"), (PENALTY_NO_SHOW, "No-show")]
+    penalty_party = models.CharField(max_length=10, choices=PENALTY_PARTY_CHOICES, blank=True)
+    penalty_kind = models.CharField(max_length=12, choices=PENALTY_KIND_CHOICES, blank=True)
+    penalty_at = models.DateTimeField(null=True, blank=True)
+    penalty_waived = models.BooleanField(default=False)
+
     amount = models.PositiveIntegerField(default=0, help_text="Paise")
     note = models.TextField(blank=True)            # the contact draft / message
     # Teacher's own private note about this session (Bookings › Past "+Note",
@@ -578,7 +626,10 @@ class SkillSession(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        indexes = [models.Index(fields=["status", "payment_status"])]
+        indexes = [
+            models.Index(fields=["status", "payment_status"]),
+            models.Index(fields=["penalty_party", "penalty_at"]),
+        ]
 
     def __str__(self):
         return f"Session · {self.learner_profile.display_name} → {self.expert.display_name()}"
