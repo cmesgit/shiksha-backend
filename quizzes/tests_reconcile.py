@@ -303,3 +303,113 @@ class BankQuestionChoiceIdentityTest(QuizHubAdminAPITestBase):
         after = Choice.objects.filter(question_id=qid)
         self.assertEqual(before, set(after.values_list("id", flat=True)))
         self.assertTrue(after.filter(text="Bombay", is_correct=False).exists())
+
+
+# ── Follow-up pass (2026-12-09, second round) ───────────────────────────────
+
+class RejectHidesQuizTest(_Phase4Base):
+    """AdminQuizReviewView — rejecting takes the quiz down (product decision)."""
+
+    def test_reject_unassigns_and_keeps_attempts(self):
+        from accounts.models import User
+        quiz = self._quiz(questions=1)
+        self._submit(quiz, [(self.qs[0], self.qs[0].right)])
+        Quiz.objects.filter(id=quiz.id).update(review_status=Quiz.REVIEW_PENDING)
+        admin = User.objects.create_user(
+            username="rj_admin", email="rj_admin@test.com", password="x",
+            is_verified=True, is_staff=True, is_superuser=True)
+        c = APIClient()
+        c.force_authenticate(user=admin, token={"context": "admin"})
+        r = c.post(f"/api/quizzes/admin/{quiz.id}/review/",
+                   {"action": "reject", "reason": "Answer key is wrong"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        quiz.refresh_from_db()
+        self.assertFalse(quiz.is_assigned)
+        self.assertEqual(quiz.review_status, Quiz.REVIEW_REJECTED)
+        self.assertEqual(quiz.attempts.count(), 1)
+        self.assertTrue(quiz.is_editable)
+
+
+class OneAnswerPerQuestionConstraintTest(_Phase4Base):
+    def test_database_refuses_a_second_answer(self):
+        from django.db import IntegrityError, transaction
+        quiz = self._quiz(questions=1)
+        attempt = self._submit(quiz, [(self.qs[0], self.qs[0].right)])
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            StudentAnswer.objects.create(
+                attempt=attempt, question=self.qs[0],
+                selected_choice=self.qs[0].wrong, is_correct=False)
+
+
+class ClassAverageOnePerLearnerTest(_Phase4Base):
+    def test_own_retakes_do_not_pool_into_the_class_average(self):
+        quiz = self._quiz(questions=2)
+        self._submit(quiz, [])                                   # 0 / 2
+        second = self._submit(quiz, [(q, q.right) for q in self.qs], new_attempt=True)
+        r = self._student().get(f"/api/quizzes/{quiz.id}/result/",
+                                {"attempt": str(second.id)})
+        self.assertEqual(r.status_code, 200, r.content)
+        # Only this learner, counted once, at the viewed attempt: 100%, not 50%.
+        self.assertEqual(r.data["class_avg_percent"], 100.0)
+
+
+class StaffingRequiredToMutateTest(_Phase4Base):
+    """Owning a quiz is not enough once the teaching assignment has ended."""
+
+    def setUp(self):
+        self.quiz = self._quiz(questions=1)
+        TeachingAssignment.objects.filter(teacher=self.teacher).update(is_active=False)
+
+    def test_unstaffed_owner_cannot_assign_or_delete(self):
+        c = self._teacher()
+        r = c.patch(f"/api/teacher/quizzes/{self.quiz.id}/assign/",
+                    {"assign": False}, format="json")
+        self.assertEqual(r.status_code, 403, r.content)
+        r = c.delete(f"/api/teacher/quizzes/{self.quiz.id}/delete/?force=true")
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertTrue(Quiz.objects.filter(id=self.quiz.id).exists())
+
+    def test_co_teacher_can_read_the_answer_key(self):
+        TeachingAssignment.objects.create(
+            batch=self.batch, subject=self.subject, teacher=self.other_teacher,
+            is_active=True)
+        r = self._teacher(self.other_teacher).get(f"/api/quizzes/{self.quiz.id}/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn("is_correct", r.data["questions"][0]["choices"][0])
+
+
+class ThrottleIdentityTest(TestCase):
+    """NUM_PROXIES=1: the throttle keys on the address nginx appended, so a
+    forged X-Forwarded-For no longer buys a fresh bucket."""
+
+    def test_forged_forwarded_for_is_ignored(self):
+        from django.test import RequestFactory
+        from rest_framework.request import Request
+        from rest_framework.throttling import SimpleRateThrottle
+
+        class _T(SimpleRateThrottle):
+            rate = "1/min"
+
+        rf = RequestFactory()
+        t = _T()
+        a = Request(rf.get("/", HTTP_X_FORWARDED_FOR="1.1.1.1, 203.0.113.9"))
+        b = Request(rf.get("/", HTTP_X_FORWARDED_FOR="9.9.9.9, 203.0.113.9"))
+        self.assertEqual(t.get_ident(a), "203.0.113.9")
+        self.assertEqual(t.get_ident(a), t.get_ident(b))
+
+
+class ResultReportsPenaltyTest(_Phase4Base):
+    def test_mock_result_carries_rate_and_deduction(self):
+        quiz = self._quiz(questions=2)
+        Quiz.objects.filter(id=quiz.id).update(
+            quiz_type=Quiz.TYPE_MOCK, negative_marks_per_wrong=0.25,
+            time_limit_minutes=30)
+        att = self._submit(quiz, [(self.qs[0], self.qs[0].right),
+                                  (self.qs[1], self.qs[1].wrong)])
+        r = self._student().get(f"/api/quizzes/{quiz.id}/result/",
+                                {"attempt": str(att.id)})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn("negative_marks_per_wrong", r.data, sorted(r.data))
+        self.assertEqual(r.data["negative_marks_per_wrong"], 0.25)
+        self.assertEqual(r.data["wrong_count"], 1)
+        self.assertEqual(r.data["penalty_deducted"], 0.25)

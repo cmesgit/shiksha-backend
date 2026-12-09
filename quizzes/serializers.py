@@ -855,6 +855,10 @@ class QuizResultSerializer(serializers.Serializer):
     # The paper's full question count. `questions` below is answered-only, so
     # this is the only honest denominator for "N of M correct" / accuracy.
     questions_total = serializers.IntegerField(default=0)
+    # Negative marking as applied to this attempt (0 on practice).
+    negative_marks_per_wrong = serializers.FloatField(default=0)
+    wrong_count = serializers.IntegerField(default=0)
+    penalty_deducted = serializers.FloatField(default=0)
     questions = QuestionResultSerializer(many=True)
 
     # ── analytics (results + analytics screen) ──────────────────────────
