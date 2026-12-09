@@ -43,8 +43,14 @@ use tokio::task::JoinHandle;
 use crate::pump::{on_revoke, route, OutboxSlot, RevokeTx};
 
 const HEARTBEAT_EVERY_MS: u64 = 2_000;
-/// The binding's TTL after ready is 6 s; give up a little before it lapses on its own.
-const HEARTBEAT_GIVE_UP_MS: u64 = 5_000;
+/// How long a share rides out an unreachable API. The server lapses a silent share at 6 s
+/// for everyone else but lets its own companion revive it for 30 s more
+/// (`host_bindings.HOST_RECONNECT_GRACE_SECONDS`), so give up inside that. Control does not
+/// wait: a lease needs a heartbeat no older than 3 s, so any grant ends at once.
+const HEARTBEAT_GIVE_UP_MS: u64 = 30_000;
+/// After this long without a heartbeat, the indicator says so.
+const RECONNECTING_NOTICE_MS: u64 = 4_000;
+const RECONNECTING_TEXT: &str = "Reconnecting to Shiksha...";
 const FPS: u32 = 15;
 
 // The fields are read through `Debug` (the coordinator logs them), which dead-code analysis ignores.
@@ -103,6 +109,8 @@ pub struct Sharing {
     revoke: RevokeTx,
     last_heartbeat: Mono,
     last_ok: Mono,
+    /// The indicator is showing the reconnecting notice.
+    reconnecting: bool,
     /// Grant ids the last heartbeat reply listed as approved, not yet taken by the coordinator.
     approved: Vec<String>,
     /// Paused grants the last heartbeat reply listed as having a live resume intent, not yet
@@ -303,6 +311,7 @@ where
         revoke: revoke.clone(),
         last_heartbeat: now,
         last_ok: now,
+        reconnecting: false,
         approved: Vec::new(),
         resume: Vec::new(),
         rt: rt.clone(),
@@ -343,11 +352,16 @@ impl Sharing {
         }
         self.last_heartbeat = now;
         let Some(token) = access else {
-            return (now.since(self.last_ok) > HEARTBEAT_GIVE_UP_MS).then_some(EndReason::HeartbeatLost);
+            return self.not_reached(now);
         };
         match share_api::heartbeat_full(api, token, &self.hb, &self.participant_sid, &self.track_sid, self.generation) {
             Ok(reply) => {
                 self.last_ok = now;
+                if self.reconnecting {
+                    self.reconnecting = false;
+                    self.guard.restore_text();
+                    println!("Reconnected to Shiksha; the share continues.");
+                }
                 for id in reply.approved {
                     if !self.approved.contains(&id) {
                         self.approved.push(id);
@@ -365,8 +379,23 @@ impl Sharing {
                 Some(EndReason::ServerClosed)
             }
             // Anything else may be transient; give up only after a sustained failure.
-            Err(_) => (now.since(self.last_ok) > HEARTBEAT_GIVE_UP_MS).then_some(EndReason::HeartbeatLost),
+            Err(_) => self.not_reached(now),
         }
+    }
+
+    /// A heartbeat could not reach the server. Ride it out up to [`HEARTBEAT_GIVE_UP_MS`],
+    /// telling the owner once it has lasted a few seconds.
+    fn not_reached(&mut self, now: Mono) -> Option<EndReason> {
+        let silent = now.since(self.last_ok);
+        if silent > HEARTBEAT_GIVE_UP_MS {
+            return Some(EndReason::HeartbeatLost);
+        }
+        if silent > RECONNECTING_NOTICE_MS && !self.reconnecting {
+            self.reconnecting = true;
+            self.guard.notice(RECONNECTING_TEXT);
+            println!("Shiksha unreachable for {} ms; keeping the share and retrying.", silent);
+        }
+        None
     }
 
     /// Stop sharing and tell everyone: ends any grant, closes the binding, leaves the room,

@@ -46,7 +46,9 @@ python -u $e2e\run.py
 e2e\work\api.cut --all`, run daphne with `E2E_BASE=http://127.0.0.1:8101` (the canonical URL is
 the DPoP `htu`, so it must name the relay), and run.py with `E2E_BASE=http://127.0.0.1:8100
 E2E_APP_BASE=http://127.0.0.1:8101 E2E_SCENARIOS=api_outage`. It cuts the app's API mid-grant
-and checks the revoke lands by retrying. It ends the share too, so run it alone.
+and checks the revoke lands by retrying. The cut lasts about 13 s, past the share's 6 s TTL, and
+the share must survive it: the companion revives it (`HOST_RECONNECT_GRACE_SECONDS`). Run it alone:
+the app's API goes through the relay.
 
 **`held` round:** the controller holds Right Shift; the person presses the Stop chord with LEFT
 Shift; Right Shift must be released.

@@ -193,9 +193,9 @@ mod native {
                 return Err(AskError::Declined { outcome: res.outcome, refused_approvals: res.refused_approvals });
             }
             let text = format!("Sharing your screen\nStop: {} or this button", self.chord.shortcut_text());
-            let status = StatusWindow::open(self.latch.clone(), text).map_err(AskError::NoIndicator)?;
+            let status = StatusWindow::open(self.latch.clone(), text.clone()).map_err(AskError::NoIndicator)?;
             let generation_at_start = self.latch.owner_generation();
-            Ok(ShareGuard { status, latch: self.latch.clone(), generation_at_start })
+            Ok(ShareGuard { status, base_text: text, latch: self.latch.clone(), generation_at_start })
         }
 
         /// Ask the owner. Blocks until decided; call on a thread that may own a
@@ -242,6 +242,8 @@ mod native {
     /// chord poller may consume the chord's own flag before this sees it.
     pub struct ShareGuard {
         status: StatusWindow,
+        /// What the indicator says normally, so a notice can be added and then undone.
+        base_text: String,
         latch: Arc<StopLatch>,
         generation_at_start: u64,
     }
@@ -254,6 +256,16 @@ mod native {
 
         pub fn set_text(&self, t: String) {
             self.status.set_text(t);
+        }
+
+        /// The normal text with a notice line added.
+        pub fn notice(&self, line: &str) {
+            self.status.set_text(format!("{}\r\n{line}", self.base_text));
+        }
+
+        /// Put the normal indicator text back.
+        pub fn restore_text(&self) {
+            self.status.set_text(self.base_text.clone());
         }
     }
 

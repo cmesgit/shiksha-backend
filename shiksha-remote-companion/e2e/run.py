@@ -495,7 +495,9 @@ async def main():
             except RuntimeError:
                 log(f"[{how}] the app did NOT report stopped within 15 s")
                 verdicts["api_outage: the gate closed within 5 s of the cut"] = False
-            await asyncio.sleep(2.0)  # let the first revoke attempts fail against the cut
+            # Keep the API cut past the share's 6 s TTL (about 13 s in all), so the share must be
+            # revived by the companion's own heartbeat (host_bindings.HOST_RECONNECT_GRACE_SECONDS).
+            await asyncio.sleep(10.0)
             os.remove(API_CUT)
             log(f"[{how}] RESTORED the app's API")
 
@@ -602,6 +604,12 @@ async def main():
     if "api_outage" in only:
         st = await scenario("api_outage")
         log(f"[api_outage] share state: {st}")
+        # The share rode out the outage: still ready on the server, and the app says so.
+        verdicts["api_outage: the share survived the outage (ready again)"] = st == "ready"
+        txt = open(APPLOG, "r", errors="ignore").read()
+        verdicts["api_outage: the app showed reconnecting, then reconnected"] = (
+            "keeping the share and retrying" in txt and "Reconnected to Shiksha" in txt)
+        verdicts["api_outage: the share did not end"] = "share ended" not in txt
     if "held" in only:
         await scenario("held")
         await asyncio.sleep(3)

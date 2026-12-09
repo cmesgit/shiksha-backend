@@ -57,6 +57,16 @@ READINESS_DEADLINE_SECONDS = 30
 READY_TTL_SECONDS = BINDING_TTL_SECONDS
 HEARTBEAT_SECONDS = 2
 
+#: How long a ready share whose heartbeats stopped can still be revived by its own
+#: companion. A short API outage on the owner's side (Wi-Fi blip, a proxy restart) used to
+#: end the whole share at 6 s; the screen and the LiveKit room were fine, only the API was
+#: unreachable. For everyone else the share still lapses at READY_TTL_SECONDS exactly as
+#: before (``get`` hides it: not listed, not requestable, vouches for no identity); only a
+#: heartbeat from the same device, with the same SIDs and generation, brings it back.
+#: Control is unaffected: a lease needs a heartbeat <= 3 s old, so control ends at once.
+HOST_RECONNECT_GRACE_SECONDS = 30
+_READY_STORE_TTL = READY_TTL_SECONDS + HOST_RECONNECT_GRACE_SECONDS
+
 STATE_AWAITING = "awaiting_local_share"
 STATE_JOINING = "joining"
 STATE_READY = "ready"
@@ -101,7 +111,13 @@ def _write(host_binding_id, record, ttl):
         raise StoreUnavailable() from exc
 
 
-def get(host_binding_id):
+def get(host_binding_id, *, include_lapsed=False):
+    """The binding, or None if there is none or it has lapsed.
+
+    A ready binding lapses READY_TTL_SECONDS after its last heartbeat. The record is
+    kept for HOST_RECONNECT_GRACE_SECONDS longer so its own companion can revive it
+    (``include_lapsed=True``, used by ``heartbeat`` only); every other caller sees it gone.
+    """
     try:
         raw = cache.get(_key(host_binding_id))
     except Exception as exc:  # noqa: BLE001
@@ -120,7 +136,19 @@ def get(host_binding_id):
         # writes it down. Reading is the moment we can.
         fail(host_binding_id, reason="readiness_timeout")
         return None
+    if not include_lapsed and _lapsed(record):
+        return None
     return record
+
+
+def _lapsed(record, *, now=None):
+    """A ready share whose last heartbeat is older than its TTL."""
+    if record.get("state") != STATE_READY:
+        return False
+    stamped = record.get("heartbeat_at")
+    if stamped is None:
+        return False
+    return (now or time.time()) - float(stamped) > READY_TTL_SECONDS
 
 
 def _past_readiness_deadline(record):
@@ -418,7 +446,7 @@ def mark_ready(host_binding_id, *, device, participant_sid, track_sid,
     record["identity"] = identity
     record["heartbeat_at"] = time.time()
     record.pop("readiness_deadline", None)
-    _write(host_binding_id, record, READY_TTL_SECONDS)
+    _write(host_binding_id, record, _READY_STORE_TTL)
     _claim_device(record["device_id"], host_binding_id)
     return record
 
@@ -433,7 +461,9 @@ def heartbeat(host_binding_id, *, device, participant_sid, track_sid,
     absorb quietly, because every grant built on this binding was authorised
     against the old one.
     """
-    record = _require(host_binding_id, device=device)
+    # A lapsed share may be revived by its own companion (HOST_RECONNECT_GRACE_SECONDS),
+    # and only when nothing about it changed: the checks below still apply.
+    record = _require(host_binding_id, device=device, include_lapsed=True)
     if record["state"] != STATE_READY:
         raise HostBindingError("invalid_state",
                                f"This share is {record['state']}.", status=409)
@@ -452,8 +482,11 @@ def heartbeat(host_binding_id, *, device, participant_sid, track_sid,
             status=409,
         )
 
+    if _lapsed(record):
+        logger.info("host binding %s revived by its companion after a heartbeat gap",
+                    host_binding_id)
     record["heartbeat_at"] = time.time()
-    _write(host_binding_id, record, READY_TTL_SECONDS)
+    _write(host_binding_id, record, _READY_STORE_TTL)
     return record
 
 
@@ -492,8 +525,12 @@ def _cancel_pending_requests(host_binding_id):
 
 def close(host_binding_id, *, principal=None, device=None,
           reason="closed_by_owner"):
-    """Stop sharing. Terminates every grant that referenced this binding."""
-    record = _require(host_binding_id, principal=principal, device=device)
+    """Stop sharing. Terminates every grant that referenced this binding.
+
+    A lapsed share can still be closed: it could otherwise come back when its companion
+    reconnects (HOST_RECONNECT_GRACE_SECONDS), and an owner's Stop must not be undone.
+    """
+    record = _require(host_binding_id, principal=principal, device=device, include_lapsed=True)
     _terminate(record, STATE_CLOSED, reason)
     return record
 
@@ -573,12 +610,12 @@ def delete(host_binding_id):
 
 def _ttl_for(record):
     if record.get("state") == STATE_READY:
-        return READY_TTL_SECONDS
+        return _READY_STORE_TTL
     return READINESS_DEADLINE_SECONDS
 
 
-def _require(host_binding_id, *, principal=None, device=None):
-    record = get(host_binding_id)
+def _require(host_binding_id, *, principal=None, device=None, include_lapsed=False):
+    record = get(host_binding_id, include_lapsed=include_lapsed)
     if record is None:
         raise HostBindingError("not_found", "No such share.", status=404)
     if record.get("state") in TERMINAL_STATES:

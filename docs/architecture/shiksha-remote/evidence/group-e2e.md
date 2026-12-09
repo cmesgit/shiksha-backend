@@ -254,7 +254,27 @@ re-attributed — the SDK does not say who sent them), and holding `ready`
   own sweep. Side effect seen: the ~5 s outage also ended the **share**
   (`share ended: ServerClosed`; the host binding's heartbeats lapsed), so a
   short API blip costs the owner their share, not only the grant. Recorded,
-  not changed.
+  not changed. **Changed 2026-12-09 (decision: a share rides out a short
+  outage; control does not):**
+  - **Server** (`host_bindings.HOST_RECONNECT_GRACE_SECONDS = 30`): a ready
+    record is stored for 6 + 30 s, but `get()` hides it once its last heartbeat
+    is older than 6 s. So for everyone else it lapses exactly as before: not
+    listed, not requestable, vouches for no identity.
+  - Only `heartbeat()` from the same device, with the same SIDs and
+    generation, revives it. A changed capture still fails it.
+  - `close()` reaches a lapsed share, so an owner's Stop during the outage is
+    not undone by the reconnect.
+  - **App**: gives up after 30 s instead of 5 s. After 4 s it adds
+    "Reconnecting to Shiksha..." to the indicator, and removes it on the first
+    good heartbeat.
+  - Control still ends at once: a lease needs a heartbeat no older than 3 s.
+  - Tests: `sessions_app/tests_host_binding_reconnect.py` (8), plus 226 related
+    collaboration tests green.
+  - **Live on Windows**, API cut for about 13.5 s, past the 6 s TTL: the gate
+    closed `stale_lease` 3.5 s after the cut, and the revoke landed after 5
+    retries. The app logged the reconnecting notice, then "Reconnected to
+    Shiksha; the share continues". The share is `ready`, with no
+    `share ended`. ALL PASS 8/8.
 * **The controller is told `stale_lease`, not "the owner stopped it".** On an
   owner terminate the companion learns of it from the refused lease, so the
   controller's `stopped` reason is `stale_lease`. Pre-existing; affects only
