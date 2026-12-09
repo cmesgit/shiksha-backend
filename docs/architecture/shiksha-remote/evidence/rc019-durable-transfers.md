@@ -126,15 +126,21 @@ baseline recorded in CLAUDE.md. RC-019 added no failure.
 2. **Storage**, one of:
    - `local`: `COLLAB_DURABLE_STORAGE=local`, `COLLAB_DURABLE_ROOT` on a
      persistent volume outside `MEDIA_ROOT` (the system check enforces it),
-     owned by the app user, mode 700; the nginx location above.
+     owned by the app user, mode 700; the nginx `/internal-transfers/` block
+     from `nginx/default.conf` **as it now stands** (it re-adds the headers
+     nginx drops behind `X-Accel-Redirect`).
    - `s3`: a **private** bucket per environment (never shared dev/prod);
      `COLLAB_DURABLE_S3_{BUCKET,ENDPOINT_URL,REGION,ACCESS_KEY_ID,SECRET_ACCESS_KEY}`;
-     bucket CORS allowing `PUT` from the app origins and exposing `ETag`;
+     bucket CORS allowing `PUT` from the app origins and exposing `ETag` —
+     **apply it with `manage.py durable_bucket_cors --apply`** and confirm the
+     plain command then reads `OK` (without `ExposeHeaders: ETag` every upload
+     fails at its first part; see `rc019-real-infra.md`);
      a lifecycle rule `AbortIncompleteMultipartUpload` after 1 day. No CDN.
 3. Celery worker + beat running (the sweep is the safety net for every
    deadline). Then `collaboration_durable_transfers_enabled = True`.
-4. Build the browser half (send-large-file in `PrivateTransferPanel`) — the
-   next piece of real work for this feature.
+4. ~~Build the browser half~~ — done (`rc019-durable-ui.md`). Proven against
+   real PostgreSQL, a real S3 API, real nginx and a real clamd in
+   `rc019-real-infra.md`.
 
 ## 6. Rollback
 

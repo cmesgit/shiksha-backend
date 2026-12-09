@@ -914,3 +914,23 @@ class LapsedBindingSweepTests(DurableTestBase):
         with mock.patch.object(binding_store, "get",
                                side_effect=binding_store.StoreUnavailable()):
             self.assertEqual(xfer.fail_lapsed(), 0)
+
+
+class RepeatDownloadTests(DurableTestBase):
+    """🔴 Found behind a real nginx: the second download of a ready file
+    violated the audit table's one-row-per-version constraint and answered
+    500. A durable file is downloadable until retention, so repeats are normal
+    (a lost file, a second device, a browser that retried)."""
+
+    def test_a_file_downloads_again_and_again_and_every_download_is_audited(self):
+        started, _ = self.ready(DATA)
+        t = started["transfer"]
+        for _ in range(3):
+            res = self.download(t)
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(self.body(res), DATA)
+        events = CollaborationAuditEvent.objects.filter(
+            resource_id=str(t["id"]), event_type="transfer.downloaded").order_by("resource_version")
+        self.assertEqual([e.resource_version for e in events], [1, 2, 3])
+        self.assertEqual({e.resource_type for e in events}, {xfer.DOWNLOAD_AUDIT_RESOURCE})
+        self.assertTrue(all(e.metadata["transfer_version"] == self.row(t).version for e in events))

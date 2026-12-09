@@ -257,3 +257,84 @@ class SelectionTests(SimpleTestCase):
         cd = storage.content_disposition('evil"; inline; x=".html')
         self.assertTrue(cd.startswith('attachment; filename="'))
         self.assertNotIn('"; inline', cd.split("filename*")[0][len('attachment; filename="'):-2])
+
+
+class _CorsClient:
+    def __init__(self, rules=None):
+        self.rules = rules
+        self.put = None
+
+    def get_bucket_cors(self, Bucket):
+        if self.rules is None:
+            raise _ClientError("NoSuchCORSConfiguration")
+        return {"CORSRules": self.rules}
+
+    def put_bucket_cors(self, Bucket, CORSConfiguration):
+        self.put = CORSConfiguration
+
+
+@override_settings(COLLAB_DURABLE_STORAGE="s3", COLLAB_DURABLE_S3_BUCKET="b",
+                   COLLABORATION_ALLOWED_ORIGINS=["https://app.example"])
+class BucketCorsCommandTests(SimpleTestCase):
+    """🔴 Found on the way to a real-bucket run: nothing configured the bucket's
+    CORS, so with the S3 backend every browser part PUT would be refused at
+    preflight — and without ExposeHeaders ETag, unreadable even if allowed."""
+
+    def run_cmd(self, client, *args):
+        import io
+        from unittest import mock
+
+        from django.core.management import call_command
+
+        out = io.StringIO()
+        backend = storage.S3Storage(client=client, bucket="b")
+        with mock.patch.object(storage, "get_storage", return_value=backend):
+            call_command("durable_bucket_cors", *args, stdout=out)
+        return out.getvalue()
+
+    def test_reports_missing_and_changes_nothing_without_apply(self):
+        c = _CorsClient()
+        out = self.run_cmd(c)
+        self.assertIn("MISSING", out)
+        self.assertIsNone(c.put)
+
+    def test_apply_writes_the_narrow_rule(self):
+        c = _CorsClient()
+        self.run_cmd(c, "--apply")
+        (rule,) = c.put["CORSRules"]
+        self.assertEqual(rule["AllowedOrigins"], ["https://app.example"])
+        self.assertEqual(rule["AllowedMethods"], ["PUT"])
+        self.assertEqual(rule["ExposeHeaders"], ["ETag"])
+
+    def test_a_rule_without_exposed_etag_is_not_enough(self):
+        c = _CorsClient([{"AllowedOrigins": ["https://app.example"], "AllowedMethods": ["PUT"],
+                          "AllowedHeaders": ["*"]}])
+        self.assertIn("MISSING", self.run_cmd(c))
+
+    def test_an_adequate_rule_reads_ok(self):
+        from sessions_app.management.commands.durable_bucket_cors import required_rule
+
+        c = _CorsClient([required_rule({"https://app.example"})])
+        self.assertIn("OK", self.run_cmd(c))
+
+    def test_refuses_to_overwrite_someone_elses_rules(self):
+        from django.core.management.base import CommandError
+
+        c = _CorsClient([{"ID": "theirs", "AllowedOrigins": ["*"], "AllowedMethods": ["GET"]}])
+        with self.assertRaises(CommandError):
+            self.run_cmd(c, "--apply")
+        self.assertIsNone(c.put)
+
+    @override_settings(COLLABORATION_ALLOWED_ORIGINS=["*"])
+    def test_refuses_a_wildcard_origin(self):
+        from django.core.management.base import CommandError
+
+        with self.assertRaises(CommandError):
+            self.run_cmd(_CorsClient(), "--apply")
+
+    @override_settings(COLLAB_DURABLE_STORAGE="local")
+    def test_local_storage_needs_none(self):
+        from django.core.management.base import CommandError
+
+        with self.assertRaises(CommandError):
+            self.run_cmd(_CorsClient())

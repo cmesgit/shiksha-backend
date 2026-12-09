@@ -351,15 +351,38 @@ async def durable_receive(peer, state):
     check(not state["streams"], "no LiveKit byte stream was used for a durable file",
           state["streams"])
 
-    r = await th(peer.b.get, f"/transfers/{t['id']}/download/")
+    via = os.environ.get("E2E_DOWNLOAD_BASE")
+    if via:
+        # Through a real front proxy (nginx), as production serves it: the
+        # API answers X-Accel-Redirect and nginx streams the file itself.
+        url = via.rstrip("/") + "/api/sessions/collaboration/v1" + f"/transfers/{t['id']}/download/"
+        r = await th(lambda: peer.b.s.get(url, headers={"Origin": run_transfers.ORIGIN
+                                                        if hasattr(run_transfers, "ORIGIN")
+                                                        else "http://localhost:5173"},
+                                          timeout=60))
+    else:
+        r = await th(peer.b.get, f"/transfers/{t['id']}/download/")
     body = r.content
     check(r.status_code == 200, "the recipient downloaded it", r.status_code)
     check(len(body) == t["size_bytes"], "every byte came back", f"{len(body)}/{t['size_bytes']}")
     check(hashlib.sha256(body).hexdigest() == t["sha256"],
           "the downloaded bytes hash to the digest the browser offered")
-    check(r.headers.get("Content-Disposition", "").startswith("attachment;")
-          and r.headers.get("X-Content-Type-Options") == "nosniff",
-          "served as an attachment with nosniff")
+    attachment = r.headers.get("Content-Disposition", "").startswith("attachment;")
+    if r.history:
+        # S3 backend: the API answers with a 302 to a 60 s presigned GET. The
+        # API's own response carries nosniff; a bucket CANNOT send it (S3 has
+        # no per-request override for that header), so the bytes come with a
+        # forced attachment + safe Content-Type + no-store instead, from the
+        # bucket's host rather than the app's origin.
+        api = r.history[0]
+        check(api.status_code == 302 and api.headers.get("X-Content-Type-Options") == "nosniff"
+              and attachment and r.headers.get("Cache-Control") == "no-store",
+              "S3: redirected by a nosniff API response to an attachment, no-store",
+              {"api": api.status_code, "disp": attachment,
+               "cache": r.headers.get("Cache-Control")})
+    else:
+        check(attachment and r.headers.get("X-Content-Type-Options") == "nosniff",
+              "served as an attachment with nosniff")
 
 
 async def durable_send(peer, state, browser_identity):

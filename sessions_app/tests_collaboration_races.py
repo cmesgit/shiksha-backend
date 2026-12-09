@@ -631,3 +631,137 @@ class TransferReservationRaceTest(PostgresOnly):
         self.assertEqual(len(landed), 1, (results, errors))
         self.assertEqual(sum(e is not None for e in errors), 1, errors)
         self.assertEqual(FileTransfer.objects.get(id=t.id).state, landed[0])
+
+
+class DurableTransferRaceTest(TransferReservationRaceTest):
+    """RC-019's three lock claims, on PostgreSQL 16.
+
+    ``_start_durable`` reserves the WHOLE declared size against the sender's
+    quota under a lock on the sender's user row; ``complete_upload`` and
+    ``record_scan``/``cancel`` all take the transfer row. On SQLite every one
+    of those locks is a no-op, so the 78 RC-019 tests prove none of this.
+    """
+
+    # Inherit the fixtures, not the realtime tests (they run in the parent).
+    test_two_starts_against_ones_last_slot_produce_one_winner = None
+    test_the_same_transfer_started_twice_at_once_starts_once = None
+    test_cancel_racing_a_verified_receipt_has_one_outcome = None
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from unittest import mock
+
+        from global_settings.models import GlobalSettings
+        from sessions_app.collaboration import storage
+        from sessions_app.collaboration import transfers as xfer
+
+        super().setUp()
+        self.root = tempfile.mkdtemp(prefix="durable-race-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        cm = override_settings(COLLAB_DURABLE_STORAGE="local", COLLAB_DURABLE_ROOT=self.root,
+                               COLLAB_CLAMD_ADDRESS="tcp://127.0.0.1:9")
+        cm.enable()
+        self.addCleanup(cm.disable)
+        for target, attr, value in ((storage, "PART_SIZE", 1024),
+                                    (xfer, "_scan_after_commit", lambda _id: None),
+                                    (xfer, "_purge_after_commit", lambda _id: None)):
+            p = mock.patch.object(target, attr, value)
+            p.start()
+            self.addCleanup(p.stop)
+        conf = GlobalSettings.load()
+        conf.collaboration_durable_transfers_enabled = True
+        conf.durable_transfer_quota_bytes = 10_000
+        conf.durable_transfer_max_bytes = 10_000
+        conf.save()
+
+    def _d_accepted(self, sender, recipient, size):
+        from sessions_app.collaboration import transfers
+
+        t = transfers.offer(principal=self._principal(sender),
+                            sender_binding_id=self.people[sender][1],
+                            recipient_binding_id=self.people[recipient][1],
+                            name="big.pdf", size_bytes=size, mime="application/pdf",
+                            sha256="a" * 64, mode="durable")
+        return transfers.decide(t.id, principal=self._principal(recipient),
+                                accept=True, expected_version=t.version)
+
+    def _uploaded(self, data):
+        import io
+
+        from sessions_app.collaboration import storage, transfers
+
+        t = self._d_accepted("s", "r1", len(data))
+        t, _ = transfers.start(t.id, principal=self._principal("s"),
+                               expected_version=t.version)
+        parts = []
+        for n in range(1, storage.part_count(len(data)) + 1):
+            token = storage.sign_part(t.id, t.upload_id, n)
+            etag = transfers.put_part(t.id, n, token=token,
+                                      read=io.BytesIO(data[(n - 1) * 1024: n * 1024]).read)
+            parts.append({"number": n, "etag": etag})
+        t.refresh_from_db()
+        return t, parts
+
+    def test_two_starts_cannot_both_take_the_last_of_the_quota(self):
+        """6,000 + 6,000 against a 10,000-byte quota: exactly one reserves."""
+        from sessions_app.collaboration import transfers
+        from sessions_app.models import FileTransfer
+
+        racers = [self._d_accepted("s", "r1", 6_000), self._d_accepted("s", "r2", 6_000)]
+
+        def attempt(index, barrier):
+            barrier.wait()
+            t = racers[index]
+            return transfers.start(t.id, principal=self._principal("s"),
+                                   expected_version=t.version)
+
+        results, errors = run_in_parallel(attempt)
+        self.assertEqual(sum(r is not None for r in results), 1, errors)
+        loser = next(e for e in errors if e is not None)
+        self.assertEqual(getattr(loser, "code", None), "quota_exceeded", loser)
+        self.assertEqual(FileTransfer.objects.filter(
+            sender=self.people["s"][0], state="uploading").count(), 1)
+
+    def test_completing_the_same_upload_twice_at_once_quarantines_once(self):
+        from sessions_app.collaboration import transfers
+
+        t, parts = self._uploaded(bytes(range(256)) * 10)   # 3 parts
+
+        def attempt(index, barrier):
+            barrier.wait()
+            return transfers.complete_upload(t.id, principal=self._principal("s"),
+                                             parts=parts, expected_version=t.version)
+
+        results, errors = run_in_parallel(attempt)
+        self.assertEqual(sum(r is not None for r in results), 1, errors)
+        loser = next(e for e in errors if e is not None)
+        self.assertIn(getattr(loser, "code", None), {"version_conflict", "invalid_state"})
+        t.refresh_from_db()
+        self.assertEqual((t.state, t.storage_state), ("scanning", "stored"))
+
+    def test_withdrawing_while_the_clean_verdict_lands_has_one_outcome(self):
+        """🔴 The dangerous interleaving: the verdict marks it `ready` after the
+        withdrawal already queued the file for deletion — a download button
+        for a file being deleted. Exactly one must land, and the row must
+        agree with it."""
+        from sessions_app.collaboration import transfers
+
+        t, parts = self._uploaded(bytes(range(256)) * 10)
+        t = transfers.complete_upload(t.id, principal=self._principal("s"),
+                                      parts=parts, expected_version=t.version)
+
+        def attempt(index, barrier):
+            barrier.wait()
+            if index == 0:
+                return transfers.cancel(t.id, principal=self._principal("s"),
+                                        reason="user_cancel").state
+            transfers.record_scan(t.id, outcome="clean", detected_mime="application/pdf")
+            return "verdict"
+
+        results, errors = run_in_parallel(attempt)
+        self.assertEqual(errors, [None, None], errors)
+        t.refresh_from_db()
+        self.assertEqual(t.state, "cancelled", "a withdrawal always wins in the end")
+        self.assertIn(t.storage_state, {"deleting", "deleted"})
+        self.assertFalse(transfers._downloadable(t, timezone.now()))

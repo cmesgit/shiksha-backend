@@ -1276,6 +1276,11 @@ def complete_upload(transfer_id, *, principal, parts, expected_version):
     return t
 
 
+#: Audit rows for downloads: resource_id is the transfer, resource_version
+#: the download's sequence number (1, 2, …), not the transfer's version.
+DOWNLOAD_AUDIT_RESOURCE = "transfer_download"
+
+
 def download(transfer_id, *, principal):
     """The recipient's file, as an HttpResponse — checked on **every** request:
     party, context, state, scan verdict, storage and retention."""
@@ -1296,11 +1301,22 @@ def download(transfer_id, *, principal):
         if not _downloadable(t, now):
             raise TransferError("not_ready", "This file is not ready to download yet.",
                                 status=409)
+        # 🔴 Found behind a real nginx: the audit table allows ONE row per
+        # (resource, version, event) — right for transitions, wrong for a
+        # download, which changes no version. The second download of a ready
+        # file hit that constraint and answered 500, for a file promised to
+        # stay downloadable for days. Each download is its own audited thing,
+        # numbered under this row's lock (``_act`` holds select_for_update),
+        # so every one is recorded and none collides.
+        downloads = CollaborationAuditEvent.objects.filter(
+            resource_type=DOWNLOAD_AUDIT_RESOURCE, resource_id=str(t.id)).count()
         CollaborationAuditEvent.objects.create(
             actor_user=principal.user, actor_context=t.recipient_context,
-            event_type="transfer.downloaded", resource_type="transfer",
-            resource_id=str(t.id), resource_version=t.version, session_kind="group",
-            session_id=t.session_id, metadata={"size_bytes": t.size_bytes, "mode": t.mode},
+            event_type="transfer.downloaded", resource_type=DOWNLOAD_AUDIT_RESOURCE,
+            resource_id=str(t.id), resource_version=downloads + 1, session_kind="group",
+            session_id=t.session_id,
+            metadata={"size_bytes": t.size_bytes, "mode": t.mode,
+                      "transfer_version": t.version},
         )
         return t
 
