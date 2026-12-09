@@ -21,6 +21,8 @@ from .views import (
     CounselorAppointmentsView, SetMeetingLinkView, CompleteAppointmentView,
     CounselorStudentView, SessionNotesView, CounselorNotesIndexView, SessionReportView,
     AdminApplicationsView, AdminApplicationActionView, AdminAppointmentsView,
+    AdminAppointmentDetailView, AdminAssignLeadView, AdminCancelAppointmentView,
+    AdminReassignAppointmentView, CounselorLeadsView,
     AppointmentReviewView, CounselorReviewsView, RescheduleAppointmentView,
     CounselorRequestActionView,
     StudentJoinRoomView, CounselorJoinRoomView,
@@ -79,6 +81,11 @@ urlpatterns = [
     path("admin/applications/", AdminApplicationsView.as_view()),
     path("admin/applications/<int:profile_id>/action/", AdminApplicationActionView.as_view()),
     path("admin/appointments/", AdminAppointmentsView.as_view()),
+    path("admin/appointments/<int:appointment_id>/", AdminAppointmentDetailView.as_view()),
+    path("admin/appointments/<int:appointment_id>/cancel/", AdminCancelAppointmentView.as_view()),
+    path("admin/appointments/<int:appointment_id>/reassign/", AdminReassignAppointmentView.as_view()),
+    path("admin/leads/<int:contact_id>/assign/", AdminAssignLeadView.as_view()),
+    path("counselor/leads/", CounselorLeadsView.as_view()),
 
     # Career guide library — public
     path("guides/", GuideListView.as_view()),

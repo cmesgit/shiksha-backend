@@ -88,6 +88,10 @@ POLICY = {
     "counseling.rescheduled":      {"category": "bookings", "email": REQUIRED, "sms": REQUIRED, "push": REQUIRED, "sms_template": "booking_rescheduled"},
     "counseling.completed":        {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": OPT_OUT},
     "counseling.no_show":          {"category": "bookings", "email": OPT_OUT,  "sms": OFF,      "push": OPT_OUT},
+    # Phase 6 — admin oversight. A moved session must reach both families
+    # and both counsellors away from the app; a lead is work to act on.
+    "counseling.reassigned":       {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
+    "counseling.lead_assigned":    {"category": "bookings", "email": REQUIRED, "sms": OFF,      "push": REQUIRED},
     "counseling.message":          {"category": "social",   "email": OFF,      "sms": OFF,      "push": OPT_OUT},
     "counseling.reminder_24h": {"category": "reminders", "email": OPT_OUT, "sms": OFF,      "push": REQUIRED},
     "counseling.reminder_1h":  {"category": "reminders", "email": OPT_OUT, "sms": REQUIRED, "push": REQUIRED, "sms_template": "session_reminder"},
