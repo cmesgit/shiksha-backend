@@ -314,6 +314,17 @@ re-attributed — the SDK does not say who sent them), and holding `ready`
 
 ## 7. Not done here — the Windows half of RC-016
 
+**2026-12-09: two real browsers driven against real OS control, student → teacher.** See
+[rc016-real-browsers.md](rc016-real-browsers.md). That run covered:
+- pairing, sharing, request and approval, the pointer following the teacher, and Stop from the
+  meeting;
+- one fixed defect: a slow Allow was refused with `device_token_stale`;
+- three recorded ones: notices covering the controlled video, a slow request push, and a wrong
+  `--api-base` costing the pairing.
+
+Still open from the list below: the other pairings, keyboard and clicks from a real browser, and
+audio.
+
 Needs a person at a Windows PC with the real companion (see
 `TESTING-ON-WINDOWS.md`, `e2e/run.py`):
 

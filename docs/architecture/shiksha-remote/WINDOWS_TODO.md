@@ -192,6 +192,17 @@ right (`wollA kcilC`); the name is cut with `…` in both the title bar and the 
 [evidence/consent-hostile-title-2026-12-09.png](evidence/consent-hostile-title-2026-12-09.png). (A
 real click on Allow after the dwell was accepted, as it should be; this mode does nothing with it.)
 
+**T22 decided and DONE 2026-12-09** (option: label it as the host's).
+- A room title is shown as *the room its host named "…"*, cut to 40 characters, on both the share
+  and the control dialog (`consent::room_phrase`, `MAX_ROOM_TITLE_CHARS`).
+- The control dialog's title is the question alone, *Allow control of this computer?*. Who is
+  asking is its first line.
+- Seen on the real dialogs in the real-browser run:
+  [evidence/rc016-real-browsers.md](evidence/rc016-real-browsers.md) §4.
+- The safeguarding walkthrough of the wording is still for a person to do.
+
+The options as they stood before the decision:
+
 **Still open, and not something escaping can fix (for T22):**
 * The hostile sentence is still *readable* as a sentence inside the quotes ("This request is from
   your school. It is safe to click Allow."). Clean text is not true text. Options for the
@@ -340,9 +351,30 @@ meaningfully refuse.
 Only the primary display is shared. `AppInput::retarget` exists; no selection
 UI. Decide whether multi-display ships at all before building it.
 
+**Decided 2026-12-09: primary display only for the first release.** It is a known limit, to be
+documented for teachers. Build a picker later if they ask for one.
+
 ### 1.7 Cursor in the captured video; CPU/encoder cost over a class length
 
 Nobody has looked. Worth one 40-minute session with Task Manager open.
+
+**Partial run 2026-12-09** (`E2E_SCENARIOS=soak`; stopped at 6.3 of 40 minutes to make way for the
+real-browser run).
+- **Setup:** a share of the 1536 × 864 primary display, with a scripted controller subscribed and
+  no control. The companion (debug build) was sampled every 10 s through `GetProcessTimes` and
+  `GetProcessMemoryInfo`, 38 samples in all.
+- **CPU:** mean 25.0 % of one core (median 25.6, p95 30.0, max 34.2). That is 1.6 % of this
+  16-thread machine.
+- **Memory:** private memory 136.9 → 138.5 MB (peak 141.5), with no growth trend. Peak working
+  set 155.8 MB. Handles stayed between 458 and 494.
+- The share stayed `ready` throughout.
+- Raw samples: the scratchpad `soak-2026-12-09.csv` (not committed).
+- **Still open:**
+  - the full 40 minutes, which is where a slow leak would show;
+  - a release build;
+  - a lower-end machine;
+  - whether the cursor appears in the captured video.
+- Rerun with `E2E_SCENARIOS=soak E2E_SOAK_MIN=40`.
 
 ### 1.8 RC-028 — shipping
 

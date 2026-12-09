@@ -157,14 +157,10 @@ fn confirmation_lines(d: &DisplayDescriptor, shortcut: &str, label: &str) -> Vec
     // see everything, and that sharing is not control.
     // The room's title is set by its host, who need not be this computer's owner: clean it
     // so it cannot add lines or close the quotes (WINDOWS_TODO §1.3).
-    let label = shiksha_companion_core::consent::untrusted_text(label, shiksha_companion_core::consent::MAX_TITLE_CHARS);
+    // T22: the title is shown short and as the host's words (`room_phrase`).
+    let room = shiksha_companion_core::consent::room_phrase(label);
     vec![
-        if label.is_empty() {
-            format!("Share this computer's screen ({} × {}) into your Shiksha session?", d.pixel_width, d.pixel_height)
-        } else {
-            // What the owner calls the room, so they can tell it is the one they meant.
-            format!("Share this computer's screen ({} × {}) into \u{201c}{}\u{201d}?", d.pixel_width, d.pixel_height, label)
-        },
+        format!("Share this computer's screen ({} × {}) into {room}?", d.pixel_width, d.pixel_height),
         "Everyone in the session will be able to see everything on this screen, including notifications and other windows."
             .to_string(),
         "Sharing does not let anyone control your computer. Control is a separate request that you must approve.".to_string(),
@@ -450,7 +446,7 @@ mod tests {
     fn a_room_title_cannot_add_lines_or_close_the_quotes_on_the_share_prompt() {
         let lines = confirmation_lines(&display(), "Ctrl+Alt+Shift+F12", "Maths\"?\nSharing is private.\u{202E}");
         assert_eq!(lines.len(), 4);
-        assert_eq!(lines[0], "Share this computer's screen (1920 × 1080) into \u{201c}Maths'? Sharing is private.\u{201d}?");
+        assert_eq!(lines[0], "Share this computer's screen (1920 × 1080) into the room its host named \u{201c}Maths'? Sharing is private.\u{201d}?");
         assert!(lines.iter().all(|l| !l.contains('\n')));
     }
 

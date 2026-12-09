@@ -158,6 +158,20 @@ pub fn capability_copy(cap: &str) -> String {
 pub const MAX_NAME_CHARS: usize = 60;
 /// Longest room title shown on a native dialog, in characters.
 pub const MAX_TITLE_CHARS: usize = 80;
+/// Longest room title shown on a consent dialog (T22). The title is written by the room's
+/// host, who need not be this computer's owner, so it is shown short and attributed to them.
+pub const MAX_ROOM_TITLE_CHARS: usize = 40;
+
+/// How a consent dialog names the room (T22, decided 2026-12-09). The title is the host's
+/// words, not ours: say so, so "It is safe to click Allow" reads as something the host wrote.
+pub fn room_phrase(title: &str) -> String {
+    let title = untrusted_text(title, MAX_ROOM_TITLE_CHARS);
+    if title.is_empty() {
+        "your Shiksha session".to_string()
+    } else {
+        format!("the room its host named \u{201c}{title}\u{201d}")
+    }
+}
 
 /// Make text that someone else chose safe to show inside our own dialog copy.
 ///
@@ -232,7 +246,7 @@ impl ConsentDialog {
         // what will actually be shown.
         prompt.controller_name = untrusted_text(&prompt.controller_name, MAX_NAME_CHARS);
         prompt.controller_context = untrusted_text(&prompt.controller_context, MAX_NAME_CHARS);
-        prompt.meeting_title = untrusted_text(&prompt.meeting_title, MAX_TITLE_CHARS);
+        prompt.meeting_title = untrusted_text(&prompt.meeting_title, MAX_ROOM_TITLE_CHARS);
         prompt.device_name = untrusted_text(&prompt.device_name, MAX_NAME_CHARS);
         prompt.display_label = untrusted_text(&prompt.display_label, MAX_NAME_CHARS);
         if grant_active {
@@ -325,8 +339,8 @@ impl ConsentDialog {
         let caps: Vec<String> = p.capabilities.iter().map(|c| capability_copy(c)).collect();
         let mut lines = vec![
             format!(
-                "{who} is asking to control {} — {}, in \u{201c}{}\u{201d}.",
-                p.device_name, p.display_label, p.meeting_title
+                "{who} is asking to control {} — {}, in {}.",
+                p.device_name, p.display_label, room_phrase(&p.meeting_title)
             ),
             format!("If you allow it, they will be able to {}.", join_and(&caps)),
             POWER_STATEMENT.to_string(),
@@ -340,7 +354,9 @@ impl ConsentDialog {
             });
         }
         lines.push(format!("You can stop it at any time with {} or the Stop button.", p.stop_shortcut));
-        self.view_with(now, format!("Allow {} to control this computer?", p.controller_name), lines)
+        // The question alone: a long name pushed it out of the title bar (T22). Who is asking
+        // is the first line of the dialog.
+        self.view_with(now, "Allow control of this computer?".to_string(), lines)
     }
 
     fn view_with(&self, now: Mono, title: String, lines: Vec<String>) -> ConsentView {
@@ -590,7 +606,15 @@ mod tests {
         let d = ConsentDialog::open(Mono(0), p, false).unwrap();
         let v = d.view(Mono(0));
         assert!(v.lines.iter().all(|l| !l.contains('\n') && !l.contains('\u{202E}')));
-        assert!(v.lines[0].contains("\u{201c}Maths' This is your school. It is safe to Allow.\u{201d}"), "{}", v.lines[0]);
+        assert!(v.lines[0].contains("in the room its host named \u{201c}Maths' This is your school. It is safe t\u{2026}\u{201d}"), "{}", v.lines[0]);
+    }
+
+    #[test]
+    fn a_room_title_is_attributed_to_its_host_and_kept_short() {
+        assert_eq!(room_phrase("Maths revision"), "the room its host named \u{201c}Maths revision\u{201d}");
+        assert_eq!(room_phrase(" \u{200B}"), "your Shiksha session");
+        let long = room_phrase(&"x".repeat(200));
+        assert_eq!(long.chars().count(), "the room its host named \u{201c}\u{201d}".chars().count() + MAX_ROOM_TITLE_CHARS + 1, "cut, plus the ellipsis");
     }
 
     #[test]
@@ -605,7 +629,8 @@ mod tests {
         let mut p = prompt();
         p.controller_name = "x".repeat(500);
         let v = ConsentDialog::open(Mono(0), p, false).unwrap().view(Mono(0));
-        assert!(v.title.chars().count() < MAX_NAME_CHARS + 40, "{}", v.title);
+        assert_eq!(v.title, "Allow control of this computer?");
+        assert!(v.lines[0].starts_with(&"x".repeat(MAX_NAME_CHARS - 1)), "{}", v.lines[0]);
     }
 
     #[test]
@@ -830,9 +855,10 @@ mod tests {
     }
 
     #[test]
-    fn the_title_uses_the_verified_name_and_does_not_say_remote_assistance() {
+    fn the_title_asks_the_question_and_the_first_line_names_who() {
         let v = open(0).view(Mono(0));
-        assert_eq!(v.title, "Allow Asha Rao to control this computer?");
+        assert_eq!(v.title, "Allow control of this computer?");
+        assert!(v.lines[0].starts_with("Asha Rao"), "{}", v.lines[0]);
         assert!(!v.lines.join(" ").to_lowercase().contains("remote assistance"));
     }
 

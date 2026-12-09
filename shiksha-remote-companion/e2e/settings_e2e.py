@@ -38,9 +38,11 @@ DATABASES = {"default": {
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000")
 COLLABORATION_CANONICAL_URL = BASE + "/api/sessions/collaboration/v1"
 ORIGIN = "http://localhost:5173"
-COLLABORATION_ALLOWED_ORIGINS = [ORIGIN]
-CSRF_TRUSTED_ORIGINS = [ORIGIN]
-CORS_ALLOWED_ORIGINS = [ORIGIN]
+# RC-016 in real browsers: the student dashboard on 5173, the teacher dashboard on 5174.
+_ORIGINS = [ORIGIN, "http://localhost:5174"]
+COLLABORATION_ALLOWED_ORIGINS = _ORIGINS
+CSRF_TRUSTED_ORIGINS = _ORIGINS
+CORS_ALLOWED_ORIGINS = _ORIGINS
 ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"]
 
 # Plain HTTP: no Secure cookies, no cookie domain.

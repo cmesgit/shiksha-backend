@@ -54,6 +54,7 @@ pub fn handle_grant<H, A, C, E>(
     kit: &GrantKit,
     clock: C,
     access: &str,
+    fresh_access: &dyn Fn() -> Option<String>,
     grant_id: &str,
     ctx: Context,
     wall_now_unix: i64,
@@ -81,7 +82,16 @@ where
 
     // A dialog opened under a live grant could be answered by the input it asks about.
     let grant_active = lock_driver(driver).companion().is_controlled();
-    let approved = match kit.ask(clock, ready.prompt.clone(), grant_active) {
+    let approved = kit.ask(clock, ready.prompt.clone(), grant_active);
+
+    // 🔴 Read the token again: the dialog waits for a person, and a refresh while it was open
+    // rotates the device's credentials, which kills every older access token at once
+    // (`device_token_stale`). Found in the real-browser run, 2026-12-09: an owner who took
+    // ~20 s to answer had their Allow refused.
+    let access_now = fresh_access();
+    let access = access_now.as_deref().unwrap_or(access);
+
+    let approved = match approved {
         Ok(a) => a,
         Err(e) => {
             // Tell the server we are not doing this. Best effort: it also expires on

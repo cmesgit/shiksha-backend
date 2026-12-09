@@ -109,6 +109,42 @@ def screenshot(path):
     subprocess.run(["powershell", "-NoProfile", "-Command", script], timeout=30)
 
 
+# -- WINDOWS_TODO 1.7: what a class-length share costs ------------------------------------
+class _FT(ctypes.Structure):
+    _fields_ = [("lo", ctypes.c_uint32), ("hi", ctypes.c_uint32)]
+
+
+class _PMC(ctypes.Structure):
+    _fields_ = [("cb", ctypes.c_uint32), ("PageFaultCount", ctypes.c_uint32),
+                ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+                ("PrivateUsage", ctypes.c_size_t)]
+
+
+def proc_sample(pid):
+    """(cpu seconds, working set MB, private MB, handles) for a process, or None if gone."""
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        c, e, kt, ut = _FT(), _FT(), _FT(), _FT()
+        if not k.GetProcessTimes(ctypes.c_void_p(h), ctypes.byref(c), ctypes.byref(e), ctypes.byref(kt), ctypes.byref(ut)):
+            return None
+        cpu = (((kt.hi << 32) | kt.lo) + ((ut.hi << 32) | ut.lo)) / 1e7
+        pmc = _PMC()
+        pmc.cb = ctypes.sizeof(_PMC)
+        ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.c_void_p(h), ctypes.byref(pmc), pmc.cb)
+        handles = ctypes.c_uint32(0)
+        k.GetProcessHandleCount(ctypes.c_void_p(h), ctypes.byref(handles))
+        return cpu, pmc.WorkingSetSize / 2**20, pmc.PrivateUsage / 2**20, handles.value
+    finally:
+        k.CloseHandle(ctypes.c_void_p(h))
+
+
 async def wait_until(desc, fn, secs):
     end = time.time() + secs
     while time.time() < end:
@@ -587,6 +623,52 @@ async def main():
         return st
 
     only = [x for x in os.environ.get("E2E_SCENARIOS", "keys,refusals,nocap,owner,silent,chord").split(",") if x]
+    if "soak" in only:
+        # A class-length share with a controller subscribed to the video, and no control
+        # granted (nothing moves the person's mouse). Samples the companion every 10 s.
+        minutes = float(os.environ.get("E2E_SOAK_MIN", "40"))
+        ncpu = os.cpu_count() or 1
+        csv_path = os.path.join(WORK, "soak.csv")
+        rows, states = [], []
+        prev = proc_sample(app.pid)
+        t_prev = t0 = time.time()
+        log(f"[soak] {minutes:g} min share, sampling pid {app.pid} every 10 s -> {csv_path}")
+        with open(csv_path, "w", encoding="utf8") as f:
+            f.write("t_s,cpu_pct_of_one_core,cpu_pct_of_machine,working_set_mb,private_mb,handles\n")
+            while time.time() - t0 < minutes * 60:
+                await asyncio.sleep(10)
+                cur = proc_sample(app.pid)
+                now_t = time.time()
+                if cur is None or prev is None:
+                    log("[soak] the companion is gone")
+                    break
+                core = 100.0 * (cur[0] - prev[0]) / (now_t - t_prev)
+                row = (round(now_t - t0), round(core, 1), round(core / ncpu, 2), round(cur[1], 1), round(cur[2], 1), cur[3])
+                rows.append(row)
+                f.write(",".join(str(x) for x in row) + "\n")
+                f.flush()
+                prev, t_prev = cur, now_t
+                if len(rows) % 6 == 0:
+                    st = share_state()
+                    states.append(st)
+                    log(f"[soak] {row[0] // 60} min: cpu {row[1]}% of a core, ws {row[3]} MB, private {row[4]} MB, handles {row[5]}, share {st}")
+        if rows:
+            cpu = sorted(r[1] for r in rows)
+            n = len(rows)
+            head = [r for r in rows if r[0] <= 300] or rows[:30]
+            tail = [r for r in rows if r[0] >= rows[-1][0] - 300] or rows[-30:]
+            mean = lambda xs: sum(xs) / len(xs)
+            grow = mean([r[4] for r in tail]) - mean([r[4] for r in head])
+            log(f"[soak] {n} samples over {rows[-1][0] / 60:.1f} min")
+            log(f"[soak] CPU % of one core: mean {mean(cpu):.1f}, median {cpu[n // 2]:.1f}, p95 {cpu[int(n * 0.95) - 1]:.1f}, max {cpu[-1]:.1f} (machine has {ncpu} logical CPUs)")
+            log(f"[soak] private memory: first 5 min {mean([r[4] for r in head]):.1f} MB, last 5 min {mean([r[4] for r in tail]):.1f} MB, growth {grow:+.1f} MB; peak working set {max(r[3] for r in rows):.1f} MB")
+            log(f"[soak] handles: first {rows[0][5]}, last {rows[-1][5]}")
+            verdicts["soak: ran the full length"] = rows[-1][0] >= minutes * 60 - 20
+            verdicts["soak: the share stayed ready throughout"] = bool(states) and all(x == "ready" for x in states)
+            verdicts["soak: private memory grew less than 50 MB"] = grow < 50
+            verdicts["soak: handles grew by fewer than 200"] = rows[-1][5] - rows[0][5] < 200
+        else:
+            verdicts["soak: ran the full length"] = False
     if "keys" in only:
         await scenario("keys")
     if "refusals" in only:

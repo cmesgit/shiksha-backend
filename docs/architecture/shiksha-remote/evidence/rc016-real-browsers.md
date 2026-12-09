@@ -1,0 +1,172 @@
+# RC-016 in two real browsers on Windows — 9 Dec 2026
+
+This is the first run where both people were real browsers running the real dashboards, and the
+owner's computer was really controlled:
+- the owner (student) used `shiksha-student-dashboard`;
+- the controller (teacher, the session's host) used `shiksha-teacher-dashboard`;
+- the owner's computer was this Windows PC, running the real companion.
+
+The person at the PC answered only the native dialogs.
+
+The run found two real defects, one fixed here and verified live. It also proved the whole path
+works end to end.
+
+## 1. The stack
+
+| Piece | What ran |
+| --- | --- |
+| Backend | daphne on `127.0.0.1:8100`, `settings_e2e`, the e2e sqlite DB, reseeded; `E2E_BASE=http://localhost:8100` |
+| LiveKit | `livekit-server --dev` on 7880 |
+| Owner app | `shiksha-student-dashboard` @ `8680a9d` (Dev), Vite on `localhost:5173` |
+| Controller app | `shiksha-teacher-dashboard` @ `094806e` (`feat/counsellor-console-v2`, as checked out), Vite on `localhost:5174` |
+| Vite env | `VITE_API_URL=http://localhost:8100/api`, `VITE_WS_HOST=localhost:8100`, `VITE_ASSISTANCE_ENABLED=true` |
+| Owner browser | the person's Chrome (new tab, driven by Claude in Chrome), signed in as `e2e_owner` |
+| Controller browser | the Claude desktop app's built-in browser, signed in as `e2e_controller` |
+| Companion | `target/debug/shiksha-companion.exe --api-base http://localhost:8100/api/sessions/collaboration/v1 --dev-http --trust-key …` |
+
+🔴 **Two browsers, not two tabs.** Both apps sit on `localhost`, and cookies ignore the port. So
+one browser holds one signed-in person; each person needs a browser of their own.
+
+🔴 **Synthetic input for the controller.** The controller's pointer cannot be the person's real
+mouse, because a real move on the owner's machine ends control by design. The controller's
+browser was therefore driven by dispatched page events, which never move the real cursor.
+
+The e2e settings now allow both dashboard origins (`settings_e2e._ORIGINS`: 5173 and 5174).
+
+Both browsers signed in by POSTing `/api/accounts/login/` from a page on `localhost:8100`. The
+dashboards' own sign-in lives on the landing site, which was not running.
+
+## 2. What it proved
+
+All in real browsers, against the real server, with this PC really controlled:
+
+1. **Pairing from the browser.**
+   - The companion's code went into the student's "Remote assistance setup" dialog.
+   - The browser showed the verification phrase, and the native pairing dialog showed the same
+     phrase. The person allowed it.
+   - The device then showed **Online** in the student's browser.
+2. **Share from the browser.**
+   - "Allow remote assistance" brought up the native share dialog, and the person allowed it.
+   - Both browsers then showed the real screen live.
+   - The student's page said "Display shared; people can ask to control it" once requests were
+     allowed.
+3. **T22 wording on the real dialogs** (see §4): the share dialog read *…into the room its host
+   named "E2E session"?*, and the control dialog's title read *Allow control of this computer?*.
+4. **Request → browser approval → native approval → control.**
+   - The teacher's "Request control" reached the student's browser as "Allow e2e_controller to
+     control your computer?", with the capabilities listed.
+   - The student allowed it there, and the native dialog followed.
+   - Once the person allowed it, the grant went `active` and the teacher got the input surface.
+5. **The pointer followed the teacher.**
+   - Pointer moves on the teacher's video moved the real cursor: aimed at (131, 416), landed at
+     (131, 418); in the verification run, aimed at (285, 374), landed at (285, 377). The
+     screen is 1536 × 864.
+6. **Stop from the meeting.**
+   - The teacher's "Stop control" ended the grant `revoked / user_stop`.
+   - The companion's next lease renewal got `409 not_active` and closed the gate.
+   - The student's page said "Control was stopped from the meeting", and the share carried on.
+7. **A person's own input ends control.**
+   - The first grant ended `local_stop` with no Stop pressed: the person typed a reply in chat
+     right after Allow.
+   - The teacher's page explained it correctly: "…or uses their own mouse or keyboard."
+
+## 3. What it found
+
+### 3.1 🔴 Fixed — a slow Allow could be refused with `device_token_stale`
+
+`control::handle_grant` read the device's access token **before** opening the consent dialog,
+and activated with that same token **after** the person answered.
+
+Every refresh (one every 4 minutes: 5-minute tokens, refreshed 60 s early) bumps the device's
+`credential_version`, which instantly kills every older token. So whenever a refresh fell inside
+the dialog, the person's Allow was refused and the grant died. In this run, the second grant
+failed this way:
+
+```
+activation refused by the server: 401 device_token_stale: Re-authenticate this device.
+grant 1b70e61f…: activation failed (Failed { why: ServerRefused, … })
+```
+
+The chance is roughly the time from opening the dialog to answering, divided by 240 s: about 8 %
+for a 20-second answer. The scripted e2e rounds never hit it, because they answer within seconds
+of a fresh start.
+
+**Fix:** `handle_grant` now takes `fresh_access` and reads the token again once the dialog has
+closed. That token is used both for activation and for the "not approved" terminate. The
+coordinator passes `|| current_access(&creds, &clock)`.
+
+**Verified live:**
+- The device's refresh time was read from the DB (`credential_expires_at`), giving the next
+  refresh at 22:46:45.
+- The control dialog was opened at about 22:46:33.
+- The refresh landed at 22:46:45 (`credential_version` 5 → 6) with the dialog still open.
+- The person then clicked Allow. The grant went `active`, the pointer followed, and Stop ended it
+  `user_stop`.
+
+Workspace tests: 475 passed, 0 failed.
+
+### 3.2 Recorded — notices can cover the controlled video
+
+In the first control attempt, the teacher's notices covered most of the shared-screen video at a
+450-px-wide viewport:
+- the "Microphone access is blocked" notice and the previous grant's "Control stopped" alert sat
+  over it;
+- only a band about 30 px tall, across the middle, reached the input surface (checked with
+  `elementFromPoint`: 28 hits on a 30-px grid).
+
+A controller in that state sees the screen but can't point at most of it. After the notices were
+dismissed, nearly the whole video was reachable (276 hits on a 20 × 10 grid).
+
+Not changed here. A teacher on a narrow window, or with a stale notice up, would meet it. The
+notices should not stack over the controlled screen, or should be dismissed when control starts.
+
+### 3.3 Recorded — the student saw the request after a delay
+
+The student's approval dialog appeared after about 7.5 s on one request and 1.8 s on another. The
+browser's 15-second snapshot poll is the fallback. The notification socket is meant to carry the
+request at once, so the 7.5 s suggests the socket push did not arrive and the poll caught it.
+
+Not investigated further. Worth checking before a teacher concludes the request did not send.
+
+### 3.4 Recorded — a wrong `--api-base` cost the pairing
+
+This one was the operator's mistake, not a defect in the code, but its effect is worth knowing:
+- The companion was first started with `--api-base http://localhost:8100`, without the
+  `/api/sessions/collaboration/v1` path.
+- Its refresh therefore hit `POST /device-token/`, which returned 404.
+- This came right after the previous companion had been hard-killed, so a refresh may have been
+  in flight. The 404 counted as the second ambiguous refresh, and the companion discarded its
+  credentials: "credentials are no longer usable (Uncertain); run with --pair".
+
+That is the documented one-retry rule working as designed. But a misconfigured base URL is
+indistinguishable from a lost reply, and the cost is a re-pair:
+- the old device had to be unlinked from the owner's browser (`device_already_paired`, since
+  the same key was still registered);
+- the companion needed a fresh key (the old secrets file was renamed to
+  `secrets.bak-2026-12-09c`).
+
+A startup check that the base URL answers the collaboration API (for example a GET that must
+return JSON) before the first refresh would turn this into a clear error.
+
+## 4. Decisions taken in this session
+
+- **T22: label the room title as the host's.**
+  - A room title is now shown as *the room its host named "…"* on both native dialogs, cut to
+    40 characters (`consent::room_phrase`, `MAX_ROOM_TITLE_CHARS`). A title that is only
+    invisible characters reads as *your Shiksha session*.
+  - The control dialog's title is the question alone, *Allow control of this computer?*, so a
+    long name can no longer push it out of the title bar. Who is asking is the dialog's first
+    line.
+  - Seen on the real dialogs in this run.
+- **Two displays: primary only for the first release.**
+- **Deploy: not yet.** The backend stays on `docs/shiksha-remote-plan-on-dev` until the Windows
+  checks and the review are done.
+
+## 5. Not covered
+
+- **Keyboard and clicks from a real browser.** Only `pointer.move` was exercised; the grant
+  offered more.
+- **Audio** (the microphone is blocked in the built-in browser).
+- **The other role pairings** (student → student, teacher → teacher) in real browsers.
+- **The start/stop sounds** during this run. The person did not notice whether the disconnect
+  sound played; the sounds were confirmed separately with `manual consent-physical`.

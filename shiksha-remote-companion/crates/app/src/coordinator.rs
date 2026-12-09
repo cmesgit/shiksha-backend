@@ -232,7 +232,8 @@ fn control_loop(c: Arc<Coordinator>, grants: Receiver<String>, generation: u64, 
             stop_shortcut: c.kit.stop_shortcut(),
             local_capture_generation: generation,
         };
-        match control::handle_grant(&mut api, &c.driver, &trust, &c.kit, c.clock, &access, &id, ctx, unix_now()) {
+        let fresh = || current_access(&c.creds, &c.clock);
+        match control::handle_grant(&mut api, &c.driver, &trust, &c.kit, c.clock, &access, &fresh, &id, ctx, unix_now()) {
             Outcome::Active { guard, effects } => {
                 route(effects, &c.slot, &c.revoke);
                 run_grant(&c, &trust, guard, id, &stop);
