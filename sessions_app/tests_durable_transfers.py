@@ -791,3 +791,126 @@ class LifecycleTests(DurableTestBase):
         self.call(self.c_student, f"/transfers/{t['id']}/cancel/", {"reason": "user_cancel"})
         xfer.record_scan(t["id"], outcome="clean")
         self.assertEqual(self.row(t).state, "cancelled")
+
+
+# ── A participant who vanishes (found in a real browser) ──────────────────
+
+
+class DepartedParticipantTests(DurableTestBase):
+    """🔴 Found by RC-019's real-browser run: a sender whose tab died mid-upload
+    left no page-leave, so only the one-hour upload deadline ever ended the
+    transfer, and the recipient's card read "uploading…" the whole time."""
+
+    def left(self, user, sid):
+        from types import SimpleNamespace
+
+        from livestream import views as lv
+
+        event = SimpleNamespace(
+            event="participant_left",
+            room=SimpleNamespace(name=self.session.room_name),
+            participant=SimpleNamespace(identity=f"{user.id}_{self.session.id}", sid=sid))
+        with self.captureOnCommitCallbacks(execute=True):
+            lv._handle_participant_left(event)
+
+    def test_livekit_left_for_the_uploading_sender_fails_it_and_deletes_the_parts(self):
+        started = self.d_started(DATA)
+        t = started["transfer"]
+        res = self.part_urls(t["id"], [1])
+        self.assertEqual(self.put(res.json()["parts"][0]["url"], DATA[:PART]).status_code, 200)
+        self.assertTrue(self.objects_on_disk())
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.left(self.student, f"PA_{self.student.username}")
+
+        row = self.row(t)
+        self.assertEqual((row.state, row.reason), ("failed", "disconnected"))
+        xfer.purge_storage(row.id)  # the purge task, run inline
+        self.assertEqual(self.objects_on_disk(), [])
+
+    def test_a_late_left_for_a_replaced_connection_ends_nothing(self):
+        # The binding's record now carries a NEW SID: the tab reconnected and
+        # this `left` is for the connection it replaced.
+        started = self.d_started(DATA)
+        self.left(self.student, "PA_the_old_connection")
+        self.assertEqual(self.row(started["transfer"]).state, "uploading")
+
+    def test_a_binding_that_already_lapsed_is_ended(self):
+        started = self.d_started(DATA)
+        cache.delete(f"collab:binding:{self.b_student}")
+        self.left(self.student, "PA_whatever")
+        self.assertEqual(self.row(started["transfer"]).state, "failed")
+
+    def test_the_recipient_leaving_does_not_stop_an_upload(self):
+        # A durable file is for collecting later; it outlives the recipient.
+        started = self.d_started(DATA)
+        self.left(self.student2, f"PA_{self.student2.username}")
+        self.assertEqual(self.row(started["transfer"]).state, "uploading")
+
+    def test_a_ready_file_outlives_its_sender(self):
+        started, _ = self.ready(DATA)
+        self.left(self.student, f"PA_{self.student.username}")
+        self.assertEqual(self.row(started["transfer"]).state, "ready")
+
+    def test_someone_else_leaving_ends_nothing(self):
+        started = self.d_started(DATA)
+        self.left(self.host, f"PA_{self.host.username}")
+        self.assertEqual(self.row(started["transfer"]).state, "uploading")
+
+    def test_an_unreadable_store_ends_nothing_here(self):
+        from sessions_app.collaboration import bindings as binding_store
+
+        started = self.d_started(DATA)
+        with mock.patch.object(binding_store, "get",
+                               side_effect=binding_store.StoreUnavailable()):
+            self.left(self.student, f"PA_{self.student.username}")
+        self.assertEqual(self.row(started["transfer"]).state, "uploading")
+
+    def test_a_realtime_send_is_ended_too(self):
+        started = self.started()   # realtime: sending
+        self.left(self.student2, f"PA_{self.student2.username}")
+        self.assertEqual(self.state(started["transfer"]), "failed")
+
+
+class LapsedBindingSweepTests(DurableTestBase):
+
+    def age(self, t, seconds=60):
+        FileTransfer.objects.filter(id=t["id"]).update(
+            created_at=timezone.now() - timedelta(seconds=seconds))
+
+    def test_the_sweep_ends_an_upload_whose_sender_binding_is_gone(self):
+        started = self.d_started(DATA)
+        self.age(started["transfer"])
+        cache.delete(f"collab:binding:{self.b_student}")
+        with self.captureOnCommitCallbacks(execute=True):
+            done = xfer.sweep_durable()
+        self.assertEqual(done["lapsed"], 1)
+        row = self.row(started["transfer"])
+        self.assertEqual((row.state, row.reason), ("failed", "disconnected"))
+
+    def test_it_leaves_live_bindings_alone(self):
+        started = self.d_started(DATA)
+        self.age(started["transfer"])
+        self.assertEqual(xfer.fail_lapsed(), 0)
+        self.assertEqual(self.row(started["transfer"]).state, "uploading")
+
+    def test_a_gone_recipient_does_not_end_an_upload(self):
+        started = self.d_started(DATA)
+        self.age(started["transfer"])
+        cache.delete(f"collab:binding:{self.b_student2}")
+        self.assertEqual(xfer.fail_lapsed(), 0)
+
+    def test_a_brand_new_row_gets_a_grace_period(self):
+        started = self.d_started(DATA)
+        cache.delete(f"collab:binding:{self.b_student}")
+        self.assertEqual(xfer.fail_lapsed(), 0)
+        self.assertEqual(self.row(started["transfer"]).state, "uploading")
+
+    def test_an_unreadable_store_ends_nothing(self):
+        from sessions_app.collaboration import bindings as binding_store
+
+        started = self.d_started(DATA)
+        self.age(started["transfer"])
+        with mock.patch.object(binding_store, "get",
+                               side_effect=binding_store.StoreUnavailable()):
+            self.assertEqual(xfer.fail_lapsed(), 0)

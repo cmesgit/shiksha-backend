@@ -72,6 +72,7 @@ MODE = os.environ.get("E2E_PEER_MODE", "receive")
 WAIT = int(os.environ.get("E2E_PEER_WAIT", "180"))
 SIZE = int(os.environ.get("E2E_PEER_SIZE", str(3 * 1024 * 1024)))
 NAME = os.environ.get("E2E_PEER_NAME", "peer-notes.pdf")
+CRASH_AFTER = int(os.environ.get("E2E_PEER_CRASH_AFTER_PART", "0"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.environ.get("E2E_WORK", os.path.join(HERE, "work"))
 
@@ -411,6 +412,11 @@ async def durable_send(peer, state, browser_identity):
             u, data=c, headers={"Content-Type": "application/octet-stream"}, timeout=60))
         check(r.status_code == 200, f"part {i} uploaded with no cookie", r.status_code)
         etags.append({"number": i, "etag": r.headers["ETag"].strip('"')})
+        if CRASH_AFTER and i >= CRASH_AFTER:
+            # A hard crash: no room disconnect, no binding delete, no cancel.
+            # Only LiveKit noticing the dead connection can tell the server.
+            log(f"CRASHING after part {i} (os._exit) — transfer {t['id']}")
+            os._exit(9)
     cur = (await th(peer.b.get, f"/transfers/{t['id']}/")).json()
     c = await th(peer.b.post, f"/transfers/{t['id']}/upload-complete/",
                  {"parts": etags, "expected_version": cur["version"]})

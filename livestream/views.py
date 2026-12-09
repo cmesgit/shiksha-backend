@@ -1592,6 +1592,35 @@ def _handle_group_session_left(room_name, event):
         return
 
     group_attendance_svc.close_intervals(session, user, when=timezone.now())
+    _end_transfers_of_departed_participant(session, event)
+
+
+def _end_transfers_of_departed_participant(session, event):
+    """A browser left a group room: fail the file transfers its connection was
+    carrying. 🔴 Found in a real browser (RC-019): a tab that crashed mid-upload
+    left no page-leave, so nothing ended the upload for an hour.
+
+    Matched on the participant's exact SID by the service, so a late ``left``
+    for a connection that has already been replaced ends nothing of the new
+    one's. On commit, like the companion cascade: this handler is atomic and
+    the cascade takes its own row locks.
+    """
+    participant = getattr(event, "participant", None)
+    identity = str(getattr(participant, "identity", "") or "")
+    sid = str(getattr(participant, "sid", "") or "")
+    session_id = str(session.id)
+    if not identity or not sid:
+        return
+
+    def _end():
+        from sessions_app.collaboration import transfers
+        try:
+            transfers.fail_for_departed_participant(session_id, identity, sid)
+        except Exception:  # noqa: BLE001 — a webhook must not fail over this
+            logger.warning("could not end transfers of departed participant %s",
+                           identity, exc_info=True)
+
+    transaction.on_commit(_end)
 
 
 def _handle_private_session_join(room_name, event):

@@ -69,11 +69,39 @@ the bytes were proven by the in-page fetch above.
    sender whose tab or process dies mid-upload leaves the transfer
    `uploading` until the one-hour upload deadline is swept — and the
    recipient's card had no button. **UI fixed** (the durable recipient now has
-   Stop in accepted/uploading/scanning). **Server not changed**: the right fix
-   is the binding-expiry path ending transfers the way RC-016's `d4a54908` did
-   for grants; proposed, not built. Realtime transfers share the gap but have
-   their own short deadlines.
+   Stop in accepted/uploading/scanning). **Server fixed the same day** — see
+   §"Server fix" below.
 3. The e2e peer's `th()` takes no keyword arguments — a harness bug, fixed.
+
+## Server fix: a vanished participant ends its transfers
+
+Two paths, both only able to END a transfer, never start one:
+
+- **LiveKit's signed `participant_left`** (`livestream/views.py`
+  `_end_transfers_of_departed_participant` → `transfers.fail_for_departed_participant`),
+  for group rooms, on commit. 🔴 Matched on the participant's **exact SID**,
+  not the person: a binding whose record carries a different SID belongs to a
+  reconnected tab, and a late `left` for the connection it replaced ends
+  nothing. A binding whose record is already gone (6 s TTL) has lapsed and is
+  ended. An unreadable store ends nothing here.
+- **The 5-minute durable sweep** (`fail_lapsed`) as the backstop for a
+  dropped webhook: any live transfer whose binding no longer exists, older
+  than a 30 s grace, is failed `disconnected`. Store errors end nothing.
+
+Same rules as `fail_for_binding`: before start either side's leaving ends it;
+during upload only the sender's; a `scanning`/`ready` file outlives everyone.
+Realtime transfers get the same treatment.
+
+13 new tests in `tests_durable_transfers.py`; the three behaviour tests fail
+with the webhook change reverted, the five scope guards pass either way.
+
+**Driven live:** the peer offered 12 MB, the browser accepted, the peer
+uploaded part 1 and hard-exited (`os._exit`, no disconnect, no binding
+delete, no cancel — `E2E_PEER_CRASH_AFTER_PART=1`). LiveKit posted
+`participant_left`; the server recorded `failed / disconnected` **19.6 s after
+Accept** (was: up to an hour), purged the uploaded part (store empty), and the
+browser's card changed on its own to "e2e_controller left before the upload
+finished." No celery worker was running, so the webhook alone did it.
 
 ## Still not done
 

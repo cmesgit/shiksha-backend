@@ -929,6 +929,101 @@ def fail_for_binding(binding_id, *, reason="disconnected"):
     return _end_rows(ids, FAILED, reason, "transfer.failed")
 
 
+#: Rows whose progress depends on a live binding. Mirrors fail_for_binding.
+def _binding_bound_q(binding_ids=None):
+    from django.db.models import Q
+
+    live = Q(state__in=(OFFERED, ACCEPTED, SENDING))
+    if binding_ids is None:
+        return live | Q(state=UPLOADING)
+    return ((live & (Q(sender_binding_id__in=binding_ids)
+                     | Q(recipient_binding_id__in=binding_ids)))
+            | Q(state=UPLOADING, sender_binding_id__in=binding_ids))
+
+
+def fail_for_departed_participant(session_id, identity, participant_sid):
+    """LiveKit says this participant left the room: end what it was carrying.
+
+    🔴 Found in a real browser (RC-019): only an explicit page-leave or a SID
+    change ever called fail_for_binding. A tab or process that DIED left no
+    page-leave, so its upload sat `uploading` until the one-hour deadline and
+    the recipient watched it. LiveKit's signed ``participant_left`` is the
+    server's evidence of the death, as it already is for a crashed companion
+    (``livestream.views._end_grants_of_departed_companion``).
+
+    Matched on the exact connection, never on the person: a binding whose
+    record shows a DIFFERENT participant SID belongs to a reconnected tab, and
+    a late ``left`` for the old connection must not kill the new one's work.
+    A binding whose record is gone has lapsed — its owner stopped heart-beating
+    — and is ended. If the store cannot be read, nothing is ended here; the
+    sweep's ``fail_lapsed`` catches it. Can only end transfers, never start one.
+    """
+    from django.db.models import Q
+
+    from sessions_app.models import FileTransfer
+
+    from . import bindings as binding_store
+
+    if not session_id or not identity:
+        return 0
+    rows = (FileTransfer.objects
+            .filter(session_id=session_id)
+            .filter(Q(sender_identity=identity) | Q(recipient_identity=identity))
+            .filter(_binding_bound_q())
+            .values_list("sender_identity", "sender_binding_id",
+                         "recipient_identity", "recipient_binding_id"))
+    candidates = set()
+    for s_ident, s_bid, r_ident, r_bid in rows:
+        if s_ident == identity and s_bid:
+            candidates.add(str(s_bid))
+        if r_ident == identity and r_bid:
+            candidates.add(str(r_bid))
+    ended = 0
+    for bid in candidates:
+        try:
+            record = binding_store.get(bid)
+        except binding_store.StoreUnavailable:
+            continue
+        if record is None or record.get("participant_sid") == participant_sid:
+            ended += fail_for_binding(bid, reason="disconnected")
+    return ended
+
+
+#: A row this young may belong to a binding the store has not caught up with;
+#: leave it to the next sweep rather than race it.
+LAPSE_GRACE = timedelta(seconds=30)
+
+
+def fail_lapsed(now=None):
+    """Backstop for ``fail_for_departed_participant``: end every live transfer
+    whose binding no longer exists, however it went (no webhook, a dropped
+    webhook, a network that never reconnected). Such a transfer cannot
+    progress anyway — every step re-checks its binding — so this only stops
+    it from looking alive. Store errors end nothing."""
+    from sessions_app.models import FileTransfer
+
+    from . import bindings as binding_store
+
+    now = now or timezone.now()
+    rows = (FileTransfer.objects.filter(_binding_bound_q(), created_at__lte=now - LAPSE_GRACE)
+            .values_list("state", "sender_binding_id", "recipient_binding_id"))
+    bids = set()
+    for state, s_bid, r_bid in rows:
+        if s_bid:
+            bids.add(str(s_bid))
+        if r_bid and state != UPLOADING:
+            bids.add(str(r_bid))
+    ended = 0
+    for bid in bids:
+        try:
+            if binding_store.get(bid) is not None:
+                continue
+        except binding_store.StoreUnavailable:
+            return ended
+        ended += fail_for_binding(bid, reason="disconnected")
+    return ended
+
+
 def cancel_for_control(session_id, user_ids):
     """Control was just approved between these people: stop their streams.
 
@@ -1324,7 +1419,13 @@ def sweep_durable(now=None):
     from . import storage
 
     now = now or timezone.now()
-    done = {"expired": 0, "retired": 0, "purged": 0, "orphans": 0, "rescan": []}
+    done = {"expired": 0, "retired": 0, "purged": 0, "orphans": 0, "rescan": [],
+            "lapsed": 0}
+
+    try:
+        done["lapsed"] = fail_lapsed(now)
+    except Exception:  # noqa: BLE001 — the rest of the sweep must still run
+        logger.warning("lapsed-binding sweep failed", exc_info=True)
 
     overdue = (FileTransfer.objects.filter(mode=FileTransfer.MODE_DURABLE)
                .filter(Q(state=UPLOADING, upload_expires_at__lte=now)
