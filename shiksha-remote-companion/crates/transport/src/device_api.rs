@@ -517,6 +517,8 @@ pub struct GrantView {
     pub id: String,
     pub version: u64,
     pub state: String,
+    /// Why it ended, if it has (`user_stop`, `disconnected`, ...).
+    pub reason: Option<String>,
     pub controller_name: String,
     pub device_name: String,
     pub capabilities: Vec<String>,
@@ -557,6 +559,7 @@ impl GrantView {
             id: string(v, "id")?,
             version: uint(v, "version")?,
             state: string(v, "state")?,
+            reason: v.get("reason").and_then(Value::as_str).map(str::to_owned),
             controller_name: nested("controller", "display_name")?,
             device_name: nested("device", "name")?,
             capabilities,

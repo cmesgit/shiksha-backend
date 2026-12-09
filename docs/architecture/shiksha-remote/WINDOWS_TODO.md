@@ -127,7 +127,11 @@ already closed, a few milliseconds before the chord completes; the chord then en
 `run.py` expected the grant's reason to be `local_stop` and failed on that. It now accepts either
 reason for a human press and judges the chord by `share ended: Stopped` instead (the synthetic
 `E2E_AUTO_CHORD=1` path still expects `local_stop`). Consequence worth knowing: the controller is
-told `local_activity`, not "the owner pressed Stop"; wording only. **Held keys — DONE
+told `local_activity`, not "the owner pressed Stop"; wording only. Left as is: the owner's own
+Ctrl/Alt/Shift *are* local input, and holding them back to wait for F12 would delay local
+priority (a core safety rule) for the sake of a label. A controller's UI should read
+`local_activity` as "the owner took back control". (A stop from the Shiksha page now reads
+`user_stopped`; see `evidence/group-e2e.md`.) **Held keys — DONE
 2026-12-09** (`E2E_SCENARIOS=held`): the controller holds Right Shift by injection (confirmed down
 with `GetAsyncKeyState`), the person presses the chord with *Left* Shift, and Right Shift is
 released afterwards (ALL PASS, 6/6), so the release came from the companion, not the person's own
@@ -298,7 +302,23 @@ meaningfully refuse.
   Possible fix: raise a UI Automation notification (or a polite live-region
   change) when the indicator opens, and when its text changes (the
   administrator-window warning, "control ended"), without taking focus.
-  Not built.
+  **Tried 2026-12-09, did not work; reverted.** Two attempts, each heard by
+  the person with Narrator on:
+  1. The label was marked an assertive live region (`IAccPropServices::SetHwndProp`,
+     `LiveSetting_Property_GUID`), and `EVENT_OBJECT_LIVEREGIONCHANGED` was raised
+     on show and on every text change.
+  2. Added `UiaRaiseNotificationEvent` (via `UiaHostProviderFromHwnd`) with the
+     indicator's text, 500 ms after show.
+
+  Windows accepted every call (all HRESULTs succeeded, nothing logged), and
+  Narrator said nothing either time. The likely reason: Narrator does not
+  speak these from a non-foreground `WS_EX_NOACTIVATE` tool window. The only
+  sure way, taking focus, is ruled out by design. Not kept: about 170 lines
+  of raw COM that proved nothing.
+  What remains: the consent dialog (fully read) states the Stop chord before
+  any control begins, and the indicator reads by hover. Options if this must be
+  closed: try NVDA (it may differ); or play a short system sound when control
+  starts and ends (audible to everyone, needs no focus).
 - **Not run:** display scaling. The person skipped it. The windows were only
   ever seen at this machine's 125% (120 DPI), where they lay out correctly.
   Note: the code sizes from `GetDpiForSystem`, which changes only after a

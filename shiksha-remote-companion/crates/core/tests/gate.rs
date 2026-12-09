@@ -1094,6 +1094,7 @@ fn every_transport_interruption_clears_authority_and_nothing_resumes() {
         TransportEvent::Reconnected,
         TransportEvent::Resumed,
         TransportEvent::ServerInactive,
+        TransportEvent::ServerUserStopped,
         TransportEvent::ServerPaused,
     ] {
         let mut r = Rig::open_all();
@@ -1232,6 +1233,14 @@ fn a_failing_adapter_ends_the_grant() {
     let out = r.send(key("KeyA", true));
     assert_eq!(stopped(&out), Some("adapter_failure"));
     assert_eq!(r.co.last_stop(), Some(StopReason::AdapterFailure));
+}
+
+#[test]
+fn a_person_stopping_it_from_shiksha_is_reported_as_that() {
+    let mut r = Rig::open_all();
+    let out = r.co.on_transport(TransportEvent::ServerUserStopped);
+    assert_eq!(stopped(&out), Some("user_stopped"));
+    assert!(!r.co.is_controlled());
 }
 
 #[test]

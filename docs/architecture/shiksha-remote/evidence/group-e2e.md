@@ -258,7 +258,20 @@ re-attributed — the SDK does not say who sent them), and holding `ready`
 * **The controller is told `stale_lease`, not "the owner stopped it".** On an
   owner terminate the companion learns of it from the refused lease, so the
   controller's `stopped` reason is `stale_lease`. Pre-existing; affects only
-  the wording the controller sees.
+  the wording the controller sees. **Changed 2026-12-09:** when a lease renewal
+  is refused for good, the companion asks the server why (`GET grants/{id}/`).
+  If the grant ended with reason `user_stop`, the controller is told the new
+  `user_stopped` (core `StopReason::UserStopped`, from
+  `TransportEvent::ServerUserStopped`). A pause is still a pause. Anything
+  else, or no answer, stays `server_inactive`. The server cannot say *which*
+  person stopped it (`ended_by` is only user/device/system), so the code says
+  "a person stopped it", not "the owner". A `stale_lease` that wins the race
+  (the lease runs out before the refused renewal comes back) still reads
+  `stale_lease`. Tests: runtime 3, gate 1. The e2e owner rounds now expect
+  `user_stopped`. **Live on Windows 2026-12-09** (`E2E_SCENARIOS=owner`): the
+  owner's browser terminated the grant and the controller was told
+  `user_stopped` 1.00 s later. The cursor did not follow and the share
+  survived. ALL PASS (4/4).
 * **One unexplained `binding_lapsed` (host) at activation**, in the run
   immediately after an `api_outage` run; the immediate re-run passed and it did
   not recur in the sweep. Recorded rather than guessed at.

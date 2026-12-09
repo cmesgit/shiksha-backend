@@ -310,11 +310,7 @@ where
 }
 
 impl Sharing {
-    /// The host binding id and capture generation: what a grant must be activated against.
-    pub fn host_binding_id(&self) -> &str {
-        &self.hb
-    }
-
+    /// The capture generation: what a grant must be activated against.
     pub fn generation(&self) -> u64 {
         self.generation
     }

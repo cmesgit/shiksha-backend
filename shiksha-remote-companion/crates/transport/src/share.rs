@@ -35,6 +35,8 @@ pub fn server_reason(r: StopReason) -> &'static str {
         // not a lost link: `user_stop` lands in `revoked`, where `disconnected` would say
         // `failed` and tell the owner's page something broke.
         StopReason::OwnerPaused => "user_stop",
+        // The server already ended it as a person's stop; say the same.
+        StopReason::UserStopped => "user_stop",
         // The owner, or this machine, ended it.
         StopReason::LocalStop
         | StopReason::LocalActivity
@@ -320,7 +322,8 @@ mod tests {
         use StopReason::*;
         let all = [
             LocalStop, StaleLease, ActivationExpired, HeartbeatTimeout, SequenceGap, QueueOverflow, RateExceeded,
-            Disconnected, SidChanged, CaptureChanged, SessionLocked, ServerInactive, OwnerPaused, ControllerReset,
+            Disconnected, SidChanged, CaptureChanged, SessionLocked, ServerInactive, UserStopped, OwnerPaused,
+            ControllerReset,
             UnsupportedKey,
             StaleInput, AdapterFailure, ElevatedWindow, ProtocolViolation, AccountChanged, LocalActivity,
             EmergencyStopLost,

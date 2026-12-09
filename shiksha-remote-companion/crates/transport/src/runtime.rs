@@ -377,12 +377,10 @@ impl<H: Http, A: InputAdapter, C: MonotonicClock, E: Entropy> LeaseWorker<H, A, 
             LeaseCallResult::Lease(jwt_str) => self.apply(&jwt_str),
             LeaseCallResult::TokenRejected => lock_creds(&self.creds).on_access_rejected(),
             LeaseCallResult::AuthorityGone(code) => {
-                // `not_active` is what a *paused* grant answers too. Ask the server which it
-                // is, so an owner's pause is not reported as a lost connection. Any doubt
-                // (no answer, another state) keeps the old, safe reading: authority is gone.
-                let paused = code == "not_active"
-                    && matches!(self.api.get_grant(&token, &grant_id), Ok(g) if g.state == "paused");
-                let event = if paused { TransportEvent::ServerPaused } else { TransportEvent::ServerInactive };
+                // Ask the server why, so an owner's pause or a person's stop is not reported to
+                // the controller as a lost connection. Either way authority is already gone.
+                let grant = self.api.get_grant(&token, &grant_id).ok();
+                let event = authority_gone_event(&code, grant.as_ref());
                 let fx = lock_driver(&self.driver).handle(NetEvent::Transport(event));
                 self.grant_id = None;
                 self.sink.emit(fx);
@@ -571,6 +569,22 @@ where
 }
 
 /// A short, secret-free description of a failed call, for the log.
+/// What to tell the core when the server refuses a lease renewal for good. Every answer
+/// closes the gate; this only picks the reason the controller is told.
+///
+/// * `not_active` and a grant now `paused`: the owner paused it (a pause is held, not ended).
+/// * a grant ended with reason `user_stop`: a person stopped it from Shiksha.
+/// * anything else, or no answer: the server says authority is gone (`server_inactive`).
+fn authority_gone_event(code: &str, grant: Option<&crate::device_api::GrantView>) -> TransportEvent {
+    match grant {
+        Some(g) if code == "not_active" && g.state == "paused" => TransportEvent::ServerPaused,
+        Some(g) if g.state != "paused" && g.reason.as_deref() == Some("user_stop") => {
+            TransportEvent::ServerUserStopped
+        }
+        _ => TransportEvent::ServerInactive,
+    }
+}
+
 fn describe(e: &ApiError) -> String {
     match e {
         ApiError::Server { status, code, .. } => format!("server {status} {code}"),
@@ -583,5 +597,49 @@ pub fn error_code(e: &ApiError) -> Option<&str> {
     match e {
         ApiError::Server { code, .. } => Some(code.as_str()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod authority_gone_tests {
+    use super::*;
+    use crate::device_api::GrantView;
+
+    fn grant(state: &str, reason: Option<&str>) -> GrantView {
+        GrantView {
+            id: "g".into(),
+            version: 3,
+            state: state.into(),
+            reason: reason.map(str::to_owned),
+            controller_name: "c".into(),
+            device_name: "d".into(),
+            capabilities: vec![],
+            request_expires_at: None,
+            capture_generation: None,
+            consent_nonce: None,
+            policy: None,
+        }
+    }
+
+    #[test]
+    fn a_pause_is_reported_as_a_pause() {
+        let g = grant("paused", Some("user_stop"));
+        assert_eq!(authority_gone_event("not_active", Some(&g)), TransportEvent::ServerPaused);
+    }
+
+    #[test]
+    fn a_person_stopping_it_is_reported_as_that() {
+        let g = grant("revoked", Some("user_stop"));
+        assert_eq!(authority_gone_event("not_active", Some(&g)), TransportEvent::ServerUserStopped);
+        assert_eq!(authority_gone_event("grant_ended", Some(&g)), TransportEvent::ServerUserStopped);
+    }
+
+    #[test]
+    fn anything_else_or_no_answer_is_server_inactive() {
+        let g = grant("failed", Some("disconnected"));
+        assert_eq!(authority_gone_event("not_active", Some(&g)), TransportEvent::ServerInactive);
+        assert_eq!(authority_gone_event("not_active", None), TransportEvent::ServerInactive);
+        // A paused grant reached by another code is not guessed at.
+        assert_eq!(authority_gone_event("expired", Some(&grant("paused", None))), TransportEvent::ServerInactive);
     }
 }

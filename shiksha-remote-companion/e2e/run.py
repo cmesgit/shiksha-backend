@@ -541,7 +541,7 @@ async def main():
           await wait_until("the app reports stopped", lambda: status["stopped"] is not None, 60 if how in ("chord", "held") else 10)
           took = (time.time() - t_end) if t_end else None
           log(f"[{how}] STOPPED reason={status['stopped']}" + (f" after {took:.2f}s" if took else ""))
-        want = {"owner": "server_inactive", "keys": "server_inactive", "refusals": "server_inactive", "nocap": "server_inactive", "silent": "heartbeat_timeout", "chord": "local_stop", "held": "local_stop", "reconnect": "disconnected", "api_outage": "stale_lease", "admin": "elevated_window"}[how]
+        want = {"owner": "user_stopped", "keys": "user_stopped", "refusals": "user_stopped", "nocap": "user_stopped", "silent": "heartbeat_timeout", "chord": "local_stop", "held": "local_stop", "reconnect": "disconnected", "api_outage": "stale_lease", "admin": "elevated_window"}[how]
         if how in ("reconnect", "api_outage", "admin"):
             pass
         elif how == "held":

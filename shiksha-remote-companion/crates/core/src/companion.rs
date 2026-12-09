@@ -203,6 +203,10 @@ pub enum TransportEvent {
     /// A server notice that the grant is no longer active. Not authority to
     /// open anything, only to close.
     ServerInactive,
+    /// The server says a person ended the grant from Shiksha (`user_stop`: the owner, or the
+    /// controller themselves). Closes exactly like `ServerInactive`; reported as what it was,
+    /// so the controller is not told the connection failed. Not authority to open anything.
+    ServerUserStopped,
     /// The server says the owner *paused* the grant from their browser. The companion
     /// has no resume (a pause ends the epoch, see the module note), so this closes the
     /// grant exactly like a stop, but it is reported as what it was, an owner action,
@@ -233,6 +237,8 @@ pub enum StopReason {
     CaptureChanged,
     SessionLocked,
     ServerInactive,
+    /// A person ended it from Shiksha (the server's `user_stop`).
+    UserStopped,
     /// The owner paused from the browser; there is no resume, so control ends.
     OwnerPaused,
     ControllerReset,
@@ -264,6 +270,7 @@ impl StopReason {
             StopReason::CaptureChanged => "capture_changed",
             StopReason::SessionLocked => "session_locked",
             StopReason::ServerInactive => "server_inactive",
+            StopReason::UserStopped => "user_stopped",
             StopReason::OwnerPaused => "owner_paused",
             StopReason::ControllerReset => "reset",
             StopReason::UnsupportedKey => "unsupported_key",
@@ -797,6 +804,7 @@ impl<A: InputAdapter, C: MonotonicClock, E: Entropy> Companion<A, C, E> {
             | TransportEvent::Reconnected
             | TransportEvent::Resumed => self.end(StopReason::Disconnected),
             TransportEvent::ServerInactive => self.end(StopReason::ServerInactive),
+            TransportEvent::ServerUserStopped => self.end(StopReason::UserStopped),
             TransportEvent::ServerPaused => self.hold_pause(),
             // The owner touching their own mouse while a pause is held is how they answer the
             // resume dialog, so it must not discard the hold. With nothing running there is

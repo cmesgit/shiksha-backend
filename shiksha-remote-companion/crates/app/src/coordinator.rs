@@ -83,8 +83,6 @@ pub struct Coordinator {
     pub disabled: Arc<AtomicBool>,
     /// The server's pinned signing keys. `None`: share, but never accept control.
     pub trust: Option<Arc<TrustRoot>>,
-    pub api_base: String,
-    pub allow_insecure: bool,
 }
 
 pub fn spawn(c: Coordinator) -> Result<JoinHandle<()>, String> {

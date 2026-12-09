@@ -131,6 +131,7 @@ mod tests {
             id: "g1".into(),
             version: 4,
             state: "approved".into(),
+            reason: None,
             controller_name: "Asha Rao".into(),
             device_name: "Front desk PC".into(),
             capabilities: vec!["pointer.move".into(), "keyboard.physical".into()],

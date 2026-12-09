@@ -498,8 +498,6 @@ fn run() -> Result<(), String> {
                 revoke: revoke_tx.clone(),
                 make_api: Arc::new(move |timeout| make_api(&base, &sec, https_only, timeout)),
                 trust: trust.clone(),
-                api_base: args.api_base.clone(),
-                allow_insecure: args.dev_http,
                 sharing_flag: sharing_flag.clone(),
                 disabled: disabled.clone(),
             })?;
