@@ -147,3 +147,71 @@ class ReconnectNeedsAFreshRequestTests(GrantRouteBase):
         self.assertIsNotNone(binding_store.get(self.controller_binding))
         self.grant.refresh_from_db()
         self.assertEqual(self.grant.status, grant_svc.REQUESTED)
+
+
+class CompanionCrashEndsItsGrantsTests(GrantRouteBase):
+    """RC-016's `crash` round: a companion SIGKILLed mid-grant left the grant
+    `active` on the server until its 10-minute hard expiry — the owner's page
+    still said "being controlled" and the device's live-grant slot stayed
+    taken. LiveKit's signed `participant_left` for the companion now ends it,
+    as `remote-control-protocol.md` §states requires (crash -> `failed`).
+
+    🔴 `captureOnCommitCallbacks(execute=True)`: the cascade runs on commit, and
+    without it the callback never runs and these would pass having exercised
+    nothing (CLAUDE.md, session recording rule 7).
+    """
+
+    def _approve(self):
+        grant_svc.decide(self.grant.public_id,
+                         principal=Principal(user=self.student2, auth_sid="sess-2",
+                                             context="learner", profile_id="p1"),
+                         allow=True, capabilities=["pointer.move"],
+                         expected_version=self.grant.version)
+        self.grant.refresh_from_db()
+        self.assertEqual(self.grant.status, grant_svc.APPROVED)
+
+    def _companion_left(self, identity):
+        from types import SimpleNamespace
+        from livestream import views as lv
+        event = SimpleNamespace(
+            event="participant_left",
+            room=SimpleNamespace(name=self.session.room_name),
+            participant=SimpleNamespace(identity=identity))
+        with self.captureOnCommitCallbacks(execute=True):
+            lv._handle_participant_left(event)
+        self.grant.refresh_from_db()
+
+    def test_the_companion_leaving_fails_its_live_grant(self):
+        self._approve()
+        self._companion_left(f"rcdev_{self.host_binding}")
+        self.assertEqual(self.grant.status, grant_svc.FAILED)
+        self.assertEqual(self.grant.reason, "disconnected")
+
+    def test_another_companion_leaving_touches_nothing(self):
+        """The identity names one share; a different one is not this grant's."""
+        self._approve()
+        self._companion_left(f"rcdev_{uuid.uuid4()}")
+        self.assertEqual(self.grant.status, grant_svc.APPROVED)
+
+    def test_a_malformed_companion_identity_touches_nothing(self):
+        self._approve()
+        self._companion_left(f"rcdev_{self.host_binding}x")
+        self.assertEqual(self.grant.status, grant_svc.APPROVED)
+
+    def test_a_grant_its_own_revoke_already_ended_is_left_as_it_was(self):
+        """The usual order: the companion revokes, then leaves. The leave must
+        not rewrite the recorded reason."""
+        self._approve()
+        grant_svc.terminate(self.grant.public_id, reason="user_stop",
+                            actor_user=self.student2)
+        self.grant.refresh_from_db()
+        before = (self.grant.status, self.grant.reason, self.grant.version)
+        self._companion_left(f"rcdev_{self.host_binding}")
+        self.assertEqual((self.grant.status, self.grant.reason, self.grant.version), before)
+
+    def test_the_companion_is_still_not_an_attendee(self):
+        """The existing exclusion is unchanged: no attendance row appears."""
+        from sessions_app.models import GroupSessionAttendanceInterval
+        self._companion_left(f"rcdev_{self.host_binding}")
+        self.assertFalse(GroupSessionAttendanceInterval.objects.filter(
+            session=self.session).exists())

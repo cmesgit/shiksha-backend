@@ -1331,6 +1331,43 @@ def _is_companion_participant(event):
     return True
 
 
+def _end_grants_of_departed_companion(event):
+    """A companion left the room: every live grant on its share is over.
+
+    🔴 Found by RC-016's `crash` round: a companion killed mid-grant left the
+    grant `active` on the server until its 10-minute hard expiry, because the
+    only thing that ever ended it was the companion's own revoke. The owner's
+    page kept saying "someone is controlling this computer", and the device's
+    one live-grant slot stayed taken. ``remote-control-protocol.md`` §states
+    already says a crash takes approved/active/paused grants to ``failed``;
+    this LiveKit-signed ``participant_left`` is the server's evidence of it.
+
+    Safe in the direction that matters: it can only END authority, never give
+    any. The identity names exactly one host binding (``rcdev_<id>``), so it
+    touches no other share. A grant already ended by its own revoke is
+    terminal and is skipped.
+
+    On commit, not inline: ``terminate_for_binding`` must not run inside an
+    outer atomic (its expiry sweep commits on its own), and this handler is one.
+    """
+    from sessions_app.collaboration import companion_tokens
+
+    identity = str(getattr(getattr(event, "participant", None), "identity", ""))
+    if not companion_tokens.well_formed_companion(identity):
+        return
+    host_binding_id = companion_tokens.host_binding_id_from_identity(identity)
+
+    def _end():
+        from sessions_app.collaboration import grants
+        try:
+            grants.terminate_for_binding(host_binding_id, reason="disconnected")
+        except Exception:  # noqa: BLE001 — a webhook must not fail over this
+            logger.warning("could not end grants of departed companion %s",
+                           host_binding_id, exc_info=True)
+
+    transaction.on_commit(_end)
+
+
 @transaction.atomic
 def _handle_participant_join(event):
     room_name = _event_room_name(event)
@@ -1453,6 +1490,7 @@ def _handle_participant_left(event):
     # for an interval that was never opened — and for whichever user the
     # legacy parse invented from the identity.
     if _is_companion_participant(event):
+        _end_grants_of_departed_companion(event)
         return
     # Locked: participant_joined and participant_left arrive concurrently and
     # both mutate the session row. Without this, a read here can be flushed
