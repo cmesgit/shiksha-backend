@@ -586,3 +586,38 @@ fn debug_output_never_shows_secrets() {
     let s = format!("{p:?}");
     assert!(!s.contains("ACCESS") && !s.contains("REFRESH"));
 }
+
+// ── check_base: a wrong --api-base is caught before any refresh is spent ──
+
+#[test]
+fn the_real_api_answers_the_probe_with_json() {
+    let http = FakeHttp::default();
+    http.push(status(405, r#"{"detail":"Method \"GET\" not allowed."}"#));
+    let mut api = new_api(http.clone());
+    assert_eq!(api.check_base(), shiksha_companion_transport::device_api::BaseCheck::Ok);
+    let sent = http.sent();
+    assert_eq!((sent[0].method, sent[0].url.as_str()), ("GET", "https://api.example.test/api/sessions/collaboration/v1/device-token/"));
+    assert!(sent[0].body.is_none(), "the probe sends nothing");
+    assert!(sent[0].headers.iter().all(|(k, _)| k != "Authorization" && k != "DPoP"), "and no credential");
+}
+
+#[test]
+fn a_page_that_is_not_ours_is_a_wrong_base() {
+    use shiksha_companion_transport::device_api::BaseCheck;
+    for (code, body) in [(404, "<!doctype html><h1>Not Found</h1>"), (200, "<html>landing page</html>")] {
+        let http = FakeHttp::default();
+        http.push(status(code, body));
+        assert_eq!(new_api(http).check_base(), BaseCheck::NotThisApi { status: code });
+    }
+}
+
+#[test]
+fn an_outage_is_not_a_verdict_on_the_url() {
+    use shiksha_companion_transport::device_api::BaseCheck;
+    let http = FakeHttp::default();
+    http.push(status(502, "<html>Bad Gateway</html>"));
+    http.push(Err(HttpError::NotSent("connection refused".into())));
+    let mut api = new_api(http);
+    assert!(matches!(api.check_base(), BaseCheck::Unreachable(_)));
+    assert!(matches!(api.check_base(), BaseCheck::Unreachable(_)));
+}

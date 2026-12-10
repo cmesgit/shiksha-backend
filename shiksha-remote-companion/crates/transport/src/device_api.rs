@@ -92,7 +92,53 @@ fn uint(v: &Value, k: &'static str) -> Result<u64, ApiError> {
     v.get(k).and_then(Value::as_u64).ok_or(ApiError::BadBody(k))
 }
 
+/// What the configured API base turned out to be. See [`DeviceApi::check_base`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BaseCheck {
+    /// The collaboration API answered.
+    Ok,
+    /// Something answered, and it is not this API: a wrong `--api-base`.
+    NotThisApi { status: u16 },
+    /// Nothing usable came back (down, unreachable, a proxy error). Not a verdict on the URL.
+    Unreachable(String),
+}
+
 impl<H: Http> DeviceApi<H> {
+    /// Check that the base URL reaches the collaboration API, before any refresh is sent.
+    ///
+    /// 🔴 Why: a refresh is one-time. One sent to a wrong URL comes back as an HTML 404, which
+    /// cannot be told apart from a lost reply, so it counts as ambiguous, and twice is enough to
+    /// discard the pairing (seen 2026-12-09: a base without `/api/sessions/collaboration/v1`).
+    /// This asks first, with a GET on `device-token/`: that route takes only POST, so the real
+    /// API answers 405 with a JSON body and changes nothing, whatever its feature flags say.
+    pub fn check_base(&mut self) -> BaseCheck {
+        let url = match htu_for(&self.cfg.canonical_base, "device-token/") {
+            Ok(u) => u,
+            Err(_) => return BaseCheck::NotThisApi { status: 0 },
+        };
+        let req = HttpRequest {
+            method: "GET",
+            url,
+            headers: vec![("Accept".to_string(), "application/json".to_string())],
+            body: None,
+        };
+        match self.http.send(&req) {
+            Err(e) => BaseCheck::Unreachable(format!("{e:?}")),
+            Ok(r) => {
+                let json = serde_json::from_slice::<Value>(&r.body).map(|v| v.is_object()).unwrap_or(false);
+                if json {
+                    BaseCheck::Ok
+                } else if r.status == 404 || (200..300).contains(&r.status) {
+                    // A page that is not ours, or no such path: the URL is wrong.
+                    BaseCheck::NotThisApi { status: r.status }
+                } else {
+                    // A 5xx or a proxy's error page says nothing about the URL.
+                    BaseCheck::Unreachable(format!("HTTP {}", r.status))
+                }
+            }
+        }
+    }
+
     pub fn new(cfg: ApiConfig, http: H, proofs: Proofs, wall: Box<dyn Fn() -> i64 + Send>) -> Self {
         Self { cfg, http, proofs, wall }
     }

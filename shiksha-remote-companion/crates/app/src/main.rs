@@ -60,7 +60,7 @@ use shiksha_companion_platform_windows::watchdog::HelperHealth;
 #[cfg(windows)]
 use shiksha_companion_platform_windows::watchdog::{GuardedAdapter, PipeHoldSink};
 use shiksha_companion_platform_windows::provenance::PhysicalState;
-use shiksha_companion_transport::device_api::{ApiConfig, DeviceApi, Proofs};
+use shiksha_companion_transport::device_api::{ApiConfig, BaseCheck, DeviceApi, Proofs};
 use shiksha_companion_transport::entropy::OsEntropy;
 use shiksha_companion_transport::http::ReqwestHttp;
 use shiksha_companion_transport::keys::{load_or_create, P256Key, Sha256Hasher};
@@ -329,6 +329,20 @@ fn run() -> Result<(), String> {
         (Some(d), Some(r)) => (d, r),
         _ => return Err("this computer is not paired; run with --pair".into()),
     };
+    // Before anything can spend the refresh token, make sure the base URL is this API.
+    match make_api(&args.api_base, &secret, https_only, DEVICE_HTTP_TIMEOUT)?.check_base() {
+        BaseCheck::Ok => {}
+        BaseCheck::NotThisApi { status } => {
+            return Err(format!(
+                "{} is not the Shiksha collaboration API (it answered HTTP {status}). Check --api-base: it should end in /api/sessions/collaboration/v1. Nothing was sent and this computer is still paired.",
+                args.api_base
+            ))
+        }
+        BaseCheck::Unreachable(why) => {
+            eprintln!("Shiksha is not reachable yet ({why}); starting anyway and retrying.")
+        }
+    }
+
     // A marker means the previous run died mid-refresh: the outcome is unknown.
     let in_flight = store.get(REFRESH_INFLIGHT_NAME).map_err(|e| e.0.to_string())?.is_some();
     let own_device_id = device_id.clone();

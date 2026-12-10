@@ -148,6 +148,23 @@ indistinguishable from a lost reply, and the cost is a re-pair:
 A startup check that the base URL answers the collaboration API (for example a GET that must
 return JSON) before the first refresh would turn this into a clear error.
 
+**Fixed 2026-12-10** with `DeviceApi::check_base`, called in `main.rs` before the refresh token
+can be spent.
+- **The probe:** a `GET` on `device-token/`, a POST-only route, with no body and no credential.
+  The real API answers 405 with JSON whatever its feature flags say, and nothing changes on the
+  server.
+- **A page that is not ours** (an HTML 404 or 2xx) stops the app with a clear message: *"… is
+  not the Shiksha collaboration API (it answered HTTP 404). Check --api-base: it should end in
+  /api/sessions/collaboration/v1. Nothing was sent and this computer is still paired."*
+- **An outage** (no reply, a 5xx, a proxy page) is not a verdict on the URL. The app starts and
+  retries as before.
+- **Tests:** 3 in `transport/tests/device_api.rs`; workspace 478 passed.
+- **Live, against the e2e backend:**
+  - With the base missing its path, the app exited with that message after one
+    `GET /device-token/` (404), and the saved pairing was untouched.
+  - With the right base, it went `GET …/device-token/` 405 → `POST …/device-token/` 200 →
+    heartbeats 200, so the same pairing still worked.
+
 ## 4. Decisions taken in this session
 
 - **T22: label the room title as the host's.**
