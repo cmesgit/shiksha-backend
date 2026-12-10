@@ -433,6 +433,94 @@ class ExpiryTest(VerificationTestCase):
                 document=doc, state=InviteState.OPEN).exists())
 
 
+class MissedInvitesInARowTest(VerificationTestCase):
+    """The pause setting says "missed invites in a row". The counter used to
+    only go up (and drop back only on the admin's Resume), so misses months
+    apart added up and a reliable reviewer was paused anyway."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings.missed_invites_before_pause = 2
+        self.settings.save()
+
+    def _invite(self, reviewer, doc, expired=False):
+        delta = timezone.timedelta(days=-1 if expired else 5)
+        return VerificationInvite.objects.create(
+            document=doc, version=doc.verification_version, reviewer=reviewer,
+            subject="Physics", state=InviteState.OPEN,
+            expires_at=timezone.now() + delta)
+
+    def _spec(self, reviewer):
+        return SubjectSpecialization.objects.get(user=reviewer, subject="Physics")
+
+    def _miss_one(self, reviewer, n):
+        self._invite(reviewer, self._set("Physics", title=f"Missed {n}",
+                                         owner=_user(f"miss_owner{n}")),
+                     expired=True)
+        v.expire_stale_invites()
+
+    def test_answering_an_invite_resets_the_run(self):
+        reviewer = _specialist("row1", "Physics")
+        self._miss_one(reviewer, 1)
+        self.assertEqual(self._spec(reviewer).missed_invites, 1)
+
+        doc = self._set("Physics", title="Answered", owner=_user("row1_owner"))
+        self._invite(reviewer, doc)
+        v.record_review(reviewer, doc, matches_tags=True,
+                        content_accurate=True, files_complete=True)
+        self.assertEqual(self._spec(reviewer).missed_invites, 0)
+
+        # One more miss is the start of a new run, not the second in a row.
+        self._miss_one(reviewer, 2)
+        spec = self._spec(reviewer)
+        self.assertEqual(spec.missed_invites, 1)
+        self.assertFalse(spec.is_paused)
+
+    def test_two_misses_in_a_row_still_pause(self):
+        reviewer = _specialist("row2", "Physics")
+        self._miss_one(reviewer, 1)
+        self._miss_one(reviewer, 2)
+        self.assertTrue(self._spec(reviewer).is_paused)
+
+    def test_an_open_queue_review_does_not_reset_the_run(self):
+        """No invite was answered, so nothing says they respond to invites."""
+        reviewer = _specialist("row3", "Physics")
+        self._miss_one(reviewer, 1)
+        doc = self._set("Physics", title="From the queue",
+                        owner=_user("row3_owner"))
+        v.record_review(reviewer, doc, matches_tags=True,
+                        content_accurate=True, files_complete=True)
+        self.assertEqual(self._spec(reviewer).missed_invites, 1)
+
+    def test_answering_does_not_lift_an_existing_pause(self):
+        """Lifting a pause is the admin's Resume, not a side effect."""
+        reviewer = _specialist("row4", "Physics")
+        self._miss_one(reviewer, 1)
+        self._miss_one(reviewer, 2)
+        doc = self._set("Physics", title="After pause",
+                        owner=_user("row4_owner"))
+        self._invite(reviewer, doc)
+        v.record_review(reviewer, doc, matches_tags=True,
+                        content_accurate=True, files_complete=True)
+        spec = self._spec(reviewer)
+        self.assertEqual(spec.missed_invites, 0)
+        self.assertTrue(spec.is_paused)
+
+    def test_only_the_invited_subject_is_reset(self):
+        """The count is kept per subject."""
+        reviewer = _specialist("row5", "Physics", "Chemistry")
+        SubjectSpecialization.objects.filter(user=reviewer).update(
+            missed_invites=1)
+        doc = self._set("Physics", title="Physics only",
+                        owner=_user("row5_owner"))
+        self._invite(reviewer, doc)
+        v.record_review(reviewer, doc, matches_tags=True,
+                        content_accurate=True, files_complete=True)
+        self.assertEqual(self._spec(reviewer).missed_invites, 0)
+        self.assertEqual(SubjectSpecialization.objects.get(
+            user=reviewer, subject="Chemistry").missed_invites, 1)
+
+
 class EarningSpecializationTest(VerificationTestCase):
     def _verify(self, owner, subject, title):
         doc = self._set(subject, owner=owner, title=title)

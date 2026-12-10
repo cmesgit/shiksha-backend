@@ -548,6 +548,15 @@ class AdminAttentionActionView(_VerificationAdminView):
             # by the next recount — the set would go straight back to hidden.
             # Bumping the version is the honest way to say "look at it again".
             v.bump_version(doc)
+            # The new version needs reviewers. bump_version superseded the old
+            # invites, and the hourly sweep only tops up sets that have EXPIRED
+            # invites, so without this a restored set was never invited again.
+            # It waited until someone found it in the open queue or an admin
+            # assigned someone by hand. Same call the upload and new-version
+            # paths make; it is a no-op unless the policy is automatic.
+            from .verification_signals import invite_for
+            doc.refresh_from_db()
+            invite_for(doc)
             return Response({"ok": True, "status": VerificationStatus.UNVERIFIED})
 
         if action == "remove":
