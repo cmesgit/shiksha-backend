@@ -230,9 +230,67 @@ can be spent.
 
 ## 5. Not covered
 
-- **Keyboard and clicks from a real browser.** Only `pointer.move` was exercised; the grant
-  offered more.
+- **Clicks from a real browser**, aimed at a known target. On 10 Dec a click was sent and
+  the cursor was in the right place, but it hit the wrong window (§6), so whether it
+  registered as a click is unproven.
 - **Audio** (the microphone is blocked in the built-in browser).
 - **The other role pairings** (student → student, teacher → teacher) in real browsers.
 - **The start/stop sounds** during this run. The person did not notice whether the disconnect
   sound played; the sounds were confirmed separately with `manual consent-physical`.
+
+## 6. Second run — 10 Dec 2026: the three fixes, live
+
+**Same stack as §1**, with these differences:
+- **Both people in the built-in browser.** Claude in Chrome was not connected, so both people
+  ran in one browser, kept apart by host: the teacher on `localhost:5174`, and a second student
+  app on `127.0.0.1:5175` (`VITE_API_URL=http://127.0.0.1:8100/api`). Cookies belong to a host,
+  so the two never shared a sign-in. `settings_e2e._ORIGINS` gained `http://127.0.0.1:5175`.
+- **The session was restarted by rerunning `seed.py`.** The first join hit the session's time
+  limit (`duration_hit_on_join`). `seed.py` only gets or creates rows, so rerunning it restarts
+  the session and leaves the paired device alone. It needs `REPO` and `SEED_OUT` set.
+- **The companion kept its pairing across the restart.** Its new startup check got `GET
+  …/device-token/` 405, then the token refresh got 200.
+
+**What it showed:**
+1. **The request reaches the owner at once (fix in §3.3, `bf2f18fe`).**
+   - The student's "Allow e2e_controller to control your computer?" dialog appeared **208 ms**
+     after the teacher's click. A `MutationObserver` in the student's tab and the click time in
+     the teacher's tab were measured on the same clock.
+   - The server log shows that the push caused it, not a poll. The teacher's `POST /grants/`
+     came at 11:22:09, and the student's tab fetched its snapshot at 11:22:10. That tab's
+     regular polls ran about 7–8 s apart, the last at :06.
+   - The run on 9 Dec took 7.5 s.
+2. **The controller sees the whole screen (fix in §3.2, `shared` `a23c0aa`).** The fix was
+   tried in the real teacher app by adding the same CSS rule to the running page. The app's own
+   copy of the shared code has not been synced yet. In a 787 × 622 pane, the spotlight pane was
+   only 27 px tall:
+   - without the rule, the video was 414 px tall and **6.5 %** of it showed;
+   - with the rule, the video filled the 27 px pane and **99 %** showed, letterboxed.
+3. **The pointer follows the teacher, exactly.** The teacher aimed at (568, 384) on the
+   1536 × 864 desktop through that 48 × 27 px picture, and the real cursor ended at
+   **(568, 384)**.
+4. **Keyboard reaches the computer.** The teacher's keys `s h i k s h a Space 1 2 3`, sent as
+   page key events on the input surface, came out as real typing: **"shiksha 123"** appeared
+   in the foreground window. That was the wrong window (see below), but it proves the whole
+   keyboard path from the browser to the companion to Windows.
+5. **A person's own input ends control, again.** The first grant ended `local_stop` 25 s after
+   it started. The person was answering a question in the Claude app at that moment: the same
+   safeguard as §2.7.
+6. **Stop from the meeting** worked again: "Control was stopped from the meeting."
+
+🔴 **What went wrong in the test, not the product.** The keys and the click were meant for a
+small topmost test window that logs clicks and typing, and they missed it:
+- The window had been moved before control started. The script aimed at the window's starting
+  position instead of reading its position just before the click.
+- The window's own `focus_force` did not hold keyboard focus against Windows' foreground rules.
+- So the click landed on the Claude app, and the keys typed into its message box. The person
+  cleared them. Nothing else was affected.
+
+**Next time:**
+- read the target's position from its own log right before aiming;
+- have the click itself give the target focus, and check the focus before typing;
+- send the click first and type only once the click has been recorded.
+
+**Not proven by this run:** that a click registers as a click on a chosen target, as opposed
+to the cursor simply reaching the right place.
+

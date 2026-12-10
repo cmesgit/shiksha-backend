@@ -39,7 +39,9 @@ BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8000")
 COLLABORATION_CANONICAL_URL = BASE + "/api/sessions/collaboration/v1"
 ORIGIN = "http://localhost:5173"
 # RC-016 in real browsers: the student dashboard on 5173, the teacher dashboard on 5174.
-_ORIGINS = [ORIGIN, "http://localhost:5174"]
+# 127.0.0.1:5175 is a second student app on its own host, so one browser can hold two people
+# (cookies are per host, not per port).
+_ORIGINS = [ORIGIN, "http://localhost:5174", "http://127.0.0.1:5175"]
 COLLABORATION_ALLOWED_ORIGINS = _ORIGINS
 CSRF_TRUSTED_ORIGINS = _ORIGINS
 CORS_ALLOWED_ORIGINS = _ORIGINS
