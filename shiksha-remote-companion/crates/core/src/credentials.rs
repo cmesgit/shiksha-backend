@@ -54,7 +54,11 @@ enum Phase {
     Refreshing { retry: bool },
     AwaitingPersist,
     /// Outcome unknown. `retried` is true once the one allowed retry was spent.
-    Uncertain { since: Mono, retried: bool },
+    /// `retry_at`: when the one allowed retry may go. Stored as a deadline, not as the
+    /// moment the uncertainty began, because `Mono` counts from this process's start:
+    /// "the wait is already over" written as `since = now - wait` floored at 0 and made a
+    /// restarted companion sit offline for the full wait (found 2026-12-10).
+    Uncertain { retry_at: Mono, retried: bool },
     Broken(NeedsPairing),
 }
 
@@ -165,7 +169,7 @@ impl Credentials {
         let phase = if refresh_may_be_in_flight {
             // Treat as if the wait already elapsed: the previous process is dead,
             // so its request is certainly not still running.
-            Phase::Uncertain { since: Mono(now.0.saturating_sub(UNCERTAIN_WAIT_MS)), retried: false }
+            Phase::Uncertain { retry_at: now, retried: false }
         } else {
             Phase::Ready
         };
@@ -228,7 +232,7 @@ impl Credentials {
                 None => true,
                 Some((_, exp)) => now.plus_ms(REFRESH_MARGIN_MS) >= *exp,
             },
-            Phase::Uncertain { since, retried: false } => now.since(*since) >= UNCERTAIN_WAIT_MS,
+            Phase::Uncertain { retry_at, retried: false } => now >= *retry_at,
             _ => false,
         }
     }
@@ -284,7 +288,7 @@ impl Credentials {
                 // Nothing was rotated, so the same token is still good; the
                 // caller should have corrected its clock offset.
                 self.phase = if retry {
-                    Phase::Uncertain { since: Mono(now.0.saturating_sub(UNCERTAIN_WAIT_MS)), retried: true }
+                    Phase::Uncertain { retry_at: now, retried: true }
                 } else {
                     Phase::Ready
                 };
@@ -294,7 +298,7 @@ impl Credentials {
             RefreshOutcome::RateLimited { retry_after_s } => {
                 self.not_before = now.plus_ms(retry_after_s.saturating_mul(1000));
                 self.phase = if retry {
-                    Phase::Uncertain { since: Mono(now.0.saturating_sub(UNCERTAIN_WAIT_MS)), retried: true }
+                    Phase::Uncertain { retry_at: now, retried: true }
                 } else {
                     Phase::Ready
                 };
@@ -305,7 +309,7 @@ impl Credentials {
                 self.phase = if retry {
                     // Never reached the server, so the earlier ambiguous attempt
                     // is still the only one that might have rotated.
-                    Phase::Uncertain { since: Mono(now.0.saturating_sub(UNCERTAIN_WAIT_MS)), retried: false }
+                    Phase::Uncertain { retry_at: now, retried: false }
                 } else {
                     Phase::Ready
                 };
@@ -315,7 +319,7 @@ impl Credentials {
                 if retry {
                     self.broken(NeedsPairing::Uncertain)
                 } else {
-                    self.phase = Phase::Uncertain { since: now, retried: false };
+                    self.phase = Phase::Uncertain { retry_at: now.plus_ms(UNCERTAIN_WAIT_MS), retried: false };
                     Vec::new()
                 }
             }
@@ -564,6 +568,36 @@ mod tests {
         let a = c.begin_refresh(Mono(200_000)).expect("the dead process's request is surely finished");
         let fx = c.on_refresh(&a, RefreshOutcome::Ambiguous, Mono(205_000));
         assert_eq!(fx, vec![Effect::ForgetRefresh], "and only the one retry");
+    }
+
+    // 🔴 `Mono` counts from the process's own start, so a restart reads a few ms here. The
+    // test above restored at 200 s of uptime and could not see that "the wait is already over"
+    // floored at zero and made a restarted companion wait a full minute (found 2026-12-10).
+    #[test]
+    fn a_restart_right_after_a_crash_mid_refresh_retries_at_once() {
+        let mut c = Credentials::restored("dev".into(), "ref0".into(), true, Mono(5));
+        assert!(c.needs_refresh(Mono(5)), "the dead process's request is surely finished");
+        assert!(c.begin_refresh(Mono(5)).is_some());
+    }
+
+    #[test]
+    fn early_in_a_run_an_ambiguous_refresh_still_waits_the_full_minute() {
+        let mut c = paired(0);
+        c.on_access_rejected();
+        let a = c.begin_refresh(Mono(10)).unwrap();
+        c.on_refresh(&a, RefreshOutcome::Ambiguous, Mono(20));
+        assert!(!c.needs_refresh(Mono(20 + UNCERTAIN_WAIT_MS - 1)));
+        assert!(c.needs_refresh(Mono(20 + UNCERTAIN_WAIT_MS)));
+    }
+
+    #[test]
+    fn early_in_a_run_a_retry_that_was_not_sent_backs_off_but_does_not_wait_the_minute() {
+        let mut c = Credentials::restored("dev".into(), "ref0".into(), true, Mono(5));
+        let a = c.begin_refresh(Mono(5)).unwrap();
+        c.on_refresh(&a, RefreshOutcome::NotSent, Mono(10));
+        assert!(c.needs_pairing().is_none());
+        assert!(c.needs_refresh(Mono(10 + NOT_SENT_BACKOFF_MS)), "the retry was not spent");
+        assert!(NOT_SENT_BACKOFF_MS < UNCERTAIN_WAIT_MS);
     }
 
     #[test]

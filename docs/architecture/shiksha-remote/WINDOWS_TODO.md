@@ -390,6 +390,39 @@ real-browser run).
   `$env:CARGO_TARGET_DIR = "D:\t"`, or build from a shorter checkout path.
 - RC-028's release pipeline needs to do one of these. Enabling long paths may not be enough,
   because `cl.exe` has its own limits.
+- **The workaround works (2026-12-10).** With `CARGO_TARGET_DIR=D:\rt`, `cargo build --release -p
+  shiksha-companion` finished in 4 min 39 s with no warnings, giving a 32 MB `shiksha-companion.exe`.
+
+**🔴 The release needs two packages, not one.**
+- `-p shiksha-companion` does not build the watchdog (`crates/watchdog`, package
+  `shiksha-companion-watchdog`). The companion looks for it next to its own `.exe`, and
+  without it control is off: "Input adapter unavailable (no_helper): remote control will not
+  be offered."
+- Build both (`-p shiksha-companion -p shiksha-companion-watchdog`, or `--workspace`) and ship
+  them side by side.
+- Minor: in that state the startup line still says the app "accepts control when the owner
+  asks". It should say control is off.
+
+**Release smoke test (2026-12-10), against the local backend:**
+- With the right `--api-base`: the address check got 405, then the token refresh and heartbeats
+  got 200.
+- With a base missing its path: a clear error and exit 1, with the pairing kept.
+- With the server down: "not reachable yet … starting anyway and retrying".
+
+**🔴 Found and fixed by the smoke test: a restart after a crash mid-refresh sat offline for a
+minute.**
+- **What happened:** the process was killed while a refresh was outstanding, which left
+  `refresh-inflight-v1`. On the next start, `Credentials::restored` was meant to treat the
+  60 s uncertainty wait as already over. It wrote that as `since = now - 60 s`, but `Mono`
+  counts from the process's own start, so at startup that floored to 0. The companion sat
+  silent for **60 s** before its one retry. A retry that could not reach the server early in a
+  run had the same delay.
+- **The existing test missed it** because it restored at 200 s of uptime.
+- **The fix:** `Phase::Uncertain` now stores `retry_at`, a deadline. "Now" means retry at
+  once, and "now + 60 s" means a fresh ambiguous refresh still waits the full minute.
+- **Tests:** 3 new tests at a few ms of uptime; workspace 481 passed.
+- **Live:** with a stale marker in the real store, the fixed release build refreshed within a
+  second of starting (`POST /device-token/` 200), cleared the marker, and kept the pairing.
 
 ### 1.8 RC-028 — shipping
 
