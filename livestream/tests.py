@@ -571,6 +571,13 @@ class CourseSessionConsumerAuthTests(TransactionTestCase):
         Enrollment.objects.create(
             user=self.student, course=self.course, status=Enrollment.STATUS_ACTIVE
         )
+        # An ACTIVE enrolment alone no longer admits: it lags a lapsed
+        # subscription until the nightly sweep (tests_lapsed_subscription).
+        now = timezone.now()
+        Subscription.objects.create(
+            user=self.student, course=self.course, status=Subscription.STATUS_ACTIVE,
+            starts_at=now - timedelta(days=1), expires_at=now + timedelta(days=30),
+        )
 
     def _connect(self, user):
         async def run():

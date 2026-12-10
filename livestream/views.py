@@ -1094,14 +1094,25 @@ def _learner_may_access_session(learner, session):
       join_live_session it meant a morning-batch learner who knew a session id
       was issued a real LiveKit token for the evening class.
 
+    · ENROLMENT STATUS IS NOT ENTITLEMENT. `Enrollment.status` only flips
+      when the nightly expiry sweep runs, so a learner whose subscription
+      lapsed (or was revoked) kept status/participant access here until then
+      — while join_live_session, which checks the live Subscription, already
+      refused them. Both are required now: the enrolment (revocation, batch)
+      AND a non-expired ACTIVE subscription, scoped to this profile.
+
     NULL batch = course-wide. Mirrors the assignments/materials rule.
     """
-    from enrollments.services import active_batch_id
+    from enrollments.services import active_batch_id, has_active_subscription
 
     if not Enrollment.objects.filter(
         learner_profile=learner, course=session.course,
         status=Enrollment.STATUS_ACTIVE,
     ).exists():
+        return False
+    if not has_active_subscription(
+        user=learner.account, course=session.course, learner_profile=learner,
+    ):
         return False
     if session.batch_id is None:
         return True
