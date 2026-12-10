@@ -26,6 +26,14 @@ out=$here/out/$name
 rm -rf "${out:?}" "$out.zip"; mkdir -p "$out"
 cp "$bin/shiksha-companion.exe" "$bin/shiksha-companion-watchdog.exe" "$out/"
 cp "$here/pilot/Start Shiksha Companion.cmd" "$here/pilot/Pair this computer.cmd" "$out/"
+# The server's control PUBLIC key (manage.py print_control_public_key), if the
+# release machine has one in release/out/ (gitignored). Without it the package
+# shares screens but refuses control.
+if [ -f "$here/out/trust-key.txt" ]; then
+  cp "$here/out/trust-key.txt" "$out/"
+else
+  echo "⚠ no release/out/trust-key.txt: this package will refuse control"
+fi
 
 # Python, not sed/zip/sha256sum: Git Bash's sed drops CRLF, and Windows has no zip.
 python - "$out" "$name" "$here/pilot/README.txt" "$version" <<'EOF'
@@ -37,6 +45,8 @@ text = open(readme, "rb").read().decode("utf-8").replace(CRLF, LF).replace("@VER
 open(os.path.join(out, "README.txt"), "wb").write(text.replace(LF, CRLF).encode("utf-8"))
 files = ["shiksha-companion.exe", "shiksha-companion-watchdog.exe",
          "Start Shiksha Companion.cmd", "Pair this computer.cmd", "README.txt"]
+if os.path.exists(os.path.join(out, "trust-key.txt")):
+    files.append("trust-key.txt")
 with open(os.path.join(out, "SHA256SUMS.txt"), "wb") as f:
     for n in files:
         h = hashlib.sha256(open(os.path.join(out, n), "rb").read()).hexdigest()
