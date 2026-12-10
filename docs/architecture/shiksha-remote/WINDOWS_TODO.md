@@ -375,6 +375,21 @@ real-browser run).
   - a lower-end machine;
   - whether the cursor appears in the captured video.
 - Rerun with `E2E_SCENARIOS=soak E2E_SOAK_MIN=40`.
+- **Skipped for now (2026-12-10)** at the person's request. The partial run above is the only CPU
+  and memory data.
+
+**🔴 Release build fails from this checkout (found 2026-12-10, preparing a release soak).**
+- `cargo build --release -p shiksha-companion` stops in `webrtc-sys 0.3.55` with 40 ×
+  `fatal error C1083: Cannot open include file: 'absl/strings/internal/str_format/constexpr_parser.h'`.
+- The header is there. Its full path under `target\release\build\scratch\…\win-x64-release\include\third_party\abseil-cpp\…`
+  is **260 characters**, one past Windows' `MAX_PATH`, and long paths are off on this machine
+  (`LongPathsEnabled = 0`).
+- The debug path is 258 characters ("debug" is two shorter than "release"), which is why debug
+  builds work.
+- **Workaround, not yet tried:** build with a short target folder, for example
+  `$env:CARGO_TARGET_DIR = "D:\t"`, or build from a shorter checkout path.
+- RC-028's release pipeline needs to do one of these. Enabling long paths may not be enough,
+  because `cl.exe` has its own limits.
 
 ### 1.8 RC-028 — shipping
 
