@@ -433,6 +433,39 @@ class AdminApiTest(VerificationApiTestCase):
         self.assertEqual(doc.verification_status, VerificationStatus.UNVERIFIED)
         self.assertEqual(v.change_request_count(doc), 0)
 
+    def test_restoring_a_hidden_set_invites_reviewers_for_the_new_version(self):
+        """Restore starts a new version, which supersedes the old invites. The
+        hourly sweep only tops up sets with EXPIRED invites, so before this a
+        restored set was never invited again."""
+        doc = self._set("Physics")
+        for i in range(2):
+            v.record_review(
+                self._specialist(f"admreinv{i}", "Physics"), doc,
+                matches_tags=False, content_accurate=True,
+                files_complete=True, note="No.")
+            doc.refresh_from_db()
+        fresh = self._specialist("admreinv_fresh", "Physics")
+        _client(self.admin).post(
+            f"{BASE}/admin/attention/{doc.id}/restore/", {}, format="json")
+        doc.refresh_from_db()
+        self.assertTrue(VerificationInvite.objects.filter(
+            document=doc, version=doc.verification_version,
+            reviewer=fresh, state=InviteState.OPEN).exists())
+
+    def test_restoring_under_admin_assigns_sends_no_invites(self):
+        """invite_for is a no-op unless the policy is automatic."""
+        self.vsettings.reviewer_selection = "admin_assigns"
+        self.vsettings.save()
+        doc = self._set("Physics")
+        doc.verification_status = VerificationStatus.HIDDEN
+        doc.save(update_fields=["verification_status"])
+        self._specialist("admreinv_manual", "Physics")
+        _client(self.admin).post(
+            f"{BASE}/admin/attention/{doc.id}/restore/", {}, format="json")
+        doc.refresh_from_db()
+        self.assertFalse(VerificationInvite.objects.filter(
+            document=doc, version=doc.verification_version).exists())
+
     def test_assigning_a_reviewer_puts_the_set_in_their_queue(self):
         """The gap the design itself flagged as not built: "assigning a
         reviewer there doesn't add a set to anyone's queue"."""

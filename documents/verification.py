@@ -416,12 +416,30 @@ def record_review(user, document, *, matches_tags, content_accurate,
                  else ReviewOutcome.CHANGES_REQUESTED),
     )
 
-    VerificationInvite.objects.filter(
+    answered = VerificationInvite.objects.filter(
         document=document,
         version=document.verification_version,
         reviewer=user,
         state=InviteState.OPEN,
-    ).update(state=InviteState.ANSWERED)
+    )
+    answered_subjects = _casefold(answered.values_list("subject", flat=True))
+    answered.update(state=InviteState.ANSWERED)
+
+    # The pause setting is "missed invites IN A ROW". Answering an invite ends
+    # the run, so the count starts again from zero. Without this the counter
+    # only ever went up, so a reliable reviewer who missed three invites over
+    # several months was paused however many they answered in between.
+    # Only the specialization the invite was sent under is reset, because the
+    # count is kept per subject. Reviews from the open queue (no invite) leave
+    # it alone: they don't show the member responds to invites. An existing
+    # pause stays; lifting it is the admin's Resume.
+    if answered_subjects:
+        for spec in SubjectSpecialization.objects.filter(
+            user=user, missed_invites__gt=0,
+        ):
+            if spec.subject.strip().casefold() in answered_subjects:
+                spec.missed_invites = 0
+                spec.save(update_fields=["missed_invites"])
 
     status = _apply_state(document, settings)
 
