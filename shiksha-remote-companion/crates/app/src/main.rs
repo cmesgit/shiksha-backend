@@ -172,6 +172,33 @@ fn build_input(physical: Arc<PhysicalState>) -> AppInput {
     ))
 }
 
+/// The startup line. It used to promise sharing and control whatever had been set up;
+/// a release built without the watchdog said "accepts control" with control off
+/// (found 2026-12-10).
+fn running_line(shares: bool, control: bool) -> &'static str {
+    match (shares, control) {
+        (true, true) => "shiksha-companion running: refresh and heartbeat; shares its screen and accepts control when the owner asks.",
+        (true, false) => "shiksha-companion running: refresh and heartbeat; shares its screen when the owner asks. Control is OFF (no --trust-key).",
+        (false, _) => "shiksha-companion running: refresh and heartbeat only. Screen sharing and control are OFF (see the message above).",
+    }
+}
+
+#[cfg(test)]
+mod running_line_tests {
+    use super::running_line;
+
+    #[test]
+    fn says_control_is_off_unless_it_is_really_on() {
+        assert!(running_line(true, true).contains("accepts control"));
+        for (shares, control) in [(true, false), (false, false), (false, true)] {
+            let line = running_line(shares, control);
+            assert!(!line.contains("accepts control"), "{line}");
+            assert!(line.contains("OFF"), "{line}");
+        }
+        assert!(!running_line(false, false).contains("shares its screen when"));
+    }
+}
+
 /// Console consent, **for development only**. A keyboard answer on the console
 /// is reported as physical, which is a promise the console cannot keep: a script
 /// can type it. RC-014 replaces this with a native dialog whose provenance the
@@ -518,7 +545,10 @@ fn run() -> Result<(), String> {
         }
     }
 
-    println!("shiksha-companion running: refresh, heartbeat, and shares and accepts control when the owner asks (control needs --trust-key).");
+    // Say what was actually set up. The coordinator (sharing) only starts on Windows with
+    // the Stop chord and a safe input adapter; control also needs a pinned key.
+    let shares = cfg!(windows) && kit.is_some() && input_ok;
+    println!("{}", running_line(shares, shares && trust.is_some()));
     loop {
         worker.step();
         if let Some(why) = creds.lock().ok().and_then(|c| c.needs_pairing().cloned()) {

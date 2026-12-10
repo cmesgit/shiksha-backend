@@ -400,8 +400,12 @@ real-browser run).
   be offered."
 - Build both (`-p shiksha-companion -p shiksha-companion-watchdog`, or `--workspace`) and ship
   them side by side.
-- Minor: in that state the startup line still says the app "accepts control when the owner
-  asks". It should say control is off.
+- **Fixed (2026-12-10):** the startup line used to say "accepts control" whatever had been set
+  up. In that state the share coordinator does not start either. It now reports what is
+  really running, checked live against the release build:
+  - everything present: "shares its screen and accepts control";
+  - no `--trust-key`: "Control is OFF";
+  - no watchdog: "Screen sharing and control are OFF".
 
 **Release smoke test (2026-12-10), against the local backend:**
 - With the right `--api-base`: the address check got 405, then the token refresh and heartbeats
