@@ -231,7 +231,7 @@ can be spent.
 ## 5. Not covered
 
 - **Audio** (the microphone is blocked in the built-in browser).
-- **The other role pairings** (student → student, teacher → teacher) in real browsers.
+- **Teacher → teacher** in real browsers. It needs the companion paired to a teacher account.
 - **The start/stop sounds** during this run. The person did not notice whether the disconnect
   sound played; the sounds were confirmed separately with `manual consent-physical`.
 
@@ -321,4 +321,47 @@ focus.
 
 With this, the controller's pointer moves, clicks and keyboard have all reached this computer
 from a real browser.
+
+### 6.2 Student → student: 🔴 found and fixed in the student dashboard
+
+**The setup:**
+- The controller was `e2e_student2` in `shiksha-student-dashboard` on `localhost:5173`.
+- The owner was `e2e_owner` on `127.0.0.1:5175`, as before.
+- The e2e session is an **instant** session, where OD-01 lets anyone admitted request control,
+  peers included. In a scheduled session only the teacher may request
+  (`grants.assert_may_request_control`).
+
+**The defect.** The request, both approvals and the activation all succeeded (grant
+`f527c157`, active at 11:36:09). Then the companion ended it **1.4 s later**, `disconnected`.
+- The student dashboard's `GroupSessionClassroomUI` showed the shared screen as a plain
+  `<VideoTrack>`, never wrapped in `ControlledScreen`. The teacher dashboard and
+  `shiksha-frontend` both wrap it.
+- So a student controller saw the screen but got no input surface. Their browser never sent
+  the input heartbeat, and the companion's 1 s heartbeat limit (`HEARTBEAT_TIMEOUT_MS`) ended
+  control.
+- Meanwhile the menu offered the student "Request control" as usual.
+
+**The fix**, in `shiksha-student-dashboard` (`Dev`), `src/components/live/GroupSessionClassroomUI.jsx`:
+import `ControlledScreen` and wrap the spotlight's `VideoTrack` in it, as the teacher app
+does. The file's 4 existing lint errors are unchanged.
+
+**Verified live** (grant `135184ca`: requested 11:40:39, approved :42.4, the companion knew at
+:45.2, active at :47.8, ended `user_stop` at 11:41:01):
+- The peer's click registered on the target at exactly **(1147, 374)**, where the person had
+  moved it. The target had the foreground and focus on its text box.
+- The peer's keys typed **"peer 789"** into it.
+
+**A miss in between, most likely the test window.** One attempt (grant `b5bde0cc`) expired
+before the native Allow arrived. The browser approval was at 11:39:17, the activation POST at
+11:39:48, and it was refused `410 expired`, because an approval must be confirmed within about
+30 s.
+- The companion had fetched the grant at **11:39:19**, so its dialog was most likely up from
+  then.
+- The person reported the dialog as "late", and moved the always-on-top yellow test window
+  before the next attempt. A topmost test window covering the consent dialog fits.
+- Not proven. Worth checking that the consent dialog cannot be hidden behind another topmost
+  window.
+
+**Latency for reference:** the companion learns of an approval from its share heartbeat
+(`HEARTBEAT_EVERY_MS = 2000`), not a push. That costs 0–2 s, and 2.7 s here.
 
