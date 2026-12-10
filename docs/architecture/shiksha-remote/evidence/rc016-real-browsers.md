@@ -230,9 +230,6 @@ can be spent.
 
 ## 5. Not covered
 
-- **Clicks from a real browser**, aimed at a known target. On 10 Dec a click was sent and
-  the cursor was in the right place, but it hit the wrong window (§6), so whether it
-  registered as a click is unproven.
 - **Audio** (the microphone is blocked in the built-in browser).
 - **The other role pairings** (student → student, teacher → teacher) in real browsers.
 - **The start/stop sounds** during this run. The person did not notice whether the disconnect
@@ -293,4 +290,35 @@ small topmost test window that logs clicks and typing, and they missed it:
 
 **Not proven by this run:** that a click registers as a click on a chosen target, as opposed
 to the cursor simply reaching the right place.
+
+### 6.1 Retry, same day: a click on a chosen target, then typing into it
+
+The target was rebuilt so that the teacher's page could check it before sending anything:
+- a topmost window with a yellow click pad and a text box;
+- it serves its own state on `127.0.0.1:8765`: the pad center in the 1536 × 864 desktop,
+  whether nothing covers that point, whether it has the foreground, its focus, the clicks it
+  saw, and its text;
+- a click on the pad gives the text box focus.
+
+The teacher's script read that state just before aiming and would have stopped control if
+the target was covered. It typed only after the click had registered and the text box had
+focus.
+
+**Result** (grant `513cbca2`: requested 11:32:31, approved :34, activated :57, ended
+`user_stop` 11:33:11):
+- **The click registered on the target**, at exactly **(568, 389)**, the point the teacher
+  aimed at through a 240 × 135 px picture.
+- **The target then had the foreground**, with focus on its text box.
+- **The teacher's keys typed "shiksha 456"** into it.
+- The input surface stayed engaged until the teacher pressed Stop control.
+
+**A note for test scripts, not a defect:**
+- The owner's "Allow" in the browser is disabled for about 3 s while the dialog loads.
+- A script that clicks it at once clicks a disabled button, nothing is sent, and the request
+  expires after its minute. That is what happened on the first attempt here.
+- Wait for the button to be enabled, and confirm the page moved on to "Confirm on your
+  computer".
+
+With this, the controller's pointer moves, clicks and keyboard have all reached this computer
+from a real browser.
 
