@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/chat/tasks.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/chat/tasks.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/chat/tasks.py
 #
 # M3 (Phase 3 §11): adds relay_outbox_task, the Celery-beat entry point for

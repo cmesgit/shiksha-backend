@@ -13,7 +13,7 @@ This command adds, idempotently, on top of `seed_demo_data`:
   * a second student in it   — demo.student.b@shiksha.test
   * an ACTIVE SUBSCRIPTION for that student
 
-THE SUBSCRIPTION IS THE POINT, and it is why this is a command rather than a
+The subscription is the point, and it is why this is a command rather than a
 paragraph in a docstring. A student who is merely ENROLLED is rejected by the
 entitlement gate (402 / empty list) *before* any batch check runs — so a
 batch-isolation assertion against them passes without ever exercising the

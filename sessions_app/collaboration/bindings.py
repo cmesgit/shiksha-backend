@@ -4,20 +4,20 @@ A *binding* is the server's record that a specific browser tab, under a
 specific tracked auth session, is an interactive participant of a specific
 room right now. It is the thing every later collaboration call is scoped to.
 
-Two properties make it safe, and both are load-bearing:
+Two properties make it safe, and both are essential:
 
 **It expires on its own.** TTL 6s, renewed by a 2s heartbeat. Nothing has to
 notice a closed tab, a killed browser or a dropped network — authority simply
 stops. That is why the store is Redis and not a table.
 
-🔴 **It never writes to Postgres.** The box's capacity wall is
+Note: **It never writes to Postgres.** The box's capacity wall is
 ``max_connections`` (~75) and ASGI leaks roughly one connection per request;
 a 2s-per-participant heartbeat that did a row write would exhaust it at
 around 20 concurrent sessions. Heartbeats here are a DB **read** (membership)
 plus Redis. If you ever find yourself adding an ``UPDATE`` to this module,
 that is the bug.
 
-🔴 **This module FAILS CLOSED, inverting the house style.** Every other cache
+Note: **This module FAILS CLOSED, inverting the house style.** Every other cache
 helper in this repo — ``accounts/revocation.py`` and ``chat/redis_utils.py``
 — documents itself as failing *open* so an outage degrades availability
 rather than access. Here an outage must remove authority, not grant it: a
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 BINDING_TTL_SECONDS = 6
 BINDING_HEARTBEAT_SECONDS = 2
 
-# 🔴 The lease rule is STRICTER than the record's TTL, deliberately.
+# Note: The lease rule is STRICTER than the record's TTL, deliberately.
 # remote-control-protocol.md: "While a grant is active, last browser and
 # native binding heartbeat must be ≤3s old for lease renewal, even though
 # Redis retains the record for 6s." The 6s TTL is how long a binding stays
@@ -50,7 +50,7 @@ BINDING_LEASE_FRESHNESS_SECONDS = 3
 # ws-ticket: "one-use", `expires_in: 30`.
 TICKET_TTL_SECONDS = 30
 
-# 🔴 Trap: coalesce LiveKit room queries to at most one per ROOM per 2s,
+# Trap: coalesce LiveKit room queries to at most one per ROOM per 2s,
 # never one per event. With a 2s heartbeat per participant, a per-request
 # lookup would mean N LiveKit round trips every 2s for an N-person room.
 ROOM_ROSTER_TTL_SECONDS = 2
@@ -138,7 +138,7 @@ def renew(binding_id, record):
     """Re-set the same record at a full TTL. A plain SET, not an EXPIRE, so
     the renewed value always reflects the membership we just re-verified.
 
-    🔴 Stamps ``heartbeat_at``. Before RC-008 this only reset the TTL, which
+    Note: Stamps ``heartbeat_at``. Before RC-008 this only reset the TTL, which
     left nothing to measure: a record one second from expiry and one just
     renewed were indistinguishable to a reader, so the lease rule's "≤3s
     old" could not be enforced at all. The timestamp is what makes

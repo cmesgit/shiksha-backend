@@ -148,7 +148,7 @@ def build_batch_progress(batch):
         total += s_total
         done += s_done
 
-        # 🔴 Both are None when the subject has no usable term plan. The
+        # Note: Both are None when the subject has no usable term plan. The
         # client MUST hide the status pill and the bar tick in that case
         # rather than substituting 0 — an undated syllabus is not a syllabus
         # that is 0% due.

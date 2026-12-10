@@ -331,7 +331,7 @@ class DashboardActivitySerializer(serializers.ModelSerializer):
       n.subject       ← plain subject name string
       n.created_at
 
-    Activity.type DB values:  ASSIGNMENT / QUIZ / SESSION / SUBMISSION
+    Activity.type DB values:  Assignment / quiz / session / submission
     inbox.tsx FMAP values:    session / quiz / material / recording
 
     Mapping applied in get_type():

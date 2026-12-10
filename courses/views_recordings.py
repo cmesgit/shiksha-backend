@@ -1,3 +1,15 @@
+"""Session recording API views (videos hosted on Bunny Stream).
+
+Upload is three steps, all teacher-only:
+1. `CreateVideoSlotView` creates an empty video on Bunny.
+2. `SignedUploadUrlView` gives the browser a signed URL to upload to.
+3. `SaveRecordingView` saves the recording row and notifies students.
+
+Students list and watch recordings; `RecordingPlaybackView` returns a
+short-lived signed player URL. Reads are gated by
+`_authorize_subject_recordings` / `_require_recording_viewer`, writes by
+`_require_recording_editor`.
+"""
 import json
 
 from django.conf import settings
@@ -523,7 +535,7 @@ class CheckVideoStatusView(APIView):
         _require_recording_viewer(request, recording)
 
         # Finished AND we already know how long it is → nothing left to ask
-        # Bunny. The duration half of that condition is load-bearing: this
+        # Bunny. The duration half of that condition is essential: this
         # early return used to fire on status alone, which meant every
         # recording that reached READY before duration capture existed could
         # never acquire one, because no other code path fetches it either.
@@ -643,10 +655,10 @@ def _require_recording_viewer(request, recording):
 
     Two fixes here, both audit findings:
 
-    · ENROLLMENT WAS ACCOUNT-KEYED (`user=user`). On a one-email/many-children
+    · enrollment was account-keyed (`user=user`). On a one-email/many-children
       account that let sibling A's enrolment authorise sibling B. Now keyed on
       the ACTIVE learner profile, like every other correct read path.
-    · BATCH WAS NEVER CHECKED, even though SessionRecording.batch exists
+    · batch was never checked, even though SessionRecording.batch exists
       precisely so "the batch that attended the class sees its recording;
       other batches don't" (see the field's own comment). SubjectRecordingsView
       filters on it; this guard didn't, so the per-id endpoints were a side
@@ -654,12 +666,12 @@ def _require_recording_viewer(request, recording):
 
     Two more, added with the recording PATCH endpoint:
 
-    · STAFF WERE DENIED. _authorize_subject_recordings (the list twin, above)
+    · staff were denied. _authorize_subject_recordings (the list twin, above)
       has an `is_staff` branch; this one didn't, so an admin who was not also
       in teacher context fell through to the learner branch and was rejected
       for having no learner profile. That made every per-id endpoint —
       including /playback/ — unusable from the admin console.
-    · is_published WAS NEVER CHECKED. Harmless while only Django admin could
+    · is_published was never checked. Harmless while only Django admin could
       unpublish anything; the moment PATCH made unpublish a real teacher
       action it became live: a teacher hiding a wrong recording would
       reasonably expect it to stop being reachable, and it didn't.
@@ -779,7 +791,7 @@ class RecordingPlaybackView(APIView):
         # is NOT part of the signature, so a viewer nudging it cannot
         # invalidate (or extend) the token.
         #
-        # THE PARAMETER IS `t`, NOT `start`. Bunny documents `t` (accepting
+        # The parameter is `t`, NOT `start`. Bunny documents `t` (accepting
         # `30s`, `1h20m45s`, `hh:mm:ss` or a bare number of seconds); `start`
         # is not a parameter it recognises, so the player silently ignored it.
         # This code and all three frontends sent `start` — which means

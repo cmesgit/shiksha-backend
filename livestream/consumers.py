@@ -140,7 +140,7 @@ class LiveSessionConsumer(AsyncWebsocketConsumer):
         )
 
     def _is_authorized(self):
-        """Teacher of the session's subject, or the ACTIVE LEARNER PROFILE with
+        """Teacher of the session's subject, or the active learner profile with
         an active enrolment in the course AND entitlement to the session's
         batch. Admins/staff are always allowed.
 

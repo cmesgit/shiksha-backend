@@ -9,7 +9,7 @@ Two audiences, two permission classes:
        must never require a session.
   ...  /api/content/admin/redirects/           Admin CRUD.
 
-⚠ The resolver is the ONE place hits are counted, and it counts with an
+Note: The resolver is the ONE place hits are counted, and it counts with an
 F()-expression UPDATE rather than read-modify-write — two visitors on the
 same dead link at once would otherwise lose a count to the race.
 """
@@ -63,7 +63,7 @@ class RedirectSerializer(serializers.ModelSerializer):
                 {"from_path": "Give the old path, e.g. /courses/old-name. "
                               "The site root cannot be redirected."})
 
-        # ⚠ Uniqueness is re-checked HERE, on the normalised value. The
+        # Note: Uniqueness is re-checked HERE, on the normalised value. The
         # model's `unique=True` gives DRF a UniqueValidator, but that runs
         # against the RAW input — so `/DUP/` passed validation, then `save()`
         # normalised it to `/dup`, collided, and returned a 500 to an admin
@@ -115,7 +115,7 @@ class RedirectResolveView(APIView):
         200 {"to": "/new-path", "permanent": true}
         404 {"detail": "No redirect."}
 
-    ⚠ PUBLIC on purpose. The SPA's catch-all route calls this before it
+    Note: PUBLIC on purpose. The SPA's catch-all route calls this before it
     renders a 404, so it runs for anonymous visitors by definition. It
     returns only a destination — no admin metadata, no list, and no way to
     enumerate rules.

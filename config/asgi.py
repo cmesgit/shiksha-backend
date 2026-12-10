@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/config/asgi.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/config/asgi.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/config/asgi.py
 #
 # WHAT CHANGED vs the previous version

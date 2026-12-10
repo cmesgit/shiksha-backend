@@ -267,7 +267,7 @@ class PrivateSessionNoteSerializer(serializers.ModelSerializer):
 
 class SessionRequestSerializer(serializers.Serializer):
     teacher_id = serializers.UUIDField()
-    subject_id = serializers.UUIDField()  # ✅ FIXED
+    subject_id = serializers.UUIDField()
     scheduled_date = serializers.DateField()
     scheduled_time = serializers.TimeField()
     duration_minutes = serializers.IntegerField(default=60)

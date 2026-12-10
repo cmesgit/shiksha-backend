@@ -228,7 +228,7 @@ class StudentRegisterView(APIView):
 
 
 # =====================================================
-# TEACHER APPLICATION + SCREENING
+# Teacher application + screening
 # =====================================================
 
 # =====================================================
@@ -522,7 +522,7 @@ class AdminExpertListTeacherView(APIView):
     codebase able to produce a listed expert. Deleting that without this would
     have left the marketplace with no way to onboard anyone at all.
 
-    Three things must happen together, and all three are load-bearing:
+    Three things must happen together, and all three are essential:
 
     * ``skill_status`` → approved. ``TeacherContextView`` and the dashboard's
       TrackSwitcher both gate on ``tracks.skill``, so without this the expert

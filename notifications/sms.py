@@ -3,7 +3,7 @@
 #
 # The SMS channel. Three hard rules baked in:
 #
-#   1. TEMPLATES ONLY, NEVER FREEFORM. Every SMS body to an Indian number
+#   1. Templates only, never freeform. Every SMS body to an Indian number
 #      must byte-match a template registered on a TRAI DLT portal (Jio
 #      TrueConnect / Airtel / Vi / Vodafone DLT). Carriers "scrub" each
 #      message against the registered template — a mismatch is silently
@@ -14,7 +14,7 @@
 #   2. NEVER RAISES to the caller. SMS is best-effort; business logic
 #      must not 500 because a carrier hiccuped. Failures land in SmsLog.
 #
-#   3. EVERY ATTEMPT IS LOGGED (SmsLog): sent / failed / skipped + why.
+#   3. Every attempt is logged (SmsLog): sent / failed / skipped + why.
 #      That's your DLT audit trail and your "why didn't the parent get
 #      the SMS" support answer.
 #

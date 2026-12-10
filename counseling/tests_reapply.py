@@ -3,7 +3,7 @@
 design_handoff_admin_counsellor, counsellor Phase 2 ("Rejected → Update and
 re-apply").
 
-⚠ WHY THIS NEEDED A DEDICATED ENDPOINT. `status` is read-only on
+Note: Why this needed A DEDICATED ENDPOINT. `status` is read-only on
 CounselorSelfSerializer, deliberately — otherwise anyone could approve
 themselves with a PATCH. The side effect was that a rejected applicant could
 edit their details forever and never re-enter the admin queue, while the
@@ -49,7 +49,7 @@ class ReapplyTest(TestCase):
         self.assertIsNone(u.counselor_profile.reviewed_at)
 
     def test_suspended_cannot_un_suspend_itself(self):
-        """⚠ THE SECURITY POINT. Suspension is an admin action; letting a
+        """Note: The security point. Suspension is an admin action; letting a
         suspended counsellor re-apply their way out of it would make the
         action meaningless."""
         u = self._user("rj3", CounselorProfile.STATUS_SUSPENDED)

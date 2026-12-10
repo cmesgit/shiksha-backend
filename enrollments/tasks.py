@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/enrollments/tasks.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/enrollments/tasks.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/enrollments/tasks.py
 #
 # WHAT CHANGED vs the previous version

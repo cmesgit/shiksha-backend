@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/chat/urls.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/chat/urls.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/chat/urls.py
 from django.urls import path
 from .views import (

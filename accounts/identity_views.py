@@ -4,7 +4,7 @@ accounts/identity_views.py  ·  Adding a teacher identity from inside the app
     GET  /api/accounts/identities/teacher/   → what this account holds / can add
     POST /api/accounts/identities/teacher/   { track, expert_profile?, faculty_profile? }
 
-WHY THIS REPLACES SIGNUP CASES 3–6
+Why this replaces signup cases 3–6
 ──────────────────────────────────
 `SignupSerializer` handles "an existing account wants another identity" by
 re-entering signup and re-proving the account password as ownership proof.
@@ -16,7 +16,7 @@ password to collect. The person is signed in, on a screen inside the product,
 choosing to start teaching. That is the whole difference, and it deletes the
 branches.
 
-REUSING THE PROVISIONING HELPERS
+Reusing the provisioning helpers
 ────────────────────────────────
 `_setup_teacher` / `_add_teacher_track` and the `_provision_expert` /
 `_provision_faculty` pair they call are methods on `SignupSerializer`, but
@@ -26,7 +26,7 @@ duplicating roughly 150 lines of ExpertProfile/faculty-field provisioning is
 exactly how signup and add-identity would drift apart. When Phase 8 retires
 the serializer, these helpers move here rather than being deleted.
 
-WHAT IS STILL ASYMMETRIC, AND SHOULD BE
+What is still asymmetric, and should be
 ───────────────────────────────────────
 Skill applications auto-approve; academy applications land PENDING for admin
 review. That is employment versus a marketplace listing and is intentional.
@@ -70,6 +70,25 @@ def _track_report(teacher):
     }
 
 
+def _counsellor_report(user):
+    """Where this account stands on the counselling track.
+
+    Counselling is the third track on the "Teach on ShikshaCom" screen, but
+    it is NOT a TeacherProfile track: a counsellor is a
+    counseling.CounselorProfile, applied for in the counsellor console and
+    reviewed in the admin's counsellor approvals. So it is reported here
+    beside `tracks`, read-only, and never accepted by POST — the console
+    owns the application form.
+
+    `status` is "none" when the account has never applied, otherwise the
+    profile's own status (pending · approved · rejected · suspended).
+    """
+    profile = getattr(user, "counselor_profile", None)
+    if profile is None:
+        return {"status": "none", "is_listed": False}
+    return {"status": profile.status, "is_listed": bool(profile.is_listed)}
+
+
 class TeacherIdentityView(APIView):
     """Start teaching, or add the track you don't hold yet."""
 
@@ -79,6 +98,7 @@ class TeacherIdentityView(APIView):
         teacher = getattr(request.user, "teacher_profile", None)
         body = _track_report(teacher)
         body["teacher"] = serialize_teacher(teacher)
+        body["counsellor"] = _counsellor_report(request.user)
         return Response(body, status=status.HTTP_200_OK)
 
     def post(self, request):

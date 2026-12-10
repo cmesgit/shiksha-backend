@@ -34,7 +34,7 @@ def make_card(title, categories=None, order=0, status=PublishStatus.PUBLISHED):
 
 
 class SeedMigrationTests(TestCase):
-    """The seed is load-bearing: clean() now validates against this table."""
+    """The seed is essential: clean() now validates against this table."""
 
     def test_three_original_tabs_exist(self):
         slugs = list(

@@ -235,7 +235,7 @@ class SupersededUploadTests(TestCase):
     that is publicly readable, so a blurred ID photo the applicant retook
     outlived the one that replaced it, indefinitely.
 
-    The reference guard is the load-bearing part. Media has no backup — the
+    The reference guard is the key part. Media has no backup — the
     bucket is the only copy — and dev and prod share one Edge Storage zone,
     so deleting a name any row still points at is unrecoverable.
     """

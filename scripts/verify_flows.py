@@ -25,7 +25,7 @@ SETUP
     # 4. this script
     python scripts/verify_flows.py
 
-WHAT IT CANNOT COVER
+What it cannot cover
     Recording UPLOAD. The bytes go browser -> Bunny directly over a TUS
     ticket; with BUNNY_LIBRARY_ID/BUNNY_API_KEY unset locally the slot call
     returns 401, and dev shares prod's Bunny zone so it must not be
@@ -33,7 +33,7 @@ WHAT IT CANNOT COVER
     `recordings/save/` instead, which is the same row the upload produces.
     Playback likewise reports 503 `playback_not_configured` locally.
 
-NOTE ON COOKIES
+Note on cookies
     Auth is cookie-only (there is no Bearer support) and the cookies are set
     secure=True, which a plain-http cookiejar silently drops. Client._absorb
     lifts them out of the response and re-sets them flagless. Without that,

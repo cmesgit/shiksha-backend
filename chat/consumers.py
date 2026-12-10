@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/chat/consumers.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/chat/consumers.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/chat/consumers.py
 """
 chat/consumers.py
@@ -46,7 +46,7 @@ socket.
 Close codes: 4401 unauthenticated, 4403 not a participant, 4429 too many
 connection attempts (redis_utils.check_connect_rate_limit — 20/min/account).
 
-REALTIME FAN-OUT OWNERSHIP (Stage B/C): a successful "message" send no
+Realtime fan-out ownership (Stage B/C): a successful "message" send no
 longer group_sends here — chat/services.py's _finalize_new_message() does
 that centrally now (called from post_message()/post_attachment_checked()),
 so a WS-originated text send and a REST-originated attachment upload fan out

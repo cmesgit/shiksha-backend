@@ -1,6 +1,6 @@
 """Term-plan pacing.
 
-🔴 These assertions are about a judgement shown on a STUDENT'S OWN dashboard.
+Note: These assertions are about a judgement shown on a STUDENT'S OWN dashboard.
 "BEHIND" is not a neutral label, so the cases that matter most here are the
 ones where the honest answer is "no opinion": no plan, a half-filled plan, an
 empty subject. Each of those must return None, not a status.
@@ -34,7 +34,7 @@ class ExpectedFractionTests(SimpleTestCase):
         self.assertIsNone(expected_fraction([], today=TODAY))
 
     def test_no_planned_dates_means_NO_PLAN_not_zero(self):
-        # 🔴 The whole point. An undated syllabus is not a syllabus that is
+        # Note: The whole point. An undated syllabus is not a syllabus that is
         # 0% due — returning 0.0 here would brand every such class "BEHIND".
         self.assertIsNone(expected_fraction([None] * 10, today=TODAY))
 
@@ -119,7 +119,7 @@ class CurrentChapterTests(SimpleTestCase):
         self.assertEqual(current_chapter(chapters)["title"], "Two")
 
     def test_a_finished_subject_has_no_current_chapter(self):
-        # 🔴 Not "the last one". A finished subject showing "Now: Ch 13"
+        # Note: Not "the last one". A finished subject showing "Now: Ch 13"
         # forever reads as a class stuck on its final chapter.
         chapters = [{"title": "One", "order": 1, "is_covered": True}]
         self.assertIsNone(current_chapter(chapters))

@@ -7,7 +7,7 @@ Returns the SAME body `LoginView` returns, so the frontend's existing routing
 (`context` → learner / account / teacher, the profile picker, the PIN prompt)
 works unchanged. The only additions are `needs_password` and `created`.
 
-THREE WAYS THIS RESOLVES
+Three ways this resolves
 ────────────────────────
 1. Known `sub`            → sign in. The normal case.
 2. Unknown `sub`, VERIFIED account on that email → link and sign in.
@@ -15,7 +15,7 @@ THREE WAYS THIS RESOLVES
                             the frontend can show a one-checkbox consent step
                             and POST straight back with `terms_accepted`.
 
-WHY LINKING ONLY EVER TOUCHES A *VERIFIED* ACCOUNT
+Why linking only ever touches A *VERIFIED* ACCOUNT
 ──────────────────────────────────────────────────
 Linking by email to an UNVERIFIED account is an account-takeover vector, and
 a cheap one:

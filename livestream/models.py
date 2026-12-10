@@ -1,3 +1,11 @@
+"""Live class models.
+
+`LiveSession` is one scheduled class. Attendance is recorded per learner
+profile in `LiveSessionAttendance`, with one `LiveSessionAttendanceInterval`
+row per join/leave so reconnects are kept. `LiveKitWebhookEvent` stores
+webhook ids so the same event is not processed twice. The viewer and stream
+health samples feed the admin monitoring screens.
+"""
 import uuid
 from datetime import timedelta
 
@@ -10,7 +18,7 @@ from courses.models_chapter_tags import (
 
 
 class LiveSession(models.Model):
-    # 🔥 FULL STATE SYSTEM
+    # Every status a live session can be in.
     STATUS_SCHEDULED = "SCHEDULED"
     STATUS_WAITING = "WAITING_FOR_TEACHER"
     STATUS_LIVE = "LIVE"
@@ -30,11 +38,11 @@ class LiveSession(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    # 🔥 CORE FIELD (DO NOT REMOVE)
-    # Meaning: "last time teacher disconnected (uncertain state)"
+    # When the teacher last disconnected. Needed to tell a short drop from
+    # a class that has really ended, so do not remove it.
     teacher_left_at = models.DateTimeField(null=True, blank=True)
 
-    # 🔥 OPTIONAL BUT IMPORTANT (future-proofing)
+    # Optional: last time anything happened in the room.
     last_activity_at = models.DateTimeField(null=True, blank=True)
 
     course = models.ForeignKey(
@@ -73,7 +81,7 @@ class LiveSession(models.Model):
     no_specific_chapter = no_specific_chapter_field()
     description = models.TextField(blank=True)
 
-    # 🧠 PLANNING LAYER ONLY
+    # The planned times. The real ones are recorded separately.
     start_time = models.DateTimeField()
     end_time = models.DateTimeField()
 
@@ -133,7 +141,7 @@ class LiveSession(models.Model):
     def __str__(self):
         return f"{self.title} ({self.subject.name})"
 
-    # ✅ UI / analytics only
+    # Used for display and analytics only.
     def duration(self):
         return self.end_time - self.start_time
 
@@ -192,7 +200,7 @@ class LiveSession(models.Model):
     def max_extension_time(self):
         return self.end_time + self.MAX_EXTENSION
 
-    # 🔥 CORE STATE LOGIC (VERY IMPORTANT)
+    # Works out the status from the clock and the stored fields.
     def computed_status(self):
         from django.utils import timezone
         from datetime import timedelta
@@ -243,7 +251,7 @@ class LiveSession(models.Model):
         computed_status() stays the READ path (pure, derived); this is the
         WRITE path that keeps the `status` column honest, called by the
         1-minute Celery sweep (livestream.tasks.sync_open_session_statuses)
-        so the reconnection ladder (RECONNECTING → PAUSED → COMPLETED)
+        so the reconnection ladder (reconnecting → paused → completed)
         advances on a timer instead of only when someone reads the session,
         and raw `status=` queries agree with what users see.
 
@@ -434,7 +442,7 @@ class LiveSessionAttendance(models.Model):
             models.Index(fields=["session", "joined_at"]),
         ]
 
-    # ✅ duration tracking (important for analytics)
+    # How long the person stayed, used by analytics.
     def duration(self):
         if self.total_seconds:
             from datetime import timedelta

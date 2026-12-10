@@ -651,7 +651,7 @@ class CustomChapterCreationTest(AssignmentScopeFixtureMixin, TestCase):
 
 
 # ==========================================================================
-# PHASE 3 — FLEXIBLE CHAPTER TAGGING
+# Phase 3 — flexible chapter tagging
 # ==========================================================================
 
 from django.contrib.contenttypes.models import ContentType

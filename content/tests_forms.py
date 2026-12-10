@@ -2,8 +2,8 @@
 
 design_handoff_admin_counsellor, Admin v2 Phase 5.
 
-⚠ This is NOT a form builder. The artboard lists the forms the site already
-has, with their fields and WHERE THE ANSWERS GO. The gap it closes is real:
+Note: This is NOT a form builder. The artboard lists the forms the site already
+has, with their fields and where the answers go. The gap it closes is real:
 `ContactMessage` has `status` and `handled_note` — built to be worked — and
 had no admin API and no console screen, so enquiries landed nowhere anyone
 would look.
@@ -57,7 +57,7 @@ class DirectoryTest(TestCase):
             self.assertTrue(f["destination"], f)
 
     def test_forms_owned_elsewhere_link_out_and_are_not_managed_here(self):
-        """⚠ A second inbox for teacher applications would be two places to
+        """Note: A second inbox for teacher applications would be two places to
         action the same thing — and therefore two ways to miss it."""
         forms = {f["key"]: f for f in _admin().get(DIR).json()["results"]}
         ta = forms["teacher_application"]
@@ -123,7 +123,7 @@ class ContactSubmissionsTest(TestCase):
         self.assertEqual(m.handled_note, "Called back")
 
     def test_what_the_visitor_SENT_cannot_be_edited(self):
-        """⚠ An admin works an enquiry; they do not rewrite what was said.
+        """Note: An admin works an enquiry; they do not rewrite what was said.
         Letting the message change would destroy the only record of it."""
         m = _msg(message="Original wording")
         _admin().patch(f"{CONTACT}{m.pk}/",

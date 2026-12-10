@@ -1,6 +1,6 @@
 """Prove the media storage zone actually works, end to end.
 
-WHY THIS EXISTS
+Why this exists
 ---------------
 Bunny Edge Storage does not support HEAD: it answers 401 to a HEAD whether or
 not the key is valid and whether or not the object exists, while GET/PUT/DELETE

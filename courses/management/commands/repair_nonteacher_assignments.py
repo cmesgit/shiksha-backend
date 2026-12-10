@@ -8,7 +8,7 @@ re-file any content those accounts own on it.
     python manage.py repair_nonteacher_assignments --dry-run   # report only
     python manage.py repair_nonteacher_assignments             # apply
 
-WHAT THIS IS FIXING
+What this is fixing
 -------------------
 `courses/0029_migrate_subject_teacher_to_teaching_assignment` copied every
 legacy `SubjectTeacher` row in verbatim, with no role check — and the
@@ -25,7 +25,7 @@ has a TEACHER row or has never had one, and none of these four does.
 Restoring would be *granting* the role for the first time, to accounts that
 are learners.
 
-WHY THE ROLE GAP IS NOT COSMETIC
+Why the role gap is not cosmetic
 --------------------------------
 An active assignment outlives the TEACHER role, and a lot of the platform
 reads the assignment rather than the role:
@@ -44,7 +44,7 @@ Quizzes are not exposed the same way: all four `quiz.created_by` gates call
 `require_teacher_context`, and `_in_teacher_context` requires
 `has_role("TEACHER")`, which these accounts fail.
 
-WHY IT ALSO RE-FILES CONTENT
+Why it also re-files content
 ----------------------------
 Ending the row closes `teaches_subject`, but `_require_material_editor` has a
 second clause — `material.uploaded_by_id == user.id`. Ownership is itself a
@@ -59,7 +59,7 @@ already assigned so `_was_assigned` would be True and the receiver would
 early-return — but a data repair should not be one refactor of that guard
 away from mailing a course, so it bypasses signals outright.
 
-WHY IT ALSO ADDS A COURSE-WIDE ROW
+Why it also adds a course-wide row
 ----------------------------------
 171 of 172 staffed subjects carry BOTH a course-wide row and a batch-scoped
 one. Merely ending these rows would make the affected subjects the only ones
@@ -230,7 +230,7 @@ class Command(BaseCommand):
                 )
                 ended += 1
 
-                # Re-file content this account owns ON THIS SUBJECT. Scoped
+                # Re-file content this account owns on this subject. Scoped
                 # per (subject, owner) rather than per owner: an account must
                 # not shed content on a subject it legitimately still holds.
                 n = StudyMaterial.objects.filter(

@@ -8,13 +8,13 @@ That lives in the view (Phase 2).
 
 No new dependency: `google-auth` is already in requirements.txt.
 
-WHY THE ID-TOKEN FLOW AND NOT THE REDIRECT FLOW
+Why the id-token flow and not the redirect flow
 ───────────────────────────────────────────────
 The frontend posts the credential to us directly, so there is no redirect URI
 to register per subdomain, and the login response keeps the exact shape
 LoginView already returns. The four dashboards' routing does not change.
 
-THE THREE CHECKS THAT MATTER
+The three checks that matter
 ────────────────────────────
 1. **Signature + `iss`** — `verify_oauth2_token` does this against Google's
    published keys. Without it a credential is just a string anyone can type.

@@ -40,7 +40,7 @@ Signup cases:
           skill; that asymmetry was policy only and has been removed.
   Case 7  EXISTING teacher + signup for a track they already hold → BLOCK
 
-⚠ DEPRECATED — but NOT deletable yet. Read this before "finishing the job".
+Note: DEPRECATED — but NOT deletable yet. Read this before "finishing the job".
 
 The web frontend no longer calls `POST /signup/`: `/signup` redirects to
 `/register` and `auth/Signup.jsx` is deleted (Phase 8, 2026-09-06). Account
@@ -484,13 +484,13 @@ class SignupSerializer(serializers.Serializer):
 
         Returns "profile_photo" when an image was attached, else None.
 
-        ⚠ THIS VERIFIES THE BYTES, WHICH `_save_signup_document` DOES NOT.
+        Note: This verifies the bytes, which `_save_signup_document` DOES NOT.
         That helper trusts the caller's declared MIME type, which is fine for
         a PDF an admin downloads and opens deliberately. This file is served
         back to every visitor browsing the expert directory, so a blob that
         merely CLAIMS to be image/png must not land on disk named .png — that
         is the shape of a stored-XSS/polyglot upload. Pillow's verify() is
-        what makes the declared type load-bearing rather than decorative, and
+        what makes the declared type essential rather than decorative, and
         the decoded format must also match what was claimed.
 
         Best-effort like the rest of the signup-time provisioning: a bad image

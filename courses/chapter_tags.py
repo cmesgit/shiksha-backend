@@ -6,7 +6,7 @@ dedupe rule in particular ("a typed label that matches an existing chapter
 name resolves to that chapter") has to behave identically on all of them or
 the same input produces a chapter on one screen and reuses one on another.
 
-THE ADDITIVE INVARIANT
+The additive invariant
 ──────────────────────
 Writing tags also keeps the legacy per-model `chapter` FK populated (see
 `primary_chapter`), because that FK is still what authorization-adjacent code
@@ -195,7 +195,7 @@ def has_chapter_fk(instance):
     """Does this model still carry the legacy per-model `chapter` FK?
 
     The taggable models retire it one at a time (Quiz's went in Phase 10,
-    Assignment's is load-bearing and staying), so every write to it has to be
+    Assignment's is essential and staying), so every write to it has to be
     guarded rather than assumed. Checks the concrete field list, not
     `hasattr`, because a GenericRelation or a property could shadow the name.
     """
@@ -208,7 +208,7 @@ def has_chapter_fk(instance):
 def primary_chapter(resolved):
     """Which chapter the legacy per-model `chapter` FK should hold.
 
-    THE ADDITIVE INVARIANT. The first resolved chapter, or None when the
+    The additive invariant. The first resolved chapter, or None when the
     content is tagged only with free text (or not at all).
 
     With exactly one chapter this is that chapter, which is what the spec
@@ -260,7 +260,7 @@ class ChapterTagWriteMixin:
     hook returning the Subject the tags belong to, because each model reaches
     it differently.
 
-    THE LEGACY SHIMS STAY. This mixin does not touch `chapter_id` or
+    The legacy shims stay. This mixin does not touch `chapter_id` or
     `custom_chapter` handling; the three live teacher screens still send those
     and each serializer keeps resolving them exactly as before. When a caller
     sends neither tags nor a legacy key, nothing about the existing chapter is

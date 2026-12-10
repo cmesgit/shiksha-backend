@@ -101,7 +101,7 @@ class NotifyPersistsTrackTest(TestCase):
         self.assertEqual(n.track, tracks.NEUTRAL)
 
     def test_track_is_independent_of_audience_identity(self):
-        # The load-bearing claim: identity cannot encode track. The same
+        # The key claim: identity cannot encode track. The same
         # identity key carries rows of both tracks.
         notify(recipient=self.user, verb="skill.confirmed", title="s",
                audience_identity="L:abc")

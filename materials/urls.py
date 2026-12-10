@@ -25,13 +25,13 @@ urlpatterns = [
 
     path("materials/upload/", UploadStudyMaterial.as_view()),
 
-    # ✅ GET → material detail
+    # GET → material detail
     path(
         "materials/<uuid:material_id>/",
         StudyMaterialDetail.as_view(),
     ),
 
-    # ✅ DELETE → separate endpoint
+    # DELETE → separate endpoint
     path(
         "materials/<uuid:material_id>/delete/",
         DeleteStudyMaterial.as_view(),

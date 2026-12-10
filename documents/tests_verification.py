@@ -74,7 +74,7 @@ class VerificationTestCase(TestCase):
 
 class EligibilityTest(VerificationTestCase):
     def test_a_confirmed_specialist_in_any_tag_may_review(self):
-        """⚠ ANY tag, not the first. The design's own sample set is tagged
+        """Note: ANY tag, not the first. The design's own sample set is tagged
         under both Civil Engineering and Sociology, and either one qualifies
         a reviewer. Code that asks about "the" subject has already lost the
         feature."""
@@ -151,7 +151,7 @@ class ThresholdTest(VerificationTestCase):
         self.assertIn("already reviewed", reason)
 
     def test_the_database_enforces_it_too(self):
-        """⚠ A view-level check races. Two submits from a double-clicked
+        """Note: A view-level check races. Two submits from a double-clicked
         button both read zero reviews and both write, and the set gets two
         confirmations from one person."""
         doc = self._set("Physics")
@@ -171,7 +171,7 @@ class ThresholdTest(VerificationTestCase):
 
 class ChangesRequestedTest(VerificationTestCase):
     def test_one_no_pauses_the_count_but_keeps_the_set_in_browse(self):
-        """⚠ CHANGES_REQUESTED is not a takedown. If one reviewer's "no" hid
+        """Note: CHANGES_REQUESTED is not a takedown. If one reviewer's "no" hid
         a set, any specialist could remove anyone's upload from the library
         single-handed."""
         doc = self._set("Physics")
@@ -244,7 +244,7 @@ class NewVersionTest(VerificationTestCase):
         self.assertEqual(doc.verification_version, 2)
 
     def test_it_does_not_delete_the_history(self):
-        """⚠ The reviews stop COUNTING, they do not stop EXISTING. The
+        """Note: The reviews stop COUNTING, they do not stop EXISTING. The
         document page's history panel is supposed to show that someone asked
         for changes and the uploader fixed it."""
         doc = self._set("Physics")
@@ -413,7 +413,7 @@ class ExpiryTest(VerificationTestCase):
                 user=reviewer, subject="Physics").is_paused)
 
     def test_an_admin_assignment_is_not_rotated_away(self):
-        """⚠ An admin reached the Needs attention tab precisely because the
+        """Note: An admin reached the Needs attention tab precisely because the
         automatic flow failed. Letting the same sweep expire their manual fix
         puts the set straight back on the list it just left."""
         doc = self._set("Physics")
@@ -464,7 +464,7 @@ class EarningSpecializationTest(VerificationTestCase):
             SubjectSpecialization.objects.filter(user=author).exists())
 
     def test_earning_does_not_override_an_admin_decline(self):
-        """⚠ THE POINT. If uploads could grant a subject an admin explicitly
+        """Note: THE POINT. If uploads could grant a subject an admin explicitly
         refused, the decline would mean nothing — and the member would never
         be told it had been reversed."""
         author = _user("earner_declined")
@@ -521,7 +521,7 @@ class QueueTest(VerificationTestCase):
         self.assertEqual(list(v.review_queue(reviewer)), [])
 
     def test_but_its_corrected_version_comes_back(self):
-        """⚠ THE POINT, and the reason this is an Exists() subquery rather
+        """Note: THE POINT, and the reason this is an Exists() subquery rather
         than exclude(verification_reviews__reviewer=user). A plain exclude
         drops the document on ANY matching review row, so reviewing version 1
         would hide version 2 from the same specialist forever — exactly the

@@ -20,7 +20,7 @@
 #    created_at). Merged into the REST feed on the frontend they
 #    duplicated (different ids for the same event) and could never be
 #    marked read (PATCH /activity/feed/<assignment_id>/read/ → 404).
-#    Pushes now carry the SERIALIZED ACTIVITY ROW — same id, same
+#    Pushes now carry the serialized activity row — same id, same
 #    fields as GET /activity/feed/ — so dedupe and mark-read just work.
 #    A `subtype` extra is preserved for quiz submissions (the teacher
 #    bell routes on it).
@@ -87,7 +87,7 @@ def _enrollments_for(course, batch_id):
 
     Mirrors the STUDENT-VISIBILITY rule exactly, which is the only correct
     basis for a notification: tell precisely the people who can see the
-    thing. Two halves, both load-bearing:
+    thing. Two halves, both essential:
 
       · batch_id is None  → the item is course-wide; everyone gets it.
       · batch_id is set   → that batch, PLUS enrollments with NO batch.
@@ -116,7 +116,7 @@ def _enrollments_for_batches(course, batch_ids):
     An EMPTY `batch_ids` means course-wide (everyone), exactly as `batch_id is
     None` did. Needed because Quiz.batches lets one quiz target several
     batches at once; the un-batched half of the OR is unchanged and just as
-    load-bearing.
+    essential.
     """
     qs = (Enrollment.objects
           .filter(course=course, status=Enrollment.STATUS_ACTIVE)
@@ -441,7 +441,7 @@ def assignment_submitted(sender, instance, created, **kwargs):
 # (unchanged fix: post_save re-queried the saved row, so the
 #  False→True transition was never observed)
 #
-# ⚠ Keyed on `is_assigned`, NOT `is_published`. Phase 1 moved student
+# Note: Keyed on `is_assigned`, NOT `is_published`. Phase 1 moved student
 # visibility onto is_assigned; a teacher assigning a quiz to their class is
 # now the moment students can see it, so it is the only moment worth a "new
 # quiz" notification. Left on is_published, assigning a quiz would notify
@@ -543,7 +543,7 @@ def quiz_submitted(sender, instance, created, **kwargs):
 
 
 # =====================================================
-# LIVE SESSION CREATED → notify enrolled learner profiles
+# Live session created → notify enrolled learner profiles
 # =====================================================
 
 @receiver(post_save, sender=LiveSession)

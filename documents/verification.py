@@ -387,7 +387,7 @@ def record_review(user, document, *, matches_tags, content_accurate,
                   files_complete, note="", settings=None):
     """Write one review and recompute the set's state.
 
-    ⚠ `select_for_update` is load-bearing. Without it the last two reviewers of
+    Note: `select_for_update` is essential. Without it the last two reviewers of
     a set that needs three can both read two confirmations, both write a third,
     and both compute "still two short" — leaving a set with four confirmations
     sitting at Unverified forever, with nothing in the logs to explain it.
@@ -575,7 +575,7 @@ def maybe_earn_specialization(user, settings=None):
 def sync_teacher_specializations(user, settings=None):
     """Teachers review in the subjects they teach, with no extra step.
 
-    ⚠ Reads `TeachingAssignment`, not the TEACHER role, and filters
+    Note: Reads `TeachingAssignment`, not the TEACHER role, and filters
     `teacher__isnull=False`. Prod carries active PRIMARY assignment rows with
     nobody in them, and separately carries accounts holding the role with no
     assignments at all — keying on the role would confirm people who teach
@@ -644,7 +644,7 @@ def review_queue(user, settings=None):
             topics__subject__in=[v for v in variants if v],
         )
 
-    # ⚠ Exists(), not exclude(verification_reviews__reviewer=user).
+    # Note: Exists(), not exclude(verification_reviews__reviewer=user).
     #
     # Two reasons, and both are silent failures. A plain exclude() across a
     # multi-valued relation drops a document if it has ANY matching review row,

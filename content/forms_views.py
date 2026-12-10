@@ -2,7 +2,7 @@
 
 design_handoff_admin_counsellor, Admin v2 Phase 5 ("Forms").
 
-⚠ THIS IS NOT A FORM BUILDER, AND THE ARTBOARD DOES NOT ASK FOR ONE.
+Note: This is not A form builder, and the artboard does not ask for one.
 Its Forms screen lists the forms the site ALREADY has — "Teacher application",
 "Contact us", "Book a counselling session" — each with its fields, **where
 the answers go**, and its submissions. That is a directory over real data,
@@ -10,7 +10,7 @@ not a builder for imaginary data, and it is the honest reading: a builder
 would invent a second way to collect information that nothing on the public
 site would render.
 
-THE GAP THIS ACTUALLY CLOSES
+The gap this actually closes
 ────────────────────────────
 Most of the site's forms already deliver somewhere an admin can see — a
 teacher application becomes a pending `TeacherProfile` on /approvals, a
@@ -65,7 +65,7 @@ class AdminFormDirectoryView(APIView):
 
     Every public form, what it asks for, and where its answers land.
 
-    ⚠ `managed_here` is the load-bearing field. True means this screen owns
+    Note: `managed_here` is the key field. True means this screen owns
     the submissions and can work them; False means the answers become a
     domain object that another screen already owns, and `url` points there.
     Showing a second inbox for those would create two places to action the

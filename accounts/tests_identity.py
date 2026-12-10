@@ -205,7 +205,7 @@ class AddSecondTrackTest(TestCase):
 class ExpertPhotoAtApplyTimeTest(TestCase):
     """A base64 profile photo attached to the skill track.
 
-    WHY THIS MATTERS MORE THAN IT LOOKS
+    Why this matters more than IT looks
     ───────────────────────────────────
     `profile_photo` is the ninth and last completeness field, and it was the
     only one an applicant could not supply here — `apply_personal_fields`
@@ -314,3 +314,26 @@ class ExpertPhotoAtApplyTimeTest(TestCase):
         self.assertEqual(learner.full_name, "Rin Lalthanpuii")
         self.assertFalse(learner.profile_photo)
         self.assertFalse(self._expert(user).is_listed)
+
+
+class CounsellorTrackReportTest(TestCase):
+    """The chooser's third track reads its state from the same GET."""
+
+    def test_never_applied_reports_none(self):
+        body = client_for(make_user()).get(URL).json()
+        self.assertEqual(body["counsellor"], {"status": "none", "is_listed": False})
+
+    def test_reports_the_counsellor_profile_status(self):
+        from counseling.models import CounselorProfile
+        user = make_user()
+        profile = CounselorProfile.objects.create(
+            user=user, display_name="Dr. Asha", status=CounselorProfile.STATUS_PENDING)
+        c = client_for(user)
+        self.assertEqual(c.get(URL).json()["counsellor"]["status"], "pending")
+        profile.status = CounselorProfile.STATUS_APPROVED
+        profile.save()
+        self.assertEqual(c.get(URL).json()["counsellor"]["status"], "approved")
+
+    def test_counsellor_is_not_a_postable_track(self):
+        res = client_for(make_user()).post(URL, {"track": "counsellor"}, format="json")
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)

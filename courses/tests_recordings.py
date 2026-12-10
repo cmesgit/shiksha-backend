@@ -411,7 +411,7 @@ class RecordingPlaybackTest(RecordingAccessBase):
     def test_start_position_rides_alongside_but_is_not_signed(self):
         """The seek parameter is `t`, and it is outside the signature.
 
-        This test used to assert `start=90`, which ASSERTED THE BUG: `start`
+        This test used to assert `start=90`, which asserted the bug: `start`
         is not a parameter Bunny recognises, so the player ignored it and
         "resume where you left off" never resumed. Bunny's documented seek
         parameter is `t`. The public API still takes `?start=` from callers —
@@ -675,7 +675,7 @@ class RecordingDeleteCleanupTest(RecordingAccessBase):
             _client(self.teacher, "teacher").delete(
                 f"/api/courses/recordings/{rec.id}/delete/"
             )
-            # THE ORDERING GUARANTEE: the request has fully returned and Bunny
+            # The ordering guarantee: the request has fully returned and Bunny
             # has still not been told, because the callback is only queued.
             # (`callbacks` itself stays empty until the block exits — Django
             # collects it in __exit__ — so assert on the mock, not on len.)
