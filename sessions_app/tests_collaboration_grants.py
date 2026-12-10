@@ -735,3 +735,51 @@ class AuditTests(GrantMachineBase):
             grants.terminate(legacy.public_id, reason="user_stop",
                              actor_user=self.bob)
         self.assertEqual(caught.exception.status, 404)
+
+
+class OwnerNotificationTests(GrantMachineBase):
+    """A request must reach the owner's own browser at once, not on its next poll.
+
+    Until the owner answers, the grant has no target context, so addressing the owner by it
+    reaches a group no browser joins. Seen in the real-browser run (2026-12-09): the owner's
+    approval dialog appeared after 7.5 s, from the 15 s snapshot poll.
+    """
+
+    def _published_on_request(self):
+        sent = []
+        with mock.patch("sessions_app.collaboration.events.publish",
+                        side_effect=lambda *a, **kw: sent.append(kw)), \
+                self.captureOnCommitCallbacks(execute=True):
+            grant = self._request()
+        return grant, sent
+
+    def test_a_new_request_reaches_the_browser_that_offered_the_share(self):
+        from .collaboration import events as ev
+        from .collaboration import host_bindings
+
+        record = host_bindings.get(self.host_binding)
+        grant, sent = self._published_on_request()
+        self.assertIsNone(grant.target_context, "the owner has not answered yet")
+        self.assertIn({"binding_id": record["browser_binding_id"]}, sent)
+        self.assertIn({"user_id": self.bob.id, "context": record["owner_context"]}, sent)
+        # And the owner's real principal group is one a browser of theirs actually joins.
+        self.assertNotEqual(ev.principal_group(self.bob.id, record["owner_context"]),
+                            ev.principal_group(self.bob.id, None))
+
+    def test_only_the_share_owner_is_addressed_this_way(self):
+        """A share that is not the target's (a stale or crossed id) adds no recipient."""
+        from .collaboration import grants as g
+
+        grant, _ = self._published_on_request()
+        grant.target_id = self.alice.id
+        self.assertEqual(g._owner_recipients(grant), [])
+
+    def test_once_the_owner_has_answered_their_own_context_is_used(self):
+        grant, _ = self._published_on_request()
+        sent = []
+        with mock.patch("sessions_app.collaboration.events.publish",
+                        side_effect=lambda *a, **kw: sent.append(kw)), \
+                self.captureOnCommitCallbacks(execute=True):
+            self._approve(grant)
+        contexts = [kw.get("context") for kw in sent if kw.get("user_id") == self.bob.id]
+        self.assertEqual(len(contexts), 1, "addressed once, by the answer's own context")

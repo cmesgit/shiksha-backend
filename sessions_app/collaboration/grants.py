@@ -413,6 +413,25 @@ def _apply(grant, to_state, *, reason="", event_type, actor_user=None,
     return grant
 
 
+def _owner_recipients(grant):
+    """The owner's browser and principal, read from the share the grant is aimed at."""
+    if not grant.host_binding_id:
+        return []
+    from . import host_bindings as host_store
+    try:
+        record = host_store.get(str(grant.host_binding_id), include_lapsed=True)
+    except host_store.StoreUnavailable:
+        return []
+    if not record or record.get("owner_user_id") != str(grant.target_id):
+        return []
+    out = []
+    if record.get("browser_binding_id"):
+        out.append({"binding_id": record["browser_binding_id"]})
+    if record.get("owner_context"):
+        out.append({"user_id": grant.target_id, "context": record["owner_context"]})
+    return out
+
+
 def _notify_after_commit(grant):
     """Tell both ends to refetch — only once the transition is durable.
 
@@ -430,6 +449,13 @@ def _notify_after_commit(grant):
         {"user_id": grant.target_id,
          "context": (grant.target_context or {}).get("context")},
     ]
+    if not grant.target_context:
+        # 🔴 Until the owner answers, the grant does not know their context, so the line above
+        # addresses `collab.u.<owner>.none`, a group no browser joins. The host binding is
+        # never a browser's binding either. Without this, the owner's browser learned of a
+        # request only from its 15 s snapshot poll (seen 2026-12-09: 7.5 s). The share the
+        # request is aimed at knows its owner: their context and the browser that offered it.
+        recipients.extend(_owner_recipients(grant))
 
     def _publish():
         for kwargs in recipients:

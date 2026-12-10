@@ -128,6 +128,27 @@ request at once, so the 7.5 s suggests the socket push did not arrive and the po
 
 Not investigated further. Worth checking before a teacher concludes the request did not send.
 
+**Cause found and fixed 2026-12-10 (server).** The push never reached the owner's browser for a
+new request:
+- `grants._notify_after_commit` addressed the owner as `principal_group(target_id,
+  target_context.context)`. But `target_context` is only set when the owner answers, so for a
+  request it went to `collab.u.<owner>.none`, a group no browser joins.
+- Its other owner-side recipient was the **host** binding's group, which is the companion's
+  share, never a browser's binding.
+- So the owner's dialog appeared only on the next 15 s snapshot poll, which fits both 7.5 s and
+  1.8 s.
+
+**The fix:** while a grant has no target context, `_owner_recipients` reads the share it is aimed
+at. If that share's `owner_user_id` is the grant's target, the event is also addressed to the
+browser that offered it (`browser_binding_id`) and to the owner's real principal group
+(`owner_context`). Once the owner has answered, their own context is used as before.
+
+**Tests:** `tests_collaboration_grants.OwnerNotificationTests` (3). 290 related collaboration
+tests pass.
+
+**Not yet seen live in a browser**: the next real-browser run should show the owner's dialog
+within a second of the teacher's request.
+
 ### 3.4 Recorded — a wrong `--api-base` cost the pairing
 
 This one was the operator's mistake, not a defect in the code, but its effect is worth knowing:
