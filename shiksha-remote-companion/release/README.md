@@ -12,6 +12,15 @@ your PC" → **More info → Run anyway** once. Fine for a pilot, not for studen
 at large. The manifest says `"authenticode": "unsigned"`, and only a build
 compiled with `allow_unsigned_artifact` accepts it.
 
+## Unsigned pilot package (today)
+
+`release/make-pilot.sh` builds the companion and the watchdog in release mode and packages them with the launchers and README from `release/pilot/`. The output is `release/out/shiksha-companion-<version>-pilot-unsigned-win-x64.zip`, with a `SHA256SUMS.txt` inside.
+
+- It needs no installer, no release key and no certificate. It's for a small invited pilot only.
+- Remote control needs `trust-key.txt` next to the launchers: the production server's control public key, from `manage.py print_control_public_key`.
+- PCs with Smart App Control turned on can't run it.
+- 🔴 Smoke-test it only with an `api-base.txt` pointing at a local server. Without one it talks to production, and a PC paired elsewhere would send that pairing's refresh token there.
+
 ## One-time setup (owner)
 
 1. **Release key.** On an offline machine:
