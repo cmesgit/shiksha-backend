@@ -187,7 +187,7 @@ class NormalizeSubjectLabelTests(TestCase):
         self.assertEqual(normalize_subject_label("History"), "History")
 
     def test_important_english_keeps_the_subject_not_the_textbook_name(self):
-        # 🔴 The opposite rule from Social Science: "English" is already the
+        # Note: The opposite rule from Social Science: "English" is already the
         # real subject, and what follows the dash is a textbook/component
         # name. Stripping the WRONG side would show "Main Reader" or
         # "Honeydew" instead of "English" — this is the case a blanket
@@ -225,7 +225,7 @@ class NormalizeSubjectLabelTests(TestCase):
         self.assertEqual(normalize_subject_label("Accountancy"), "Accountancy")
 
     def test_important_the_parenthetical_form_of_the_generic_prefix_also_resolves(self):
-        # 🔴 The bug a first version of this fix missed: "Social Science"
+        # Note: The bug a first version of this fix missed: "Social Science"
         # can prefix the real topic with a PARENTHESIS instead of a dash —
         # "Social Science (Geography)" — and the plain trailing-paren strip
         # discarded exactly the wrong half, leaving the useless bare

@@ -8,18 +8,18 @@ property rather than a UX choice:
     POST pairings/{id}/poll/    companion  waits, holding the secret
     POST pairings/{id}/finalize/companion  confirms LOCALLY, gets credentials
 
-🔴 **A stolen browser session cannot pair, and neither can a stolen code.**
+Note: **A stolen browser session cannot pair, and neither can a stolen code.**
 The browser step names the account; the companion step proves possession of
 the key *and* a local human action on the desktop. T02 is exactly the claim
 that neither alone suffices, so nothing may ever collapse these into one
 call — not "for convenience", not for a test fixture.
 
-🔴 **Secrets are generated here and never stored.** The device secret and
+Note: **Secrets are generated here and never stored.** The device secret and
 the user code exist in exactly one response each. What persists is a keyed
 hash: HMAC-SHA256 under a server key, so a database copy does not yield
 either value, and the code stays *findable* without a plaintext column.
 
-🔴 **Device credentials are subordinate.** The access token carries
+Note: **Device credentials are subordinate.** The access token carries
 `typ=shiksha-device+jwt`, a `cnf.jkt` binding it to the device key, and
 scopes that name only companion operations. `authenticate_device` refuses a
 token lacking any of those, so a device credential can never be presented to
@@ -29,7 +29,7 @@ here.
 RC-007b adds the other half: what happens to a credential *after* it is
 issued — rotation with reuse detection, liveness, and revocation.
 
-🔴 **Refresh reuse is treated as theft, not as a retry.** Rotation is
+Note: **Refresh reuse is treated as theft, not as a retry.** Rotation is
 atomic and the previous hash is kept for exactly one generation, so
 presenting a spent refresh token means two parties hold the credential:
 either the device replayed (harmless but indistinguishable) or someone
@@ -146,7 +146,7 @@ def format_code(code: str) -> str:
 def normalise_code(raw) -> str:
     """Accept what a human types: spacing, hyphens and case are not secrets.
 
-    🔴 Normalising is NOT the same as widening the alphabet — a character
+    Note: Normalising is NOT the same as widening the alphabet — a character
     outside the 32 symbols still fails to match any stored hash, because the
     lookup is over the hash of the normalised string.
     """
@@ -187,7 +187,7 @@ def mint_access_token(device, thumbprint):
 def decode_access_token(token):
     """Decode and structurally validate a device access token.
 
-    🔴 The algorithm list is fixed and `typ` is checked explicitly. Without
+    Note: The algorithm list is fixed and `typ` is checked explicitly. Without
     the `typ` check an ordinary SimpleJWT user token signed with a colliding
     key would decode here and authorize a device route — the exact
     "device credentials cannot call user APIs" inversion, in reverse.
@@ -292,7 +292,7 @@ def create_pairing(*, jwk, thumbprint, name, platform, arch, app_version):
 def pairing_from_secret(pairing_id, secret):
     """Load a live pairing whose secret matches, or raise 404/410.
 
-    🔴 A wrong secret and a nonexistent pairing are the same 404, so the id
+    Note: A wrong secret and a nonexistent pairing are the same 404, so the id
     space cannot be probed. An *expired* pairing is 410 only once the secret
     has already matched — telling a stranger "that expired" would confirm the
     id existed.
@@ -397,7 +397,7 @@ def register_failed_confirm(code):
 def finalize_pairing(pairing, thumbprint):
     """Step 3. One atomic redemption; returns `(device, access, refresh)`.
 
-    🔴 `select_for_update` plus the state transition inside one transaction
+    Note: `select_for_update` plus the state transition inside one transaction
     is what makes redemption single-use: two companions racing the same
     secret cannot both receive credentials, because the loser re-reads a row
     that is already `finalized`.
@@ -475,7 +475,7 @@ def finalize_pairing(pairing, thumbprint):
 # PairedDevice.last_seen_at's docstring: "Coarse on purpose — persisted at
 # most every 5 minutes. Real liveness is a Redis record with a short TTL (see below);
 # this column must never gate a lease."
-# 🔴 The TTL must outlast the companion's device heartbeat (HEARTBEAT_INTERVAL_MS = 10 s in
+# Note: The TTL must outlast the companion's device heartbeat (HEARTBEAT_INTERVAL_MS = 10 s in
 # crates/core/src/drivers.rs) with room for a missed beat. It was 6 s, so a healthy, idle device
 # read "Offline" about 40% of the time (seen on real Windows, 2026-12-07/08: the owner page flapped
 # every few seconds and could not offer "Allow remote assistance"). 25 s = two beats plus slack.
@@ -491,7 +491,7 @@ def mark_online(device):
     """Record liveness in Redis, and persist `last_seen_at` at most every 5
     minutes.
 
-    🔴 The DB write is throttled deliberately. A 10-second heartbeat per
+    Note: The DB write is throttled deliberately. A 10-second heartbeat per
     device that wrote a row every time would put a sustained write load on
     the one box whose `max_connections` is the capacity wall. Redis carries
     the truth; the column is for a human reading the device list.
@@ -513,7 +513,7 @@ def mark_online(device):
 
 
 def is_online(device_id):
-    """🔴 Never consult this for authorization. It answers "should the UI say
+    """Note: Never consult this for authorization. It answers "should the UI say
     online", and a stale or flushed cache must not be able to grant or deny
     anything."""
     from django.core.cache import cache
@@ -534,17 +534,17 @@ def rotate_credentials(device_id, refresh_token, thumbprint):
 
     Returns `(device, access_token, refresh_token)`.
 
-    🔴 **Presenting the PREVIOUS refresh token revokes the device.** Two
+    Note: **Presenting the PREVIOUS refresh token revokes the device.** Two
     parties holding one single-use credential is either a replay or a theft,
     and the two are indistinguishable from here — so this takes the hostile
     reading. That is the standard OAuth refresh-rotation response and it is
     the whole reason `previous_credential_hash` exists on the model.
 
-    🔴 `select_for_update` means two concurrent refreshes cannot both
+    Note: `select_for_update` means two concurrent refreshes cannot both
     succeed: the loser re-reads a row whose current hash has already moved
     on, and is then treated as reuse.
 
-    🔴 **The reuse branch revokes OUTSIDE the transaction, and that is not a
+    Note: **The reuse branch revokes OUTSIDE the transaction, and that is not a
     style choice.** The first version of this function was wrapped in
     `@transaction.atomic` and called `revoke_device` before raising — so the
     raise rolled back the very revocation it was reporting. The caller got
@@ -576,7 +576,7 @@ def rotate_credentials(device_id, refresh_token, thumbprint):
                                status=401)
 
         if hashes_match(refresh_token, device.previous_credential_hash):
-            # 🔴 Theft, as far as this code is concerned. Flagged here and
+            # Note: Theft, as far as this code is concerned. Flagged here and
             # acted on after the transaction closes — see the docstring.
             reuse_detected = True
         else:
@@ -596,7 +596,7 @@ def rotate_credentials(device_id, refresh_token, thumbprint):
             device.credential_hash = keyed_hash(issued)
             device.credential_expires_at = timezone.now() + timezone.timedelta(
                 days=REFRESH_TOKEN_TTL_DAYS)
-            # 🔴 Bumping the version invalidates every outstanding access
+            # Note: Bumping the version invalidates every outstanding access
             # token for this device — `authenticate_device` compares
             # `cred_ver`. Rotation is therefore also a revocation of
             # whatever came before it.
@@ -620,16 +620,16 @@ def rotate_credentials(device_id, refresh_token, thumbprint):
 def revoke_device(device, *, reason="unlinked"):
     """Unlink a device and terminate everything it holds.
 
-    🔴 Order matters and the contract states it: "revoke bindings/grants
+    Note: Order matters and the contract states it: "revoke bindings/grants
     first". A caller that marked the device revoked and *then* failed partway
     through terminating grants would leave a live grant pointing at a device
     nobody can stop through the normal path.
 
-    🔴 `credential_version` is bumped so outstanding access tokens die inside
+    Note: `credential_version` is bumped so outstanding access tokens die inside
     their own 5-minute window — `PairedDevice`'s docstring is explicit that
     holding a valid token must not be sufficient.
 
-    🔴 **v1 grants go through the state machine, not a bulk UPDATE.** Until
+    Note: **v1 grants go through the state machine, not a bulk UPDATE.** Until
     RC-008 part 2a there was no state machine, so this terminated grants with
     a single ``.update()``. That is now wrong for v1 rows: it would skip the
     version bump, the audit row and the notification, leaving a browser

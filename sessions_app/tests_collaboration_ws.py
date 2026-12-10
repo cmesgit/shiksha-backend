@@ -6,18 +6,18 @@ See `docs/architecture/shiksha-remote/tasks/phase-1/RC-006.md` and
 Three things about how these tests are built, each of which is the difference
 between testing something and testing nothing:
 
-🔴 **The socket tests are `TransactionTestCase`.** The consumer reaches the
+Note: **The socket tests are `TransactionTestCase`.** The consumer reaches the
 database through `database_sync_to_async` (the feature-flag read), i.e. on a
 different thread, which cannot see an outer atomic block's uncommitted rows.
 A plain `TestCase` makes `feature_enabled()` return the *default* False and
 every socket closes 4404 — a suite that passes for the wrong reason.
 
-🔴 **The refusals assert a close CODE, not merely "not connected".** A socket
+Note: **The refusals assert a close CODE, not merely "not connected".** A socket
 that was rejected for the right reason and one rejected because a fixture was
 malformed look identical from `connected == False`. Where the code is the
 claim, the code is asserted.
 
-🔴 **The negative tests here were mutation-checked.** Each one was re-run
+Note: **The negative tests here were mutation-checked.** Each one was re-run
 against a deliberately broken implementation to prove it goes red; the
 mapping is recorded in `evidence/collaboration-socket.md`. This project has
 now been bitten twice by negative tests that passed vacuously (RC-031's
@@ -259,7 +259,7 @@ class CollaborationSocketTestBase(TransactionTestCase):
     async def cleanup(comm):
         """Best-effort teardown.
 
-        🔴 Not a swallowed assertion — a swallowed *harness* race. asgiref's
+        Note: Not a swallowed assertion — a swallowed *harness* race. asgiref's
         `ApplicationCommunicator.receive_output` cancels the application
         future on its timeout path, and `send_input` then re-raises that as
         `CancelledError`, so a `disconnect()` issued after the consumer has
@@ -271,7 +271,7 @@ class CollaborationSocketTestBase(TransactionTestCase):
         Every assertion in this module is made on the close CODE, captured
         by `close_code` before this ever runs.
 
-        🔴 `asyncio.CancelledError` derives from **BaseException**, not
+        Note: `asyncio.CancelledError` derives from **BaseException**, not
         Exception, so a bare `except Exception` does not catch it — which is
         exactly how the first attempt at this helper failed to fix anything.
         A genuine application crash still surfaces: asgiref re-raises the
@@ -566,7 +566,7 @@ class SocketVocabularyTest(CollaborationSocketTestBase):
         self.assertEqual(async_to_sync(run)()["type"], "pong")
 
     def test_an_input_frame_closes_the_socket(self):
-        """🔴 The refusal that matters most. Input rides the LiveKit data
+        """Note: The refusal that matters most. Input rides the LiveKit data
         channel under ADR-02 Option C; this socket has no inbound verb for
         pointer, keyboard, consent or grant mutation. If this test ever goes
         green against a consumer that ACCEPTS the frame, a new authorization
@@ -604,7 +604,7 @@ class SocketVocabularyTest(CollaborationSocketTestBase):
         """A multi-byte payload passes a naive len() ceiling at roughly a
         quarter of its real size. '🔴' is 4 bytes, 1 character.
 
-        🔴 **This test was VACUOUS on first writing and the mutation sweep
+        Note: **This test was VACUOUS on first writing and the mutation sweep
         caught it — the third such case in this project.** It built the frame
         with a plain `json.dumps`, whose default `ensure_ascii=True` escapes
         every '🔴' to `\\ud83d\\udd34` — twelve ASCII characters. The frame
@@ -703,7 +703,7 @@ class SocketFeatureFlagTest(CollaborationSocketTestBase):
 
 
 class SocketAttendanceTest(CollaborationSocketTestBase):
-    """🔴 This socket must not be mistaken for presence.
+    """Note: This socket must not be mistaken for presence.
 
     `GroupSessionChatConsumer` increments `active_connections`, which
     group_session_views uses as the room-capacity gate. A control socket that
@@ -911,7 +911,7 @@ class EventAddressingTest(SimpleTestCase):
         return layer.sent
 
     def test_an_unaddressed_event_raises_rather_than_broadcasting(self):
-        """🔴 The failure this module exists to prevent: 'no input, tokens,
+        """Note: The failure this module exists to prevent: 'no input, tokens,
         filenames or grants in broad room groups'. There is no room fan-out to
         fall back to, so publishing without a recipient must raise."""
         with self.assertRaises(ValueError):

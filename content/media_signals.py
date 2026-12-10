@@ -2,7 +2,7 @@
 
 design_handoff_content_studio Phase 4.
 
-⚠ This IS a ``post_save`` signal, deliberately — and that is not a
+Note: This IS a ``post_save`` signal, deliberately — and that is not a
 contradiction of the rule in ``revisions.py`` that forbids one.
 
 ``ContentRevision`` is a record of *what a person did*, so a signal firing

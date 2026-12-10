@@ -17,7 +17,7 @@ testing the wrong layer.
     POST   grants/{id}/resume/      D  physical re-approval
     POST   grants/{id}/terminate/   B|D stop
 
-🔴 **Two authentication planes, never interchangeable.** Browser routes take
+Note: **Two authentication planes, never interchangeable.** Browser routes take
 cookie auth plus CSRF plus an exact Origin (``collaboration_endpoint``).
 Device routes take a device access token plus a DPoP proof and **no cookie
 is ever consulted** (``device_endpoint`` + ``authenticate_device``). A
@@ -25,13 +25,13 @@ device credential must not be able to drive a browser route and a logged-in
 user must not be able to drive a device one — that separation is what makes
 "only the companion can activate" true rather than aspirational.
 
-🔴 **The lease route is deliberately not idempotency-cached.** Every other
+Note: **The lease route is deliberately not idempotency-cached.** Every other
 mutation requires an ``Idempotency-Key`` and replays the stored result; a
 lease must not, because replaying a cached lease is precisely the thing a
 three-second deadline exists to prevent. The contract says so in the lease
 row: *"not idempotency-cached like mutations"*.
 
-🔴 **A lease is never returned to a browser.** ``activate`` and ``resume``
+Note: **A lease is never returned to a browser.** ``activate`` and ``resume``
 answer a device, and only a device. ``api-contracts.md``: *"Do not return
 device credential, signed activation, lease or other participant context
 secrets to room viewers."*
@@ -63,7 +63,7 @@ def _person(user):
 def serialize_grant(grant):
     """The contract's ``Grant`` shape.
 
-    🔴 What is deliberately absent: the consent-nonce hash, the activation
+    Note: What is deliberately absent: the consent-nonce hash, the activation
     ticket, any lease, the device credential and both auth-session ids. The
     context snapshots are summarised to a bare context name — a profile id
     and a tracked session id are participant secrets, not grant metadata.
@@ -159,7 +159,7 @@ def _route(name):
 def create_grant(request):
     """Ask a participant for control of their desktop.
 
-    🔴 The controller and target are derived server-side — the controller
+    Note: The controller and target are derived server-side — the controller
     from the authenticated principal, the target from the *host binding's*
     owner. The contract is explicit: "no client controller/target IDs".
     A body that could name its own target would let anyone push a consent
@@ -398,7 +398,7 @@ def _activate(request, grant_id, *, path_name):
 def renew_lease(request, grant_id):
     """Every second, for as long as control lasts.
 
-    🔴 No ``Idempotency-Key`` and no replay cache — see the module
+    Note: No ``Idempotency-Key`` and no replay cache — see the module
     docstring. A replayed lease is a lease that outlives its own deadline.
     """
     device = device_svc.authenticate_device(

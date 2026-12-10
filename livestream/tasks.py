@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/livestream/tasks.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/livestream/tasks.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/livestream/tasks.py
 #
 # SUPERSEDES the set-1 tasks.py. Includes everything from set 1
@@ -6,7 +6,7 @@
 #
 # NEW: sync_open_session_statuses() — a 1-minute sweep that calls
 # session.sync_status() on every non-terminal session, so the reconnection
-# ladder (RECONNECTING → PAUSED → COMPLETED) advances on a TIMER and the stored
+# ladder (reconnecting → paused → completed) advances on a TIMER and the stored
 # `status` column stops drifting from what computed_status() displays. It
 # broadcasts only on a real transition. Wire it into beat at */1 min.
 #

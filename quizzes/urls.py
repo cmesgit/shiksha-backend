@@ -158,7 +158,7 @@ urlpatterns = [
 
     # ── Admin: Academy Quizzes (verification queue) ───────────────────────────
     path("quizzes/admin/", AdminQuizListView.as_view()),
-    # ⚠ ORDER MATTERS. "quizzes/admin/<uuid:pk>/" below is a catch-all for any
+    # Note: ORDER MATTERS. "quizzes/admin/<uuid:pk>/" below is a catch-all for any
     # single path segment after "admin/" — it only leaves room for "bank/" and
     # "tags/" (added for the public Quiz Hub's admin authoring screens) to
     # work AT ALL because neither string parses as a UUID, exactly the same
@@ -169,7 +169,7 @@ urlpatterns = [
     # them below it.
     path("quizzes/admin/bank/", AdminBankQuestionListCreateView.as_view()),
     # Above the <uuid:pk> route below it: "summary" is not a UUID so ordering
-    # is not load-bearing today, but keeping every literal segment ahead of
+    # is not needed today, but keeping every literal segment ahead of
     # the converter keeps that true if the converter is ever loosened.
     path("quizzes/admin/bank/summary/", AdminBankQuestionSummaryView.as_view()),
     path("quizzes/admin/bank/<uuid:pk>/", AdminBankQuestionDetailView.as_view()),

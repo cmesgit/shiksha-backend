@@ -20,7 +20,7 @@ schema had no home for:
                             profile or teacher) has seen. See TOUR_SYSTEM_SPEC.md
                             §4.1 for the full design.
 
-WHY UserSession EXISTS AT ALL
+WHY UserSession exists at all
 ─────────────────────────────
 simplejwt's OutstandingToken already enumerates live refresh tokens, but it
 carries no device/IP columns and — more importantly — a *single* browser mints

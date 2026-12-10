@@ -2,7 +2,7 @@
 
 design_handoff_content_studio Phase 1.
 
-⚠ **Call ``record_revision`` explicitly from the admin views. Never wire it to
+Note: **Call ``record_revision`` explicitly from the admin views. Never wire it to
 a ``post_save`` signal.** A signal fires during migrations, during
 ``seed_content`` and ``_homepage_seed_data`` (which writes ~150 homepage rows
 in a single run), and on the public site's own writes. The History screen would

@@ -12,13 +12,13 @@ parse, authenticate the plane, delegate and serialise.
     PATCH  host-bindings/{id}/preferences/ B|D the assistance switch
     DELETE host-bindings/{id}/           B|D stop sharing
 
-🔴 **Who may advance a binding is the security property here.** The owner's
+Note: **Who may advance a binding is the security property here.** The owner's
 browser creates it and can stop it; only the *device* can share, declare
 ready, or heartbeat. "No browser API can cause unattended capture" is
 enforced by that split, not by a comment — a browser that could call
 ``share`` would be a browser that could start a screen capture.
 
-🔴 **The join token is returned exactly once, to a device.** It is a
+Note: **The join token is returned exactly once, to a device.** It is a
 credential; it never appears in a browser response, in the GET body, or in
 a log.
 """
@@ -221,7 +221,7 @@ def _load(host_binding_id):
 def share_display(request, host_binding_id):
     """The device reports a local display selection and gets a join token.
 
-    🔴 Device plane only. A browser reaching this would be a browser able to
+    Note: Device plane only. A browser reaching this would be a browser able to
     start a capture, which is the single thing the contract says no browser
     API may do.
     """

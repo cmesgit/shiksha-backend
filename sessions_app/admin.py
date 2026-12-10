@@ -65,12 +65,13 @@ class PrivateSessionAdmin(admin.ModelAdmin):
 
     inlines = [SessionParticipantInline]
 
-    # 🔥 FIX: Bulk delete (admin action)
+    # Delete rows one by one, so each model's own delete() runs.
+    # The default bulk delete skips it.
     def delete_queryset(self, request, queryset):
         for obj in queryset:
             obj.delete()
 
-    # 🔥 FIX: Single delete
+    # Same reason for the single-row delete.
     def delete_model(self, request, obj):
         obj.delete()
 

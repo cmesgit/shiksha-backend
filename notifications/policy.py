@@ -23,7 +23,7 @@
 # in-app + WebSocket are ALWAYS on for every verb (that's the bell); the
 # matrix below only governs the three "away from the app" channels.
 #
-# ⚠️ NEVER leave a TIME-CRITICAL verb routed only to channels that aren't
+# Note: NEVER leave a TIME-CRITICAL verb routed only to channels that aren't
 # configured on the deployment. A level is an *intent*, not a delivery: an
 # unconfigured channel drops the message with no error, and SMS is worse
 # than silent — with SMS_PROVIDER unset it defaults to the `console`

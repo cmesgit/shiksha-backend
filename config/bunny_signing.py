@@ -39,7 +39,7 @@ DIFFERENT hash inputs; do not merge them.
    reach the client. Callers therefore ask the server for a short-lived
    signed URL per playback instead of building one.
 
-   IMPORTANT OPERATIONAL NOTE: signing is only *enforced* once the Bunny
+   Important operational note: signing is only *enforced* once the Bunny
    library itself has "Embed View Token Authentication" switched ON. With it
    off, Bunny happily serves both signed and unsigned URLs, so this module
    raises the ceiling but the ops toggle is what closes the door. See

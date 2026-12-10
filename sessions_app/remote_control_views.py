@@ -21,7 +21,7 @@ always answered 409 ``not_sharing``. Demoting it turns "unreachable by
 accident" into "refused on purpose", which is the difference between a
 guarantee and a coincidence.
 
-🔴 **The one real hole this closes.** ``revoke_remote_control`` looked a
+Note: **The one real hole this closes.** ``revoke_remote_control`` looked a
 grant up by raw ``id`` with no ``schema_version`` filter, so a **v1**
 grant — one belonging to the new collaboration plane — could be terminated
 through here. That bypasses ``collaboration.grants`` entirely: no version
@@ -94,7 +94,7 @@ def request_remote_control(request, session_id):
 def respond_remote_control(request, session_id):
     """Retired. Cannot move any grant to ``active``.
 
-    🔴 This is the endpoint the retirement is actually about. A browser
+    Note: This is the endpoint the retirement is actually about. A browser
     click must never be sufficient to open an injection gate, and while this
     existed it was.
     """
@@ -112,7 +112,7 @@ def revoke_remote_control(request, session_id):
     the opposite of safe. Retiring the ways to *start* something while
     keeping the way to *stop* it is the correct asymmetry.
 
-    🔴 Restricted to ``schema_version = 0``. A v1 grant must be terminated
+    Note: Restricted to ``schema_version = 0``. A v1 grant must be terminated
     through ``collaboration.grants.terminate`` so the version moves, the
     audit row is written and both ends are told; see this module's
     docstring for what went wrong when it was not.

@@ -16,20 +16,20 @@ Four phases, from the contract: ``awaiting_local_share`` → ``joining`` →
     POST   host-bindings/{id}/heartbeat/ D  every 2s while sharing
     DELETE host-bindings/{id}/         B|D stop sharing
 
-🔴 **A browser can never cause capture.** The owner's browser registers an
+Note: **A browser can never cause capture.** The owner's browser registers an
 *intent* and gets back an id; it is the companion, after a local display
 selection the user performed on the desktop, that calls ``share`` and
 receives a join token. "No browser API can cause unattended capture" is the
 contract's wording, and the split between who creates the binding and who
 can advance it is how that is enforced rather than merely stated.
 
-🔴 **Failed and closed are terminal, and that is deliberate.** The contract
+Note: **Failed and closed are terminal, and that is deliberate.** The contract
 says "Failed/closed bindings cannot restart, so create a fresh binding after
 local approval". A binding that could be revived would let a capture that
 stopped for an unexplained reason resume without the owner touching the
 device again.
 
-🔴 **`allow_requests` defaults False.** A device that is sharing a screen
+Note: **`allow_requests` defaults False.** A device that is sharing a screen
 is not thereby offering it for control. The owner enables assistance
 separately, and setting it back to False cancels pending requests while
 leaving active control to an explicit Stop — turning the switch off must
@@ -364,7 +364,7 @@ def mark_ready(host_binding_id, *, device, participant_sid, track_sid,
                capture_generation, verify_sid=None):
     """The track is actually published, verified against LiveKit.
 
-    🔴 ``verify_sid`` is injected rather than called directly so the
+    Note: ``verify_sid`` is injected rather than called directly so the
     verification is testable without LiveKit credentials — the same reason
     RC-006 patches ``bindings._fetch_room_roster``. It must still be
     *supplied* in production: a companion asserting its own SID is a
@@ -405,7 +405,7 @@ def mark_ready(host_binding_id, *, device, participant_sid, track_sid,
 
     generation = _coerce_generation(capture_generation)
 
-    # 🔴 A re-declare that MOVES the capture under a grant that was already
+    # Note: A re-declare that MOVES the capture under a grant that was already
     # activated against the old one.
     #
     # Re-entering `ready/` is legitimate twice over: before activation, and
@@ -538,7 +538,7 @@ def close(host_binding_id, *, principal=None, device=None,
 def _has_activated_grant(host_binding_id):
     """Is a grant on this binding injecting input right now?
 
-    🔴 ACTIVE only, and the two exclusions are the whole subtlety:
+    Note: ACTIVE only, and the two exclusions are the whole subtlety:
 
     * **APPROVED** has not been activated — its `capture_generation` is still
       null, because the server learns it from the companion's activate request.

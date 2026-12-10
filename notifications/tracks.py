@@ -84,7 +84,7 @@ _VERB_TRACKS = {
 
 
 def track_for_verb(verb):
-    """Resolve a dotted verb to ACADEMY / SKILL / NEUTRAL.
+    """Resolve a dotted verb to academy / skill / neutral.
 
     Never raises and never guesses beyond the tables above: an unknown verb
     is NEUTRAL (visible in both bells) rather than silently academy.

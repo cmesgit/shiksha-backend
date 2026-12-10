@@ -1,3 +1,18 @@
+"""Course, subject and catalogue API views.
+
+URLs are in courses/urls.py. This file covers:
+
+- Public and student reads: course summary for the enrol page, my courses,
+  a course's subjects, a subject's chapters and dashboard.
+- Teacher reads: my classes, a subject's student roster, all my students.
+  Teachers reach subjects through `TeachingAssignment`.
+- Admin CRUD: courses, boards, categories, and the navbar/catalogue data.
+
+`_require_subject_access` is the shared gate for per-subject reads: the
+caller must be enrolled in the course or teach the subject.
+
+Recordings live in views_recordings.py and progress in views_progress.py.
+"""
 from .serializers import ChapterSerializer
 from .models import Chapter
 from django.db.models import Case, Count, IntegerField, Prefetch, Q, When
@@ -97,7 +112,7 @@ class CreateCourseView(APIView):
 
 
 # =========================
-# LIST OWN COURSES
+# List own courses
 # =========================
 
 class MyCoursesView(APIView):
@@ -686,7 +701,7 @@ class SubjectChaptersView(APIView):
 
 
 # =========================
-# TEACHER ROSTER ROWS
+# Teacher roster rows
 # =========================
 # A "student" in this app is a LearnerProfile, NOT a User: one account holds
 # many learner profiles, so a parent with three enrolled children is 1 user and
@@ -769,7 +784,7 @@ def _roster_row(enrollment, profile, request=None):
     account is reported separately as ``account_id``/``email``/``username`` so
     a teacher can still tell which family a student belongs to.
 
-    ⚠️ Several rows legitimately share the same ``account_id`` and ``email``
+    Note: Several rows legitimately share the same ``account_id`` and ``email``
     (siblings), so never treat those as a student identifier.
 
     ``request`` is needed to absolutise the avatar URL — see the note on the
@@ -896,7 +911,7 @@ class SubjectStudentsView(APIView):
 
 
 # =========================
-# SUBJECTS BY COURSE TITLE
+# Subjects by course title
 # =========================
 
 class SubjectsByCourseTitleView(APIView):
@@ -975,7 +990,7 @@ class SubjectsByCourseTitleView(APIView):
 
 
 # =========================
-# TEACHER ALL STUDENTS
+# Teacher all students
 # =========================
 
 class TeacherAllStudentsView(APIView):
@@ -1081,7 +1096,7 @@ class TeacherAllStudentsView(APIView):
 
 
 # =========================
-# STUDENT'S OWN SUBJECTS
+# Student's own subjects
 # =========================
 
 class MySubjectsView(APIView):
@@ -1125,7 +1140,7 @@ class MySubjectsView(APIView):
 
 
 # =========================
-# ADMIN — LIST ALL COURSES
+# Admin — list all courses
 # =========================
 
 class AdminCourseListView(APIView):
@@ -1158,7 +1173,7 @@ class AdminCourseListView(APIView):
 
 
 # =========================
-# ADMIN BOARD CRUD
+# Admin board crud
 # =========================
 
 class AdminBoardListCreateView(APIView):
@@ -1230,7 +1245,7 @@ class AdminBoardDetailView(APIView):
 
 
 # =========================
-# ADMIN COURSE CATEGORY CRUD
+# Admin course category crud
 # =========================
 # CourseCategory powers the public catalog's category/group filters and the
 # navbar mega-menu's "competitive" tab (see PublicCourseCatalogView /
@@ -1279,7 +1294,7 @@ class AdminCourseCategoryDetailView(APIView):
 
 
 # =========================
-# ADMIN COURSE-BY-BOARD + COURSE CRUD
+# Admin course-by-board + course crud
 # =========================
 
 class AdminBoardCoursesView(APIView):
@@ -1366,7 +1381,7 @@ def _apply_course_thumbnail(course, request):
     ``object-fit: cover``, and because the CMS validator already caps it at
     2560px / 5 MB.
 
-    ⚠ Assigning to ``.name`` (rather than to the field itself) is what keeps
+    Note: Assigning to ``.name`` (rather than to the field itself) is what keeps
     the file uncopied: ``FileField.pre_save`` only re-saves — and imagekit only
     re-processes — a file whose ``_committed`` is False, and setting ``.name``
     on the existing FieldFile leaves it True.
@@ -1556,7 +1571,7 @@ class AdminCourseDetailView(APIView):
 
 
 # =========================
-# ADMIN SUBJECT CRUD
+# Admin subject crud
 # =========================
 
 class AdminCourseSubjectsView(APIView):
@@ -1855,7 +1870,7 @@ class CourseCatalogView(APIView):
         if stream_id:
             qs = qs.filter(stream_id=stream_id)
 
-        # Scope ownership to the ACTIVE LEARNER PROFILE, not the account. Keyed
+        # Scope ownership to the active learner profile, not the account. Keyed
         # on `user` this reported one sibling's enrolment as the other's: on a
         # family account child A's course showed as "Enrolled" for child B, who
         # then could not enrol in it at all. Enrollment.learner_profile exists
@@ -1891,7 +1906,7 @@ class CourseCatalogView(APIView):
             # all. PRIMARY first so the preview names the lead, not a
             # substitute; `order` then keeps it deterministic.
             #
-            # teacher__isnull=False is load-bearing, not defensive noise.
+            # teacher__isnull=False is essential, not defensive noise.
             # TeachingAssignment.teacher is SET_NULL (models.py:517-523), so
             # hard-deleting a teacher account leaves the row behind with
             # teacher_id NULL and is_active STILL True — the admin soft-end
@@ -1972,7 +1987,7 @@ class CourseCatalogView(APIView):
 
 
 # =========================
-# PUBLIC (ANONYMOUS) CATALOG — the real /courses browse page + course detail.
+# Public (anonymous) catalog — the real /courses browse page + course detail.
 # Unlike CourseCatalogView above (any *authenticated* learner), these three
 # views are AllowAny: the marketing site's course browser works for guests.
 # Only ever exposes status=PUBLISHED courses; never leaks DRAFT/ARCHIVED.
@@ -2374,7 +2389,7 @@ class PublicFacultyView(APIView):
     """GET /courses/public/faculty/ — a guest-facing teaser list of staffed,
     approved Academy faculty: name, subject area, class range. Nothing else.
 
-    🔴 **Never add a field here without checking it's safe for an
+    Note: **Never add a field here without checking it's safe for an
     unauthenticated, anonymous audience.** `TeacherProfile` carries fields
     that must NEVER be exposed publicly — `id_number` (Aadhaar) foremost,
     but also phone, bio, photo, rating. This view deliberately reads only
@@ -2784,7 +2799,7 @@ class PublicNavMenuView(APIView):
         else:
             school_category = {"key": "school", "curated": False, "tabs": tabs}
 
-        # ⚠ `curated` is load-bearing on the client, not decoration. The
+        # Note: `curated` is essential on the client, not decoration. The
         # derived competitive payload is one section that Navbar.jsx folds
         # into its own "Exam tracks" heading; a CURATED one owns its
         # headings and must replace that block wholesale. Without this flag

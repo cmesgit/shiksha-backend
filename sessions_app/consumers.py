@@ -1,3 +1,12 @@
+"""WebSocket consumers (Django Channels) for sessions and notifications.
+
+- `PrivateSessionChatConsumer`: chat inside a private session.
+- `GroupSessionChatConsumer`: chat and room events in a group session.
+- `UserNotificationConsumer`: one socket per signed-in user, used to push
+  bell notifications and session updates to the dashboards.
+
+Routes are in sessions_app/routing.py.
+"""
 import json
 import asyncio
 import logging

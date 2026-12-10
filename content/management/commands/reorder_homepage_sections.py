@@ -1,6 +1,6 @@
 """Put HomeSectionOrder into the canonical homepage running order.
 
-WHY THIS EXISTS
+Why this exists
 ---------------
 The homepage order is fully CMS-driven: ShikshaHome.jsx paints DEFAULT_ORDER
 first, then GET /content/home-section-order/ replaces it wholesale. So editing
@@ -17,7 +17,7 @@ environment after deploying the matching frontend.
 
 It is idempotent — running it twice is a no-op the second time.
 
-WHAT IT DOES NOT DO
+What it does not do
 -------------------
 It never changes `is_visible`. Hiding or showing a section is an editorial
 decision made in the admin page editor, and silently un-hiding something an

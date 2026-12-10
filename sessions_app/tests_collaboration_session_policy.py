@@ -8,7 +8,7 @@ Three layers are tested, because the decision is only real if all three hold:
 * the record (``Grant.policy`` and the activation audit row): that the companion can
   read it and there is a trace of what the owner was told.
 
-🔴 The fail-closed rows matter most: every way of not knowing must come out as a value
+Note: The fail-closed rows matter most: every way of not knowing must come out as a value
 that blocks, never as "off".
 """
 import uuid
@@ -79,7 +79,7 @@ class DerivationTests(TestCase):
 class EnforcementTests(GrantMachineBase):
 
     def test_the_ref_is_derived_from_the_session_not_asserted_by_the_caller(self):
-        """🔴 `request_control` used to pass a hardcoded {"kind": "group"}.
+        """Note: `request_control` used to pass a hardcoded {"kind": "group"}.
 
         It is the one OD-03 call site with no grant to ask, so it named the
         kind itself — and a gate told its own answer is not a gate. Every

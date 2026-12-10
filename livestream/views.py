@@ -1,3 +1,19 @@
+"""Live class API views (one teacher, a whole batch, on LiveKit).
+
+URLs are in livestream/urls.py. The flow is:
+
+1. A teacher creates a class (one-off or a recurring series).
+2. Students and the teacher call `join_live_session`, which returns a LiveKit
+   token from livestream/services/token.py.
+3. LiveKit calls `livekit_webhook` as people join and leave. The webhook
+   updates attendance and the session status, then the broadcast helpers
+   push the change to open pages over Django Channels.
+4. During the class the teacher can extend it, mute or remove a student,
+   pause it and end it.
+
+Students only see classes for their course and batch; see
+`_learner_may_access_session`.
+"""
 import json
 import uuid
 from django.conf import settings
@@ -146,7 +162,7 @@ def _notify_session_change(session, verb, title, body=""):
 
 
 # =========================
-# STUDENT SESSION LIST
+# Student session list
 # =========================
 
 class StudentLiveSessionListView(generics.ListAPIView):
@@ -215,7 +231,7 @@ class StudentLiveSessionListView(generics.ListAPIView):
 
 
 # =========================
-# TEACHER SESSION LIST
+# Teacher session list
 # =========================
 
 class TeacherLiveSessionListView(generics.ListAPIView):
@@ -573,7 +589,7 @@ def cancel_live_session(request, session_id):
 
 
 # =========================
-# RESCHEDULE / EDIT SESSION
+# Reschedule / edit session
 # =========================
 
 @api_view(["PATCH"])
@@ -954,7 +970,7 @@ def end_live_session(request, session_id):
 
 
 # =========================
-# PAUSE / RESUME SESSION
+# Pause / resume session
 # =========================
 
 @api_view(["POST"])
@@ -1069,10 +1085,10 @@ def _learner_may_access_session(learner, session):
 
     Two things every caller here used to get wrong:
 
-    · ENROLMENT WAS ACCOUNT-KEYED (`Enrollment.filter(user=user)`), so on a
+    · enrolment was account-keyed (`Enrollment.filter(user=user)`), so on a
       one-email/many-children account any sibling's enrolment authorised any
       other child.
-    · BATCH WAS NEVER CHECKED on the per-session paths, even though
+    · batch was never checked on the per-session paths, even though
       LiveSession.batch exists and the LIST view filters on it. That made the
       per-id endpoints a side door around the list's own rule — and in
       join_live_session it meant a morning-batch learner who knew a session id
@@ -1298,7 +1314,7 @@ def livekit_webhook(request):
 def _is_companion_participant(event):
     """True for a Shiksha Remote companion, which is not a human attendee.
 
-    🔴 **Checked before any session lookup or identity parsing**, and
+    Note: **Checked before any session lookup or identity parsing**, and
     deliberately on the reserved prefix alone rather than on registration.
 
     The prefix test is *fail-safe*: the worst a forged ``rcdev_`` identity
@@ -1371,7 +1387,7 @@ def _end_grants_of_departed_companion(event):
 @transaction.atomic
 def _handle_participant_join(event):
     room_name = _event_room_name(event)
-    # 🔴 Before everything. A companion publishes a screen; it is not a
+    # Note: Before everything. A companion publishes a screen; it is not a
     # person in the room, and must not open an attendance interval, count
     # toward presence, or stamp a session's "first join".
     if _is_companion_participant(event):
@@ -1752,7 +1768,7 @@ def _handle_room_finished(event):
         # END of the class when the clock agrees. Genuine endings are already
         # covered without this: end_live_session sets COMPLETED itself before
         # closing the room, and an abandoned class still resolves through
-        # teacher_left_at → RECONNECTING → PAUSED → COMPLETED.
+        # teacher_left_at → reconnecting → paused → completed.
         if session.status == LiveSession.STATUS_CANCELLED:
             continue
         if now < session.hard_end_time:

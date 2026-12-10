@@ -170,7 +170,7 @@ class SessionFileMediaSecurityTest(TestCase):
         self.assertTrue(is_authorized(_req(self.staff), self.group_file.file.name))
 
     def test_staff_cannot_read_a_private_session_file(self):
-        """🔴 CHANGED BY RC-031 — this assertion used to be assertTrue.
+        """Note: CHANGED BY RC-031 — this assertion used to be assertTrue.
 
         A PrivateSession is 1:1 tutoring; its files are recipient-only. The
         old blanket `is_staff: return True` in _check_session_file let any

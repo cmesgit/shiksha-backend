@@ -9,7 +9,7 @@ from .collaboration import grant_views
 from .collaboration import transfer_views
 from .collaboration import host_binding_views
 from .collaboration import views as collab_views
-from .views import subject_teachers, subject_students, teacher_availability  # 👈 add this
+from .views import subject_teachers, subject_students, teacher_availability
 
 urlpatterns = [
     # --- Student ---
@@ -63,7 +63,7 @@ urlpatterns = [
     path("<uuid:session_id>/files/<int:file_id>/", lf_views.delete_private_session_file,
          name="private-session-file-delete"),
 
-    # ✅ ADD THIS HERE (clean)
+    # Teacher/student pickers used when booking a private session.
     path("subjects/<uuid:subject_id>/teachers/", subject_teachers),
     path("teacher/availability/", teacher_availability,
          name="private-session-teacher-availability"),
@@ -200,7 +200,7 @@ urlpatterns = [
     # join URL or model changes, and a binding is registration AFTER the
     # existing join, never a second login.
     #
-    # 🔴 Every route below answers 404 while
+    # Note: Every route below answers 404 while
     # GlobalSettings.collaboration_bindings_enabled is False, which is its
     # default. That is NOT live_remote_access_enabled, which defaults True
     # and gates the dormant legacy path in remote_control_views.py.
@@ -291,7 +291,7 @@ urlpatterns = [
     # three shared routes dispatch on the credential actually presented, so
     # a caller cannot choose which plane validates it.
     #
-    # 🔴 These answer 404 unless BOTH collaboration_bindings_enabled and
+    # Note: These answer 404 unless BOTH collaboration_bindings_enabled and
     # collaboration_control_enabled are on; both ship False.
     path("collaboration/v1/grants/",
          grant_views.create_grant,

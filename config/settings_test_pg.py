@@ -1,6 +1,6 @@
 """Test settings on REAL PostgreSQL 16 — for the concurrency harness only.
 
-🔴 **Why this file has to exist.** `config/settings_test.py` runs SQLite, and
+Note: **Why this file has to exist.** `config/settings_test.py` runs SQLite, and
 SQLite makes `select_for_update()` a **silent no-op**. Every row-locking
 guarantee in the collaboration work is therefore unproven under the default
 suite: deleting the lock fails no test. Three tasks have now shipped owing a
@@ -36,7 +36,7 @@ from .settings_test import *  # noqa: F401,F403
 class _NoMigrations:
     """Build the schema straight from the models, skipping the migration chain.
 
-    🔴 **A deliberate scope limit, stated so nobody mistakes it for a wider
+    Note: **A deliberate scope limit, stated so nobody mistakes it for a wider
     claim.** This harness exists to prove *runtime row-locking semantics* on
     real PostgreSQL. It does **not** prove the migration chain applies on
     PostgreSQL — and in fact it cannot today, because an unrelated app
@@ -71,7 +71,7 @@ DATABASES = {
         "HOST": os.environ.get("PG_TEST_HOST", ""),
         "PORT": os.environ.get("PG_TEST_PORT", ""),
         "TEST": {"NAME": os.environ.get("PG_TEST_NAME", "test_shiksha_rc_pg")},
-        # 🔴 Must be 0 here. A persistent connection shared across the threads
+        # Note: Must be 0 here. A persistent connection shared across the threads
         # these tests spawn would serialise them and the race would never
         # occur — the harness would pass by never running the scenario.
         "CONN_MAX_AGE": 0,

@@ -1,8 +1,66 @@
-from rest_framework.exceptions import AuthenticationFailed
+from urllib.parse import urlsplit
+
+from django.conf import settings
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken
 
 from .revocation import is_revoked
+
+
+# Methods that change something. GET/HEAD/OPTIONS must never change data, so
+# they don't need the origin check.
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _allowed_origins():
+    """The sites that may send logged-in requests: our own front-end apps and
+    the API host itself. Exact matches only, never a suffix test."""
+    return set(getattr(settings, "CORS_ALLOWED_ORIGINS", ()) or ()) | set(
+        getattr(settings, "CSRF_TRUSTED_ORIGINS", ()) or ()
+    )
+
+
+def _origin_of(url):
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def check_request_origin(request):
+    """Stop other websites from acting as a logged-in user (CSRF).
+
+    Login is a cookie, and the browser attaches it to requests that ANY site
+    starts, for example a hidden form that posts to our API. DRF does not
+    check CSRF for us (it only does that inside SessionAuthentication, which
+    we don't use), so before 2026-12-10 such a form was accepted.
+
+    Browsers always say which site started a POST/PUT/PATCH/DELETE in the
+    `Origin` header, so we refuse the request when that site isn't ours.
+
+    - No `Origin`: we look at `Referer` instead.
+    - Neither header: the caller is not a browser (the mobile app, scripts),
+      and a CSRF attack always comes from a browser, so we let it through.
+    - `Origin: null` (sandboxed frames, some redirects) is refused.
+    """
+    if request.method not in UNSAFE_METHODS:
+        return
+    # settings_test.py turns this on for local work with Vite on random
+    # localhost ports. It is never on in dev or prod.
+    if getattr(settings, "CORS_ALLOW_ALL_ORIGINS", False):
+        return
+
+    origin = request.headers.get("Origin")
+    if origin is None:
+        referer = request.headers.get("Referer")
+        if not referer:
+            return
+        origin = _origin_of(referer)
+
+    if origin not in _allowed_origins():
+        # Don't echo the rejected origin back.
+        raise PermissionDenied("This request did not come from a Shikshacom site.")
 
 
 class CookieJWTAuthentication(JWTAuthentication):
@@ -51,5 +109,9 @@ class CookieJWTAuthentication(JWTAuthentication):
             user = self.get_user(validated_token)
         except AuthenticationFailed:
             return None
+
+        # Only a request that would really be logged in needs this check. An
+        # anonymous request can't do anything a CSRF attack would want.
+        check_request_origin(request)
 
         return user, validated_token

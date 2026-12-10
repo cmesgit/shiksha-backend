@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/chat/models.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/chat/models.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/chat/models.py
 """
 chat/models.py
@@ -33,7 +33,7 @@ CONVERSATION KINDS:
               kind=ROOM/context_type="course" — see migration 0006. The
               read-only `course_id` property below exists purely so code
               that hasn't migrated to context_id yet keeps working.)
-  SESSION, SUPPORT, BROADCAST — reserved kinds widened in from M3 (Phase 3
+  Session, support, broadcast — reserved kinds widened in from M3 (Phase 3
               §9); no chat code creates these yet. BROADCAST is read-only at
               the policy layer (chat/policy.py's can_post()) the moment a
               conversation has this kind, regardless of who's asking.
@@ -740,7 +740,7 @@ class ChatSuspension(models.Model):
 
 
 # ===========================================================================
-# PER-IDENTITY COMMUNICATION PREFERENCES  (Stage E · CC-020/021)
+# Per-identity communication preferences  (Stage E · CC-020/021)
 # ===========================================================================
 
 class CommPreference(models.Model):
@@ -764,7 +764,7 @@ class CommPreference(models.Model):
 
 
 # ===========================================================================
-# ACADEMIC SUPPORT TICKETS  (Stage D · CC-022, wires the reserved SUPPORT kind)
+# Academic support tickets  (Stage D · CC-022, wires the reserved SUPPORT kind)
 # ===========================================================================
 
 class SupportTicket(models.Model):

@@ -4,7 +4,7 @@ Everything that mutates enrollment / subscription state should go through here
 so the policy is in one place. Views and serializers call these helpers; they
 never poke at the models directly.
 
-ACCESS IS PER LEARNER PROFILE. Academy content is unlocked for the active
+Access is per learner profile. Academy content is unlocked for the active
 learner profile, not the account. The gate helpers therefore take an optional
 ``learner_profile`` and, when strict (the default), DENY access if no learner
 profile is supplied (e.g. a teacher-context request). Callers resolve the

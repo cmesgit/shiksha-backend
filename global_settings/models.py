@@ -257,7 +257,7 @@ class GlobalSettings(models.Model):
     # the AI path itself is never removed, only fenced behind this switch).
     # It remains OFF by default, deliberately.
     #
-    # quiz_v2_enabled is ON as of Phase 10 (migration 0008). ⚠ It gates
+    # quiz_v2_enabled is ON as of Phase 10 (migration 0008). Note: It gates
     # NOTHING: the rebuilt teacher builder, student hub, attempt and results
     # screens all shipped unconditionally, and the only mention of this flag
     # outside admin settings is the default shape in each app's AuthContext.
@@ -315,7 +315,7 @@ class GlobalSettings(models.Model):
     # ── Google sign-in (design_handoff_google_oauth) ────────────────────
     # A REAL gate: the OAuth endpoint refuses outright while this is OFF.
     #
-    # ⚠ This flag CANNOT gate the button on the login screen. `feature_flags`
+    # Note: This flag CANNOT gate the button on the login screen. `feature_flags`
     # only rides the authenticated GET /accounts/me/, and there is no public
     # settings endpoint — the login screen is pre-auth, so it has nothing to
     # read. The button is gated client-side on the build-time
@@ -335,7 +335,7 @@ class GlobalSettings(models.Model):
     # quiz_v2_enabled, this is a REAL gate: every public endpoint and every
     # new admin screen checks it.
     #
-    # ⚠ DEFAULT FLIPPED TO True IN PHASE 9 (migration 0012). It is no longer
+    # Note: Default flipped to True in phase 9 (migration 0012). It is no longer
     # a launch gate — the hub has shipped — it is a KILL SWITCH. Turning it
     # off makes every public quiz endpoint return 503 and /quiz render a
     # short "unavailable" notice. The old "coming soon" placeholder is gone,
@@ -362,12 +362,12 @@ class GlobalSettings(models.Model):
     # Like content_studio_enabled and unlike quiz_v2_enabled, this is a REAL
     # gate: every ticker surface checks it.
     #
-    # ⚠ DEFAULT FLIPPED TO True IN PHASE 9 (migration 0015). It is no longer
+    # Note: Default flipped to True in phase 9 (migration 0015). It is no longer
     # a launch gate — all eight slots have shipped — it is a KILL SWITCH.
     # Turning it off makes every ticker surface render nothing and leaves the
     # navbar strip exactly as it was before this feature existed.
     #
-    # ⚠ Unlike every other flag here, this one is ALSO in
+    # Note: Unlike every other flag here, this one is ALSO in
     # PublicConfigView.PUBLIC_FLAGS (global_settings/views.py). Two of the
     # eight slots — Auth · login and Auth · signup — are pre-auth screens,
     # and `feature_flags` only rides the authenticated GET /accounts/me/.
@@ -419,7 +419,7 @@ class GlobalSettings(models.Model):
     # gate: every verification surface and endpoint checks it, and the
     # endpoints 404 rather than 403 while it is off.
     #
-    # ⚠ PUBLIC as well as on `feature_flags`, for the same reason as
+    # Note: PUBLIC as well as on `feature_flags`, for the same reason as
     # live_ticker_enabled and admission_abroad_enabled above: the Explore
     # library is browsable by anonymous visitors, who see the badges. A flag
     # delivered only on the authenticated /accounts/me/ would be absent for
@@ -446,12 +446,12 @@ class GlobalSettings(models.Model):
     # a REAL gate: with it OFF, AdminLayout renders the existing sidebar
     # byte-for-byte, so a half-migrated nav never reaches an admin mid-rebuild.
     #
-    # ⚠ It gates NAVIGATION ONLY. Every underlying route keeps working at its
+    # Note: It gates NAVIGATION ONLY. Every underlying route keeps working at its
     # current path whichever way this is set — the redesign regroups existing
     # screens rather than replacing them, so a bookmark, a deep link or a
     # notification URL must never depend on this flag.
     #
-    # ⚠ Flipping this needs a RE-LOGIN to take effect in Admin-dashboard:
+    # Note: Flipping this needs a RE-LOGIN to take effect in Admin-dashboard:
     # its AuthContext.bootstrap() restores `user` from localStorage and never
     # refetches /accounts/me/, so feature_flags is frozen at login. See
     # CLAUDE.md rule 8 — pre-existing, but it makes a flag flip look broken.
@@ -471,13 +471,13 @@ class GlobalSettings(models.Model):
     # quiz_v2_enabled, this is a REAL gate: with it OFF the v2 routes are not
     # reachable at all and the existing dashboards render unchanged.
     #
-    # ⚠ Unlike admin_v2_enabled this does NOT gate navigation only — the v2
+    # Note: Unlike admin_v2_enabled this does NOT gate navigation only — the v2
     # screens live at their own routes (/v2 and /teacher/v2) ALONGSIDE the
     # originals rather than replacing them. So with the flag OFF those two
     # paths 404 into the dashboard redirect, and with it ON they render. No
     # existing path changes meaning either way.
     #
-    # ⚠ Both dashboard apps refetch /accounts/me/ on mount, so unlike the
+    # Note: Both dashboard apps refetch /accounts/me/ on mount, so unlike the
     # Admin console (CLAUDE.md rule 8) flipping this does NOT require a
     # re-login — but it does require a reload of an already-open tab.
     dashboards_v2_enabled = models.BooleanField(

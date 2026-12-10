@@ -8,7 +8,7 @@ Every outgoing message body is screened by two independent checks:
   1. PROFANITY / VULGARITY      → category "profanity"
   2. POLITICAL / CONTROVERSIAL  → category "political"
 
-WHY IT LIVES HERE (and not in the consumer):
+Why it lives here (and not in the consumer):
   check_message() is called inside services.post_message(), so the SAME rules
   run for the websocket path AND any REST/admin path. There is one screen, one
   source of truth, and it can never be bypassed by hitting a different endpoint.

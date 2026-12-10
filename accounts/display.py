@@ -8,7 +8,7 @@ recording, a material and an assignment in ONE list on the hub. Three copies
 would eventually render the same person under two different names in adjacent
 rows.
 
-WHAT THIS ACTUALLY RESOLVES TO TODAY: `first last`, else `username`.
+What this actually resolves to today: `first last`, else `username`.
 
 There is no display-name table to consult. `User` has no `profile` relation at
 all (`hasattr(User, "profile")` is False — its relations are

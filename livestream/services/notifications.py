@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/livestream/services/notifications.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/livestream/services/notifications.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/livestream/services/notifications.py
 #
 # WHAT CHANGED vs the previous version

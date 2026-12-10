@@ -4,7 +4,7 @@ Move the Skill Development directory's CMS copy onto the v2 design's wording.
     python manage.py seed_skill_v2_copy          # dry run (default)
     python manage.py seed_skill_v2_copy --yes    # actually write
 
-WHY THIS EXISTS
+Why this exists
 ---------------
 `/skill/browse` was rebuilt from a design handoff. The page reads its hero and
 teach-banner copy from `SkillMarketingBlock` and falls back to hardcoded
@@ -18,7 +18,7 @@ and, separately, in `stat_label` — the "N experts <stat_label>" line in the
 at-a-glance panel, which is easy to miss because it lives on a different field
 from the sentence it visually sits beside.
 
-⚠ The district filter still offers Mizoram's eight districts only (there is no
+Note: The district filter still offers Mizoram's eight districts only (there is no
 `/skill/districts/` endpoint yet, so the list is hardcoded in
 `components/skill/directoryOptions.js`). "Across India" is therefore a claim
 the filter UI does not yet back up. That was a deliberate product decision, not

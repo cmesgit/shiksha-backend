@@ -173,6 +173,37 @@ class AvailabilitySlot(models.Model):
         return f"{self.counselor.display_name}: {self.get_weekday_display()} {self.start_time}–{self.end_time}"
 
 
+class CounselorTimeOff(models.Model):
+    """Whole days a counsellor is away (inclusive range, local dates).
+
+    Weekly windows alone could not say "not next Tuesday": the only way to
+    skip one day was to delete that weekday's window and remember to add it
+    back. A time-off range removes those dates from bookable slots and
+    refuses bookings/reschedules into them. It never cancels anything already
+    booked — the console lists those clashes so the counsellor decides.
+    """
+
+    counselor = models.ForeignKey(
+        CounselorProfile, on_delete=models.CASCADE, related_name="time_off"
+    )
+    start_date = models.DateField()
+    end_date = models.DateField()
+    note = models.CharField(max_length=120, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["start_date"]
+        constraints = [
+            models.CheckConstraint(
+                name="time_off_start_not_after_end",
+                condition=models.Q(start_date__lte=models.F("end_date")),
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.counselor.display_name}: off {self.start_date}–{self.end_date}"
+
+
 # =====================================================
 # Student intake (only the fields LearnerProfile lacks)
 # =====================================================

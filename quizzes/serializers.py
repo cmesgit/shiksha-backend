@@ -69,7 +69,7 @@ class QuizSectionSerializer(serializers.ModelSerializer):
     """A mock paper's section. `id` is WRITABLE on input on purpose — it is
     how PUT /teacher/quizzes/:pk/sections/ tells "rename section A" apart
     from "delete A, add B"; see TeacherQuizSectionsView for why that
-    distinction is load-bearing."""
+    distinction is essential."""
 
     id = serializers.UUIDField(required=False)
     question_count = serializers.SerializerMethodField()
@@ -272,7 +272,7 @@ class QuizCreateSerializer(ChapterTagWriteMixin, serializers.ModelSerializer):
             tags, save_to_course, present,
         )
 
-        # TURN THE LEGACY chapter_id / custom_chapter INPUT INTO A TAG.
+        # Turn the legacy chapter_id / custom_chapter INPUT INTO A TAG.
         #
         # apply_chapter_tags() returns early when `present` is False, so the
         # pre-Phase-3 path — which the live QuizBuilder and every older client
@@ -317,7 +317,7 @@ class QuizCreateSerializer(ChapterTagWriteMixin, serializers.ModelSerializer):
             **validated_data
         )
 
-        # SCOPE GOES STRAIGHT INTO THE M2M.
+        # Scope goes straight into the M2M.
         #
         # This used to write only the pre-Phase-2 `batch` shim, leaving
         # `batches` empty — which quizzes/visibility.py reads as "every batch
@@ -1028,7 +1028,7 @@ class BankQuestionSerializer(serializers.ModelSerializer):
     current teacher QuizBank.jsx screen consumes this response shape as-is.
     """
     choices = ChoiceAdminSerializer(many=True, read_only=True)
-    # ⚠ EVERY ONE OF THESE NEEDS default=None. Question.quiz is nullable as of
+    # Note: Every one of these needs default=None. Question.quiz is nullable as of
     # the public Quiz Hub work, and a standalone bank question has no quiz to
     # borrow a title, subject or author from. DRF resolves a dotted source by
     # walking the chain with getattr, so `quiz.subject.name` against a NULL
@@ -1468,7 +1468,7 @@ class AdminQuizReviewActionSerializer(serializers.Serializer):
 # =====================================================
 # PUBLIC — the Quiz Hub (design_handoff_public_quiz_hub Phase 5)
 #
-# ⚠ EVERYTHING BELOW IS SERVED TO ANONYMOUS VISITORS. The admin/teacher
+# Note: Everything below is served to anonymous visitors. The admin/teacher
 # serializers further up expose `is_correct` and `explanation`, which is
 # correct for them and fatal here — a learner who can read the answer key
 # before answering has no reason to answer. So these build on
@@ -1594,7 +1594,7 @@ class PublicRailSerializer(serializers.ModelSerializer):
 
 
 class PublicAttemptAnswerReviewSerializer(serializers.ModelSerializer):
-    """One reviewed question. ⚠ REVEALS THE ANSWER — only ever nested inside
+    """One reviewed question. Note: Reveals the answer — only ever nested inside
     PublicAttemptReviewSerializer, which the view returns exclusively for a
     SUBMITTED attempt."""
 
@@ -1663,7 +1663,7 @@ class PublicAttemptSubmitSerializer(serializers.Serializer):
 class AdminPracticeSetSerializer(serializers.ModelSerializer):
     """Author a public practice set.
 
-    ⚠ A set does not hold questions — it holds the CRITERIA that select them
+    Note: A set does not hold questions — it holds the CRITERIA that select them
     (see PracticeSet's docstring). So the admin is choosing a subject, an
     optional exam and difficulty, and a size; the paper follows from the
     bank. `available_count` is therefore the number that matters on screen,

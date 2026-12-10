@@ -79,7 +79,7 @@ class LabelListTest(LabelTestCase):
         self.assertEqual(row["usage_count"], 1)
 
     def test_the_database_already_prevents_duplicate_tags(self):
-        """⚠ ContentTag.slug is unique and derived from the name, so "Biology"
+        """Note: ContentTag.slug is unique and derived from the name, so "Biology"
         and "  biology " both slugify to "biology" and the second insert fails.
 
         The duplicate problem the handoff describes therefore cannot exist for
@@ -171,7 +171,7 @@ class LabelMergeTest(LabelTestCase):
         self.assertEqual([c.name for c in course.categories.all()], ["Class 9"])
 
     def test_merging_across_groups_is_refused(self):
-        """⚠ The competitive group is what lists the seven exams at all.
+        """Note: The competitive group is what lists the seven exams at all.
         Merging one into a school category would take them off the site."""
         exams = CourseCategory.objects.create(name="UPSC", group="competitive")
         school = CourseCategory.objects.create(name="Class 9", group="class8-12")

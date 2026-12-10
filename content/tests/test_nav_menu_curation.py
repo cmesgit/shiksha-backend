@@ -1,6 +1,6 @@
 """Navbar mega-menu curation (courses.NavMenuLink + the Studio endpoints).
 
-The load-bearing rule is REPLACE, PER COLUMN: a column with no ACTIVE rows
+The key rule is replace, per column: a column with no ACTIVE rows
 must behave byte-for-byte as it does today, and a single active row must take
 the column over completely. Both halves are tested here, because getting
 either wrong is invisible in the admin and very visible on the public site.

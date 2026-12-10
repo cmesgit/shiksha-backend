@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/accounts/skill_file_view.py   (NEW FILE — FILE 3 of 3)
+# PLACEMENT: backend/backend/accounts/skill_file_view.py   (new file — file 3 of 3)
 #
 # WHY: the teacher Private Details page saves an updated certificate with
 # PATCH /accounts/teacher/skill/<application_id>/  (multipart, field

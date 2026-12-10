@@ -1130,7 +1130,7 @@ def join_group_session(request, session_id):
     """
     # NOTE: do not use ``select_for_update()`` on this initial read. We're
     # in autocommit (no surrounding ``transaction.atomic()``) and Django
-    # raises ``TransactionManagementError`` if SELECT ... FOR UPDATE is
+    # raises ``TransactionManagementError`` if select ... for update is
     # issued in autocommit mode on Postgres — that exception is not a
     # DRF ``APIException`` so it escapes DRF and Django returns its raw
     # HTML 500 page (which is what the host saw when clicking START ROOM).
@@ -1700,7 +1700,7 @@ def group_session_note(request, session_id):
 
 
 # ===========================================================================
-# INSTANT MEETING + END SESSION + ADMIT MODE
+# Instant meeting + end session + admit mode
 # ===========================================================================
 
 import secrets as _secrets
@@ -2167,7 +2167,7 @@ def admin_group_session_list(request):
 
 
 # ===========================================================================
-# POST-SESSION SUMMARY + REVIEW  (design_handoff_live_sessions Phase 5,
+# Post-session summary + review  (design_handoff_live_sessions Phase 5,
 # screen 09 — 01-FLOW.md section F)
 # ===========================================================================
 # 01-FLOW.md §F assumed ``GET /sessions/group-sessions/:id/summary/`` and a

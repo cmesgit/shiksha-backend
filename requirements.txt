@@ -38,6 +38,9 @@ nh3==0.3.6
 oauthlib==3.3.1
 packaging==26.0
 pillow==12.1.0
+# Explore card thumbnails: renders page 1 of an uploaded PDF
+# (documents/thumbnails.py). Bundles its own PDFium; no system packages.
+pypdfium2==5.15.2
 propcache==0.4.1
 proto-plus==1.27.2
 protobuf==6.33.5

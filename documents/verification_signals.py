@@ -15,7 +15,7 @@ rule silently untrue:
    setting "Teachers review in the subjects they teach, with no extra step"
    did nothing and a teacher had to request each subject like anyone else.
 
-⚠ Both are wrapped so a failure cannot take down the write that triggered
+Note: Both are wrapped so a failure cannot take down the write that triggered
 them. Nobody should lose an upload because the matching query raised.
 """
 import logging
@@ -78,7 +78,7 @@ def _sync_teacher(user):
 
 def on_teaching_assignment_saved(sender, instance, **kwargs):
     """Confirm a teacher in a subject the moment they are staffed on it."""
-    # ⚠ `teacher` is null=True / SET_NULL and prod carries ACTIVE PRIMARY rows
+    # Note: `teacher` is null=True / SET_NULL and prod carries ACTIVE PRIMARY rows
     # with nobody in them. Those are staffing gaps, not teachers.
     if not instance.is_active or instance.teacher_id is None:
         return
@@ -91,7 +91,7 @@ def _connect_teaching_assignment():
     Guarded because `documents` must import cleanly in a configuration that
     does not ship the academy — the app is otherwise independent of it.
 
-    ⚠ TWO things here are load-bearing, and the first one bit:
+    Note: TWO things here are essential, and the first one bit:
     
     1. `weak=False`. Django holds receivers by WEAK reference by default. The
        first version of this used `@receiver` on a function defined INSIDE

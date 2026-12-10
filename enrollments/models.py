@@ -1,3 +1,10 @@
+"""Enrolment models.
+
+A student asks to join a course (`EnrollmentRequest`: pending, approved or
+rejected); once approved they get an `Enrollment`, optionally placed in a
+batch. `Subscription` is time-boxed access to a course (`starts_at` to
+`expires_at`).
+"""
 import uuid
 from django.db import models
 from django.conf import settings

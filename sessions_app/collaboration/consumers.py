@@ -17,7 +17,7 @@ authorization surface and needs the contract owner, not a patch.
 
 Five things are easy to get wrong and are therefore spelled out:
 
-🔴 **This consumer does its own exact-Origin check, and must.** ``config/
+Note: **This consumer does its own exact-Origin check, and must.** ``config/
 asgi.py`` wraps the websocket stack in ``JWTAuthMiddleware`` and **no**
 ``OriginValidator`` — combined with cookies that are ``SameSite=None;
 Domain=.shikshacom.com``, any origin on the internet can already open an
@@ -26,7 +26,7 @@ and out of scope to change here (wrapping the shared middleware would alter
 behaviour for every existing socket in the repo, silently). This route
 refuses to inherit the hole.
 
-🔴 **A missing Origin is not a free pass.** The contract allows the *native*
+Note: **A missing Origin is not a free pass.** The contract allows the *native*
 route to omit Origin, because a device is identified by its device ticket.
 Today no device ticket can exist — RC-007 owns device pairing — so every
 ticket is a browser ticket and a browser ticket demands an allowlisted
@@ -34,16 +34,16 @@ Origin. The check is deferred to authenticate time rather than the handshake
 precisely so RC-007 can land the device case without reopening this: the
 ticket says which rule applies.
 
-🔴 **It never touches attendance.** ``GroupSessionChatConsumer`` increments
+Note: **It never touches attendance.** ``GroupSessionChatConsumer`` increments
 ``active_connections`` (the room-capacity gate) and guards that with a
 ``self.counted`` flag. This socket is registration *after* the join, not a
 second presence — if it counted, opening the control UI would consume a seat
 and push real invitees into ``409 room_full``.
 
-🔴 **The ticket is never logged.** Not on success, not on failure, not in a
+Note: **The ticket is never logged.** Not on success, not on failure, not in a
 rejection reason. "Never put it in URL/subprotocol logs" extends to ours.
 
-🔴 **A ping is a cache read, never a DB write.** The binding TTL is 6s and a
+Note: **A ping is a cache read, never a DB write.** The binding TTL is 6s and a
 ticket lives 30s, so a socket can outlive the binding that justified it. Each
 ping re-reads the binding from Redis and drops the socket if it has lapsed —
 which also means the socket cannot outlive its binding by more than one ping
@@ -134,7 +134,7 @@ class CollaborationEventConsumer(AsyncWebsocketConsumer):
             self._auth_timer.cancel()
         for group in self.joined_groups:
             await self.channel_layer.group_discard(group, self.channel_name)
-        # 🔴 Deliberately nothing else. No attendance counter, no participant
+        # Note: Deliberately nothing else. No attendance counter, no participant
         # row, no auto-expire timer — see this module's docstring.
 
     # ── inbound ───────────────────────────────────────────────────────────
@@ -180,7 +180,7 @@ class CollaborationEventConsumer(AsyncWebsocketConsumer):
             await self._ping()
             return
 
-        # 🔴 The refusal that matters. There is no inbound verb for input,
+        # Note: The refusal that matters. There is no inbound verb for input,
         # consent, grant mutation or subscription: those are REST, with their
         # own authorization. A client that tries one loses the socket.
         await self.close(code=CLOSE_PROTOCOL_ERROR)
@@ -226,7 +226,7 @@ class CollaborationEventConsumer(AsyncWebsocketConsumer):
             await self.close(code=CLOSE_UNAUTHENTICATED)
             return
 
-        # 🔴 Browser ticket ⇒ Origin was mandatory. Checked here rather than at
+        # Note: Browser ticket ⇒ Origin was mandatory. Checked here rather than at
         # the handshake so the device case stays implementable later.
         if not self.origin_present:
             await self.close(code=CLOSE_FORBIDDEN)
@@ -274,7 +274,7 @@ class CollaborationEventConsumer(AsyncWebsocketConsumer):
         for group in self.joined_groups:
             await self.channel_layer.group_add(group, self.channel_name)
 
-        # ⚠️ `authenticated` and `pong` are handshake acks, not events — the
+        # Note: `authenticated` and `pong` are handshake acks, not events — the
         # contract's envelope describes server→client *notifications*, and it
         # defines no success reply. Without an ack a client cannot distinguish
         # "authenticated" from "silently ignored", so one is sent. Recorded as

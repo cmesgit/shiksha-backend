@@ -2,7 +2,7 @@
 
 Two blocks: the member-facing Verify page, and the admin's settings screen.
 
-⚠ Every view here is gated on `GlobalSettings.explore_verification_enabled`
+Note: Every view here is gated on `GlobalSettings.explore_verification_enabled`
 and returns **404** when it is off, not 403. A 403 tells a prober the endpoint
 exists and is merely forbidden; while the feature is dark, the honest answer is
 that there is nothing here.
@@ -54,7 +54,7 @@ def _is_verification_admin(user):
     """Superuser or an active ADMIN role — the same bar the research admin
     uses (`documents/research_workflow.py:26`).
 
-    ⚠ NOT `is_staff`. Content editors carry `is_staff` so they can reach the
+    Note: NOT `is_staff`. Content editors carry `is_staff` so they can reach the
     Django admin for CMS work; it must not also hand them the switch that
     decides what the whole library counts as checked.
     """
@@ -112,7 +112,7 @@ class VerificationOverviewView(_VerificationView):
         subjects = v.confirmed_subjects(request.user)
         return Response({
             "enabled": True,
-            # ⚠ Every number the page prints in prose comes from here, not
+            # Note: Every number the page prints in prose comes from here, not
             # from a constant in the component. The Specializations intro and
             # the How-it-works rules both quote admin-editable thresholds, and
             # a hardcoded "2" keeps saying 2 after an admin sets it to 3 —
@@ -200,7 +200,7 @@ class VerificationTargetView(_VerificationView):
 class NewVersionView(_VerificationView):
     """POST verification/sets/<id>/version/ — replace a set's files.
 
-    ⚠ This endpoint is what makes two of the spec's six rules reachable at
+    Note: This endpoint is what makes two of the spec's six rules reachable at
     all: "uploading a new version clears earlier confirmations and restarts
     the count" and "editing the files of a Verified set returns it to
     Unverified". `bump_version()` existed and was tested from the start, but
@@ -347,7 +347,7 @@ class VerificationNotificationsView(_VerificationView):
 class VerificationNotificationsReadView(_VerificationView):
     """Mark all as read.
 
-    ⚠ This used to stamp `reminder_sent_at`, borrowing it as a read-marker.
+    Note: This used to stamp `reminder_sent_at`, borrowing it as a read-marker.
     That field is also what the queue row renders as "· reminder sent", so
     clicking "Mark all as read" made the queue claim a reminder had been sent
     that never was — and suppressed the real reminder the sweep would have
@@ -588,7 +588,7 @@ class AdminEligibleReviewersView(_VerificationAdminView):
 def notify_invite(invite, reminder=False):
     """"You are invited to review X" / "Reminder: N days left".
 
-    ⚠ This verb existed in notifications/policy.py from the start and had no
+    Note: This verb existed in notifications/policy.py from the start and had no
     sender, because nothing created invites. In-app + email opt-out, SMS OFF —
     a specialist can be invited to several sets a day, and this platform's SMS
     is policy-OFF anyway.

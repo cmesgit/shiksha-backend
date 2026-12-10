@@ -1,3 +1,12 @@
+"""Quiz models.
+
+- `Quiz`, `QuizSection`, `Question`, `Choice`: what a teacher builds.
+  Questions can also live in the shared question bank with no quiz.
+- `QuizAttempt` and `StudentAnswer`: one student's attempt at a quiz.
+- `PracticeSession`, `PracticeSet`, `PracticeAnswer`: chapter practice.
+- `PublicAttempt` and `PublicAttemptAnswer`: anonymous attempts from the
+  public Quiz Hub.
+"""
 import uuid
 from django.contrib.contenttypes.fields import GenericRelation
 from django.db import models
@@ -12,7 +21,7 @@ from courses.models_chapter_tags import (
 
 
 # -------------------------------------------------------
-# 1️⃣ QUIZ
+# 1. QUIZ
 # -------------------------------------------------------
 
 class Quiz(models.Model):
@@ -288,7 +297,7 @@ class Quiz(models.Model):
 
 
 # -------------------------------------------------------
-# 1️⃣b QUIZ SECTION  (mock tests)
+# 1.b QUIZ SECTION  (mock tests)
 # -------------------------------------------------------
 
 class QuizSection(models.Model):
@@ -322,7 +331,7 @@ class QuizSection(models.Model):
 
 
 # -------------------------------------------------------
-# 2️⃣ QUESTION
+# 2. QUESTION
 # -------------------------------------------------------
 
 class QuestionTag(models.Model):
@@ -530,7 +539,7 @@ class Question(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    # NULL = a STANDALONE BANK QUESTION, owned by no quiz.
+    # NULL = a standalone bank question, owned by no quiz.
     #
     # This was non-nullable until the public Quiz Hub work. Every bank
     # question used to be a physical child of exactly one Quiz, so the "bank"
@@ -540,7 +549,7 @@ class Question(models.Model):
     # public practice question belongs to no course, no subject and no batch,
     # so under the old shape it had nowhere to live.
     #
-    # ⚠ THE FAILURE MODE HERE IS SILENT. Roughly twenty filters across
+    # Note: The failure mode here is silent. Roughly twenty filters across
     # views.py reach classification through the quiz (quiz__subject,
     # quiz__created_by, quiz__chapter_tags). Against a NULL quiz those joins
     # match nothing, so a standalone question does not error — it simply
@@ -585,7 +594,7 @@ class Question(models.Model):
 
     # Optional classification. Every facet is a QuestionTag row (subject,
     # exam, topic, …) so a new axis costs an INSERT rather than a migration.
-    # blank=True is load-bearing: a question must be insertable with NO tags
+    # blank=True is essential: a question must be insertable with NO tags
     # at all and still be servable — bulk-imported rows arrive untagged and
     # get classified afterwards.
     tags = models.ManyToManyField(
@@ -600,7 +609,7 @@ class Question(models.Model):
         help_text="Exam year this question is from, when known.",
     )
 
-    # ⚠ ONLY "single" IS IMPLEMENTED. The column exists now so that adding
+    # Note: ONLY "single" IS IMPLEMENTED. The column exists now so that adding
     # multi-select or numeric answers later is a widening of the choices
     # rather than a schema rewrite of every consumer — but the serializers
     # reject anything else today, deliberately. Single-select is baked deep:
@@ -723,7 +732,7 @@ class Question(models.Model):
 
 
 # -------------------------------------------------------
-# 3️⃣ CHOICE
+# 3. CHOICE
 # -------------------------------------------------------
 
 class Choice(models.Model):
@@ -743,7 +752,7 @@ class Choice(models.Model):
 
 
 # -------------------------------------------------------
-# 4️⃣ QUIZ ATTEMPT
+# 4. QUIZ ATTEMPT
 # -------------------------------------------------------
 
 class QuizAttempt(models.Model):
@@ -825,7 +834,7 @@ class QuizAttempt(models.Model):
 
 
 # -------------------------------------------------------
-# 5️⃣ STUDENT ANSWER
+# 5. STUDENT ANSWER
 # -------------------------------------------------------
 
 class StudentAnswer(models.Model):
@@ -871,10 +880,10 @@ class StudentAnswer(models.Model):
 
 
 # -------------------------------------------------------
-# 6️⃣ CHAPTER PRACTICE (Phase 8)
+# 6. CHAPTER PRACTICE (Phase 8)
 # -------------------------------------------------------
 # A practice set is NOT a Quiz and a practice answer is NOT a StudentAnswer,
-# deliberately. Two reasons, both load-bearing:
+# deliberately. Two reasons, both essential:
 #
 #   1. "Practice must not pollute graded analytics" (BUILD_GUIDE Phase 8
 #      item 4). A boolean on QuizAttempt would put that guarantee in the hands
@@ -924,7 +933,7 @@ class PracticeSession(models.Model):
 class PracticeSet(models.Model):
     """A public Quiz Hub practice set (design_handoff_public_quiz_hub Phase 5).
 
-    ⚠ NOT `PracticeSession`, which is above and is a different feature — that
+    Note: NOT `PracticeSession`, which is above and is a different feature — that
     is one learner's run through a course CHAPTER. This is a course-less,
     batch-less, subject-less-in-the-`courses`-sense set that anybody on the
     public site can practise, including signed-out visitors.
@@ -1030,7 +1039,7 @@ class PracticeSet(models.Model):
         it demands `accepted` AND an explanation AND exactly one correct
         choice. A `suggested` row can never leak here.
 
-        ⚠ The two `.filter(tags=…)` calls are chained, not combined into a
+        Note: The two `.filter(tags=…)` calls are chained, not combined into a
         single `tags__in`: chained means "has the subject tag AND the exam
         tag", `tags__in` would mean "either". `.distinct()` because each
         join can otherwise repeat a row per matching tag.
@@ -1057,6 +1066,31 @@ class PracticeSet(models.Model):
             return []
         start = self.seed % len(ids)
         chosen = (ids[start:] + ids[:start])[:self.question_count]
+        by_id = {
+            q.id: q for q in
+            Question.objects.filter(id__in=chosen).prefetch_related("choices")
+        }
+        return [by_id[i] for i in chosen if i in by_id]
+
+    def draw_questions(self):
+        """A FRESH random paper for one attempt — what Start serves.
+
+        Owner decision 2026-12-10: every attempt draws a new random
+        `question_count` from the whole eligible pool, so a retake is not the
+        same ten questions again. `seed` plays no part here.
+
+        Random is safe at this point (and only here) because the attempt
+        snapshots what it was served into PublicAttemptAnswer rows; submit
+        and review read only those, so a reload or a review can never see a
+        different paper. `pick_questions()` stays stable for the set-detail
+        endpoint, which is a preview, not a paper.
+        """
+        import random
+
+        ids = list(self.question_queryset().values_list("id", flat=True))
+        if not ids:
+            return []
+        chosen = random.sample(ids, min(self.question_count, len(ids)))
         by_id = {
             q.id: q for q in
             Question.objects.filter(id__in=chosen).prefetch_related("choices")
@@ -1117,7 +1151,7 @@ class PublicAttempt(models.Model):
     additionally checks ownership, so a leaked id cannot expose someone's
     account history.
 
-    ⚠ Creating a row is an ANONYMOUS WRITE, so the start endpoint carries a
+    Note: Creating a row is an ANONYMOUS WRITE, so the start endpoint carries a
     ScopedRateThrottle (`quiz_attempt_start`, 100/hour per IP). One call
     writes this row plus one PublicAttemptAnswer per served question, which
     is what made an unthrottled version trivially floodable.
@@ -1157,7 +1191,7 @@ class PublicAttempt(models.Model):
 class PublicAttemptAnswer(models.Model):
     """One question as it was SERVED, plus what was chosen for it.
 
-    ⚠ THIS IS THE SNAPSHOT PHASE 5 REQUIRES. A PracticeSet resolves its
+    Note: This is the snapshot phase 5 requires. A PracticeSet resolves its
     questions with a query, so its membership changes as curation lands. If
     the review screen re-derived the paper from the set, a learner could
     submit ten questions and be shown a review of a different ten. These rows

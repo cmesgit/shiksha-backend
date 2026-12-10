@@ -65,6 +65,7 @@ class DocumentCardSerializer(serializers.ModelSerializer):
     views = serializers.IntegerField(source="view_count", read_only=True)
     downloads = serializers.IntegerField(source="download_count", read_only=True)
     file_url = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
     is_saved = serializers.SerializerMethodField()
     is_liked = serializers.SerializerMethodField()
     likes_count = serializers.SerializerMethodField()
@@ -78,7 +79,7 @@ class DocumentCardSerializer(serializers.ModelSerializer):
         fields = (
             "id", "title", "type", "typeMeta", "author", "subject", "topic", "level",
             "language", "institution", "filetype", "date", "dateLabel", "pages",
-            "views", "downloads", "rating", "tags", "desc", "file_url",
+            "views", "downloads", "rating", "tags", "desc", "file_url", "thumbnail_url",
             "is_saved", "is_liked", "likes_count", "created_at", "research",
             "verification", "topics", "files",
         )
@@ -86,14 +87,14 @@ class DocumentCardSerializer(serializers.ModelSerializer):
     def get_verification(self, obj):
         """The Verified/Unverified badge and its progress line.
 
-        ⚠ `None` while the feature flag is off, and every consumer must treat
+        Note: `None` while the feature flag is off, and every consumer must treat
         that as "render no badge" rather than "unverified". Those are different
         statements: one says nothing has been checked, the other says checking
         does not exist here yet, and showing an amber "Unverified" pill on
         every document in the library the day before launch would be the
         second dressed up as the first.
 
-        ⚠ This is also the hand-rolled-dict trap this codebase has hit more
+        Note: This is also the hand-rolled-dict trap this codebase has hit more
         than six times: the model has carried `verification_status` since
         Phase 2, but until it was named HERE no screen could see it.
         """
@@ -187,6 +188,14 @@ class DocumentCardSerializer(serializers.ModelSerializer):
             return ""
         request = self.context.get("request")
         url = obj.file.url
+        return request.build_absolute_uri(url) if request else url
+
+    def get_thumbnail_url(self, obj):
+        """First-page picture for the card; "" until one has been rendered."""
+        if not obj.thumbnail:
+            return ""
+        request = self.context.get("request")
+        url = obj.thumbnail.url
         return request.build_absolute_uri(url) if request else url
 
     def get_is_saved(self, obj):
@@ -376,7 +385,7 @@ class UploadDocumentSerializer(serializers.Serializer):
     def validate_file(self, value):
         """The set's first file. Judged by the SAME rules as `files`.
 
-        ⚠ It used to be DOCUMENT_EXTS at 50 MB. Keeping that here while
+        Note: It used to be DOCUMENT_EXTS at 50 MB. Keeping that here while
         `files` accepted LIBRARY_EXTS at 200 MB would mean the first file a
         member picked was refused and the second accepted — which reads as a
         random failure, not as a rule.

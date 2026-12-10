@@ -129,7 +129,7 @@ class BlankAnswerTest(AttemptTestCase):
 
 
 class ReviewIsGatedTest(AttemptTestCase):
-    """⚠ The review carries the answer key."""
+    """Note: The review carries the answer key."""
 
     def test_the_review_409s_before_submission(self):
         attempt_id, _ = self.start()
@@ -163,7 +163,7 @@ class ReviewIsGatedTest(AttemptTestCase):
 
 
 class OwnershipTest(AttemptTestCase):
-    """⚠ Auth here is cookie-JWT (accounts.authentication.CookieJWTAuthentication),
+    """Note: Auth here is cookie-JWT (accounts.authentication.CookieJWTAuthentication),
     NOT Django sessions — `force_login` leaves request.user anonymous and the
     attempt silently records account=None, which makes these tests pass for
     the wrong reason. Use APIClient.force_authenticate, as quizzes/tests.py
@@ -220,7 +220,7 @@ class OwnershipTest(AttemptTestCase):
 
 
 class SnapshotTest(AttemptTestCase):
-    """⚠ Why starting an attempt is a POST."""
+    """Note: Why starting an attempt is a POST."""
 
     def test_the_review_shows_the_questions_served_not_the_sets_current_ones(self):
         attempt_id, started = self.start()
@@ -361,3 +361,41 @@ class PublicStartCarriesSetMetadataTest(AttemptTestCase):
         self.assertEqual(data["title"], "History 01")
         self.assertEqual(data["minutes"], self.set.minutes)
         self.assertEqual(data["subject_slug"], self.subject.slug)
+
+
+class RandomDrawTest(AttemptTestCase):
+    """Owner 2026-12-10: every Start draws a fresh random paper."""
+
+    def setUp(self):
+        super().setUp()
+        # A pool well past the set's size, so repeated draws can differ.
+        self.qs += [make_question(self.subject, f"Extra{i}?") for i in range(27)]
+
+    def test_each_start_serves_question_count_distinct_questions_from_the_pool(self):
+        pool = {str(q.id) for q in self.qs}
+        _, started = self.start()
+        served = [q["id"] for q in started["questions"]]
+        self.assertEqual(len(served), 3)
+        self.assertEqual(len(set(served)), 3)
+        self.assertTrue(set(served) <= pool)
+
+    def test_retakes_do_not_all_get_the_same_paper(self):
+        # 30 choose 3 = 4060 papers; ten identical draws would be ~1e-36.
+        papers = {frozenset(q["id"] for q in self.start()[1]["questions"])
+                  for _ in range(10)}
+        self.assertGreater(len(papers), 1)
+
+    def test_the_review_is_the_paper_drawn_not_a_new_draw(self):
+        attempt_id, started = self.start()
+        served = {q["id"] for q in started["questions"]}
+        self.client.post(f"{ATTEMPTS}{attempt_id}/submit/", {"answers": []},
+                         content_type="application/json")
+        for _ in range(3):
+            r = self.client.get(f"{ATTEMPTS}{attempt_id}/")
+            self.assertEqual({a["question_id"] for a in r.data["answers"]}, served)
+
+    def test_a_pool_smaller_than_question_count_serves_the_whole_pool(self):
+        self.set.question_count = 50
+        self.set.save()
+        _, started = self.start()
+        self.assertEqual(len(started["questions"]), 30)

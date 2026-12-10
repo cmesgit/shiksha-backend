@@ -16,25 +16,25 @@ exactly it, with no options:
     jti  — unique, cached 2 minutes
     ath  — required on resource requests (hash of the access token)
 
-🔴 **ES256 only, and the algorithm is never read from the token.** Accepting
+Note: **ES256 only, and the algorithm is never read from the token.** Accepting
 `alg` from the header is how `none` and HMAC-confusion attacks work: a server
 that trusts the header will happily verify an HS256 token using the
 *public* key as the HMAC secret, and that public key is in the proof itself.
 `jwt.decode(..., algorithms=["ES256"])` is passed a fixed list for that
 reason. Do not make it configurable.
 
-🔴 **`htu` comes from settings, not from the request.** `Host`,
+Note: **`htu` comes from settings, not from the request.** `Host`,
 `X-Forwarded-Host` and `X-Forwarded-Proto` are all attacker-controllable to
 some degree behind a proxy, and `htu` is precisely the field that stops a
 proof captured for one endpoint being replayed against another. Deriving it
 from the request would make the check validate the attacker's own claim.
 
-🔴 **The key is identified by its JWK thumbprint (RFC 7638), not by the JWK
+Note: **The key is identified by its JWK thumbprint (RFC 7638), not by the JWK
 blob.** Two byte-different JSON encodings of the same key must resolve to the
 same device, and a device must not be able to re-register the same key under
 a second identity by reordering fields.
 
-🔴 **Nothing here logs a proof, a token, an `ath` or a `jti`.** Credential
+Note: **Nothing here logs a proof, a token, an `ath` or a `jti`.** Credential
 material never reaches the log pipeline.
 
 This module answers "did the holder of key K sign this exact request just
@@ -122,7 +122,7 @@ def _claim_jti(jti: str) -> None:
         # this a replay check rather than a race.
         fresh = cache.add(f"{_JTI_PREFIX}{jti}", "1", timeout=DPOP_JTI_CACHE_SECONDS)
     except Exception as exc:  # noqa: BLE001
-        # 🔴 Fails CLOSED, like bindings.py and unlike the house style. An
+        # Note: Fails CLOSED, like bindings.py and unlike the house style. An
         # unreachable replay cache means we cannot tell a fresh proof from a
         # replayed one, and guessing "fresh" is the whole attack.
         raise DPoPError("replay_cache_unavailable",
@@ -180,7 +180,7 @@ def verify_proof(proof, *, method, path, access_token=None, expected_thumbprint=
         claims = jwt.decode(
             proof,
             key=key,
-            # 🔴 Fixed list. Never `header["alg"]`.
+            # Note: Fixed list. Never `header["alg"]`.
             algorithms=[DPOP_ALG],
             options={
                 "require": ["jti", "htm", "htu", "iat"],

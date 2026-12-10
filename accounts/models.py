@@ -1,3 +1,15 @@
+"""Account models: users, profiles, roles, and teacher applications.
+
+- `User` is the sign-in account. One account can hold several
+  `LearnerProfile`s (for example a parent with two children); most
+  student data hangs off the active profile, not the user.
+- `Role`, `UserRole`, `Permission` and `RolePermission` are the RBAC tables.
+  An account has at most one `UserRole` row per role.
+- `TeacherProfile` and the application models hold the teacher sign-up and
+  approval flow.
+- `AuthEvent` records sign-ins; use it rather than `last_login` to see
+  activity.
+"""
 import uuid
 from datetime import timedelta
 
@@ -86,7 +98,7 @@ class User(AbstractUser):
         Personal/academic data lives on LearnerProfile now; this replaces the
         old one-to-one ``user.profile`` accessor.
 
-        ⚠️ The final `or qs.first()` can return a CHILD profile. That is fine
+        Note: The final `or qs.first()` can return a CHILD profile. That is fine
         for "which profile should this account land on", but it is NOT safe for
         anything that publishes the ACCOUNT HOLDER'S identity — use
         ``self_learner_profile()`` for that. See its docstring.
@@ -417,7 +429,7 @@ class Role(models.Model):
 
 
 # =====================================================
-# USER ROLE (HARDENED)
+# User role (hardened)
 # =====================================================
 
 class UserRole(models.Model):
@@ -540,7 +552,7 @@ class RolePermission(models.Model):
 
 
 # =====================================================
-# AUTH EVENT (AUDIT SAFE)
+# Auth event (audit safe)
 # =====================================================
 
 class AuthEvent(models.Model):
@@ -586,7 +598,7 @@ class AuthEvent(models.Model):
 
 
 # =====================================================
-# EMAIL VERIFICATION TOKEN
+# Email verification token
 # =====================================================
 
 class EmailVerificationToken(models.Model):
@@ -628,7 +640,7 @@ class EmailVerificationToken(models.Model):
 class GoogleIdentity(models.Model):
     """A Google account linked to a ShikshaCom account.
 
-    MATCHED ON `sub`, NEVER ON EMAIL. Google's `sub` is a stable, immutable
+    MATCHED ON `sub`, never on email. Google's `sub` is a stable, immutable
     per-account identifier; the email on a Google account can be changed by
     its owner at any time. Matching on email would mean that changing a Gmail
     address either silently orphans the link or — worse — hands the account to
@@ -671,7 +683,7 @@ class GoogleIdentity(models.Model):
 
 
 # =====================================================
-# PASSWORD RESET CODE
+# Password reset code
 # =====================================================
 #
 # Code-based reset (no emailed links). Flow:
@@ -820,7 +832,7 @@ class TeacherProfile(models.Model):
     # are presentation only — SUBJECT_CHOICES below is flattened from this and
     # remains the single source of truth for validation.
     #
-    # This list is DERIVED FROM THE CATALOG, not invented. Normalising all 172
+    # This list is derived from the catalog, not invented. Normalising all 172
     # `courses.Subject` rows on production to their base name yields exactly 15
     # distinct subjects, and those are the 15 here (plus `civics`, which the
     # catalog carries as "Social Science (Civics)", and `other` as an escape
@@ -842,7 +854,7 @@ class TeacherProfile(models.Model):
     #   TeacherCourseApplication.subject,
     #   TeacherSkillApplication.skill_related_subject
     #
-    # ⚠️ Values are STABLE IDENTIFIERS stored in the DB — never rename or
+    # Note: Values are STABLE IDENTIFIERS stored in the DB — never rename or
     # reorder an existing one. Append freely; before REMOVING one, prove it is
     # unused across all four fields above.
     #
@@ -968,7 +980,7 @@ class TeacherProfile(models.Model):
     # LearnerProfile.pin — same helpers, same "blank means open" rule, same
     # throttle on the check.
     #
-    # WHY A PIN AND NOT THE ACCOUNT PASSWORD (2026-09-06)
+    # Why a PIN and not the account password (2026-09-06)
     # Entering teacher mode used to demand the full account password, every
     # time, minutes after logging in with it. That protected nothing an
     # attacker holding the session could not already do, and it was the worst
@@ -982,7 +994,7 @@ class TeacherProfile(models.Model):
     # household, and a mechanism this product already uses for exactly this
     # purpose.
     #
-    # BLANK BY DEFAULT = INSTANT ENTRY, matching how profiles behave. Setting,
+    # Blank by default = INSTANT ENTRY, matching how profiles behave. Setting,
     # changing or clearing it still requires the account password (see
     # verify_account_password), because that is a genuinely destructive action
     # and is also the forgot-PIN path.
@@ -1475,7 +1487,7 @@ class AgreementLetterVersion(models.Model):
 # convention a real, queryable registry instead of a string format repeated
 # across chat/models.py, chat/services.py, and chat/consumers.py.
 #
-# WHY A SOFT REFERENCE, NOT A DIRECT FK PER KIND:
+# Why a soft reference, not a direct FK per kind:
 #   Adding a new identity kind (Counsellor, Recruiter, ...) must cost "one new
 #   letter in KIND_CHOICES + one profile model in that vertical's app" — never
 #   a schema change here. So `profile_id` is a plain string, resolved by kind

@@ -61,6 +61,10 @@ def _document_file_path(instance, filename):
     return f"explore/documents/{instance.owner_id}/{filename}"
 
 
+def _document_thumbnail_path(instance, filename):
+    return f"explore/thumbnails/{instance.owner_id}/{filename}"
+
+
 def compute_file_hash(uploaded_file):
     """SHA-256 of an uploaded file's bytes, as lowercase hex.
 
@@ -112,6 +116,14 @@ class Document(models.Model):
     # field and for documents with no file at all; the uniqueness constraint
     # below excludes blanks so neither case blocks anything.
     file_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    # A small JPEG of the first page, shown on Explore cards. Derived data —
+    # documents/thumbnails.py renders it in the background after `file`
+    # changes. `thumbnail_source` is the `file.name` it was rendered from, so a
+    # replaced file is noticed and a file that cannot be rendered (a DOCX, a
+    # broken PDF) is not retried on every save. Blank thumbnail = the card
+    # keeps its coloured cover.
+    thumbnail = models.ImageField(upload_to=_document_thumbnail_path, blank=True, default="", max_length=255)
+    thumbnail_source = models.CharField(max_length=255, blank=True, default="")
     pages = models.PositiveIntegerField(default=0)
     view_count = models.PositiveIntegerField(default=0)
     download_count = models.PositiveIntegerField(default=0)
@@ -135,7 +147,7 @@ class Document(models.Model):
     # string here because verification_models imports Document — declaring
     # them inline would be a circular import.
     #
-    # ⚠ Moderation (is_removed / is_locked) and verification are separate
+    # Note: Moderation (is_removed / is_locked) and verification are separate
     # axes and must stay that way. Moderation is a negative signal applied by
     # staff; verification is a positive one applied by peers. A verified set
     # can still be reported and removed, and a removed set keeps whatever
@@ -183,7 +195,7 @@ class DocumentFile(models.Model):
     more files as a set, then tag every topic they belong to." `Document` is
     that set; this is a file in it.
 
-    ⚠ `Document` deliberately did NOT become a child of a new wrapper model.
+    Note: `Document` deliberately did NOT become a child of a new wrapper model.
     Nine things point at it — DocumentLike, SavedDocument, Collection's M2M,
     Follow, Report, ModerationAction, DuplicateFlag, the research provenance
     link and the public /explore/doc/<id> URL. Introducing a set *above*

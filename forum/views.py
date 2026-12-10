@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/forum/views.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/forum/views.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/forum/views.py
 #
 # WHAT CHANGED vs the previous version
@@ -42,6 +42,7 @@ from .serializers import (
     CommentSerializer,
     ReplySerializer,
     CreateCommentSerializer,
+    UpdateCommentSerializer,
     PublicForumProfileSerializer,
     UpdateForumProfileSerializer,
     UserReplySerializer,
@@ -415,18 +416,44 @@ class ThreadDetailView(APIView):
         if not request.user.is_authenticated:
             return Response({"detail": "Authentication required."}, status=status.HTTP_401_UNAUTHORIZED)
 
-        post = get_object_or_404(ForumPost, pk=thread_id)
+        # A moderator-removed thread stays removed: editing must not be a way
+        # to bring it back into view, so it is simply not found here.
+        post = get_object_or_404(ForumPost, pk=thread_id, is_removed=False)
         if post.author != request.user and not request.user.is_staff:
             return Response(
                 {"detail": "You can only edit your own threads."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        # Same gates as an answer/comment edit (UpdateCommentView): a banned
+        # or suspended author can't change text, and a locked thread is frozen
+        # for its author too. Staff moderating are exempt from both.
+        if post.author_id == request.user.id:
+            banned = _ban_error(request.user)
+            if banned is not None:
+                return banned
+        if post.is_locked and not request.user.is_staff:
+            return Response(
+                {"detail": "This thread is locked and can no longer be edited."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = UpdateThreadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        title = serializer.validated_data["title"]
+        body = serializer.validated_data.get("body", "")
 
-        post.title = serializer.validated_data["title"]
-        post.content = serializer.validated_data.get("body", "")
+        # CreateThreadView scans title + body; without this, posting a clean
+        # question and editing abuse in afterwards skipped the scanner. A
+        # flagged edit is refused and the published version is left as it
+        # was (not queued: the review queue approves by CREATING a post).
+        if forum_moderation.scan_content(title, body):
+            return Response(
+                {"detail": "This edit couldn't be saved because it may break the forum rules. Your original post is unchanged."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        post.title = title
+        post.content = body
         post.save(update_fields=["title", "content", "updated_at"])
 
         post.tags.clear()
@@ -575,6 +602,57 @@ class CreateCommentView(APIView):
             CommentSerializer(reply, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class UpdateCommentView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, comment_id):
+        # A moderator-removed reply stays removed: editing must not be a way
+        # to bring it back into view, so it is simply not found here.
+        reply = get_object_or_404(
+            Reply.objects.select_related("post"), pk=comment_id, is_removed=False,
+        )
+        # Same owner-or-staff gate as DeleteCommentView, for both `kind`s
+        # (answer and comment are both `Reply` rows).
+        if reply.author != request.user and not request.user.is_staff:
+            return Response(
+                {"detail": "You can only edit your own comments."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # An edit is a write, so it passes the same gates as CreateCommentView:
+        # a banned/suspended author and a locked thread can't change text.
+        # Staff moderating someone else's reply are not held to the author's
+        # ban.
+        if reply.author_id == request.user.id:
+            banned = _ban_error(request.user)
+            if banned is not None:
+                return banned
+        locked = _lock_error(reply.post)
+        if locked is not None and not request.user.is_staff:
+            return locked
+
+        serializer = UpdateCommentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        content = serializer.validated_data["content"]
+
+        # Without this, posting clean text and editing abuse in afterwards
+        # would skip the scanner entirely. A flagged edit is refused and the
+        # published text is left as it was; it is not queued, because the
+        # review queue approves by CREATING a reply, not by updating one.
+        if forum_moderation.scan_content("", content):
+            return Response(
+                {"detail": "This edit couldn't be saved because it may break the forum rules. Your original post is unchanged."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        reply.content = content
+        reply.save(update_fields=["content", "updated_at"])
+
+        reply = Reply.objects.filter(pk=reply.pk).annotate(
+            upvote_count=Count("upvotes", distinct=True),
+        ).select_related("author").first()
+        return Response(CommentSerializer(reply, context={"request": request}).data)
 
 
 class DeleteCommentView(APIView):

@@ -279,7 +279,7 @@ class ReplySerializer(serializers.ModelSerializer):
         model = Reply
         fields = (
             "id", "kind", "thread_id", "author_username", "author", "content",
-            "created_at", "reply_to_comment_id", "upvote_count",
+            "created_at", "updated_at", "reply_to_comment_id", "upvote_count",
             "user_has_upvoted", "is_accepted",
         )
 
@@ -304,6 +304,13 @@ class ReplySerializer(serializers.ModelSerializer):
 
 # Kept as an alias name for the existing comment endpoints.
 CommentSerializer = ReplySerializer
+
+
+class UpdateCommentSerializer(serializers.Serializer):
+    """Edits the text of an existing answer or comment (both are `Reply`
+    rows). Kind, thread and parent are not editable here — same scope cut as
+    UpdateThreadSerializer above."""
+    content = serializers.CharField()
 
 
 class CreateCommentSerializer(serializers.Serializer):

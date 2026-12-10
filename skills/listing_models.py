@@ -1,6 +1,6 @@
 """skills/listing_models.py — one bookable offering by an expert.
 
-WHY THIS EXISTS
+Why this exists
     ExpertProfile.categories is already M2M ("An expert can teach MORE THAN
     ONE subject"), but everything that SELLS a skill is single-valued on the
     profile: one headline, one hourly_rate, one bio, one subject_description,

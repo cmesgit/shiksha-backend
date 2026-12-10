@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from django.db.models import Prefetch
 from django.utils import timezone
 
-from .models import Appointment, AvailabilitySlot, CounselorProfile
+from .models import Appointment, AvailabilitySlot, CounselorProfile, CounselorTimeOff
 
 
 # ── Matching ────────────────────────────────────────────────────────────
@@ -141,6 +141,19 @@ REQUEST_EXPIRY_LEAD = timedelta(hours=1)
 REQUEST_MIN_LEAD = timedelta(hours=2)
 
 
+def days_off(counselor, first, last):
+    """The set of local dates in [first, last] the counsellor marked as time off."""
+    off = set()
+    for start, end in CounselorTimeOff.objects.filter(
+        counselor=counselor, start_date__lte=last, end_date__gte=first,
+    ).values_list("start_date", "end_date"):
+        day = max(start, first)
+        while day <= min(end, last):
+            off.add(day)
+            day += timedelta(days=1)
+    return off
+
+
 def bookable_slots(counselor, days=14, now=None, min_lead=None):
     """Materialise the weekly availability into concrete datetimes for the
     next `days` days, stepping by the counselor's session duration, minus
@@ -173,9 +186,17 @@ def bookable_slots(counselor, days=14, now=None, min_lead=None):
         return False
 
     tz = timezone.get_current_timezone()
+    first_day = timezone.localtime(now).date()
+    # The loop below walks (now + offset).date(), which is the SERVER-clock
+    # date; widen by a day each side so it is covered whichever side of
+    # local midnight `now` falls.
+    off = days_off(counselor, first_day - timedelta(days=1),
+                   first_day + timedelta(days=days + 1))
     slots = []
     for offset in range(days + 1):
         day = (now + timedelta(days=offset)).date()
+        if day in off:
+            continue
         wd = day.weekday()
         for w in windows:
             if w.weekday != wd:
@@ -222,6 +243,8 @@ def inside_availability(counselor, scheduled_at, duration_minutes):
     # spanning e.g. 5:15-6:00 AM IST is 23:45-00:30 UTC the PREVIOUS day,
     # two different UTC dates for what is, locally, entirely one day.
     if local_end.date() != local.date():
+        return False
+    if days_off(counselor, local.date(), local.date()):
         return False
     for w in counselor.availability.filter(is_active=True, weekday=local.weekday()):
         if w.start_time <= local.time() and local_end.time() <= w.end_time:

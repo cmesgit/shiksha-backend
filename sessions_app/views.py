@@ -1,3 +1,18 @@
+"""Private session (one-to-one tutoring) API views.
+
+URLs are in sessions_app/urls.py. The life of a session:
+
+1. A student requests a slot with a teacher (`request_session`). The slot
+   must fit the teacher's weekly availability.
+2. The teacher accepts, declines or proposes a new time. A proposed time
+   must be confirmed or declined by the student.
+3. The teacher starts the session and both join the LiveKit room.
+4. The session ends and moves to history.
+
+Each change writes a durable notification and pushes a real-time update
+(`_emit_session_notification`, `_broadcast_session_update`). Group sessions
+are in group_session_views.py.
+"""
 from django.utils.timezone import make_aware
 from datetime import datetime, timedelta
 import logging
@@ -1180,7 +1195,7 @@ def private_session_notes(request, session_id):
 
 
 # ==========================================================
-# SUBJECT → AVAILABLE TEACHERS
+# Subject → available teachers
 # ==========================================================
 
 

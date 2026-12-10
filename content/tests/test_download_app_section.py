@@ -24,7 +24,7 @@ class DownloadAppSectionTest(TestCase):
         self.assertLessEqual(len(HomeSection.DOWNLOAD_APP.value), 24)
 
     def test_the_migration_appends_an_order_row_without_renumbering(self):
-        """⚠ THE POINT. Without a HomeSectionOrder row the band can never
+        """Note: THE POINT. Without a HomeSectionOrder row the band can never
         render — ShikshaHome.jsx builds its list from the order endpoint —
         and `reorder/` 400s on a set that omits it. Appending rather than
         inserting is what stops an existing arrangement being reshuffled."""

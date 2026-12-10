@@ -1,6 +1,6 @@
 """Term-plan pacing: is a subject ahead of, on, or behind its plan?
 
-The student dashboard shows a status pill (AHEAD / ON TRACK / BEHIND) and a
+The student dashboard shows a status pill (ahead / on track / behind) and a
 tick on each progress bar marking "where the class should be by now". Both
 need an EXPECTED position, which until now did not exist anywhere in this
 codebase — there was no term plan, no planned date, nothing to compare actual
@@ -9,7 +9,7 @@ coverage against.
 ``Chapter.planned_date`` is that plan: the date a chapter is meant to be
 covered. This module turns those dates into the expected fraction.
 
-🔴 **Null planned dates are not "zero" — they mean NO PLAN.** A subject whose
+Note: **Null planned dates are not "zero" — they mean NO PLAN.** A subject whose
 chapters carry no dates returns ``None`` for both the status and the expected
 fraction, and the client must then render progress WITHOUT a judgement. The
 alternative — assuming an even pace across the year — produces confident
@@ -17,7 +17,7 @@ alternative — assuming an even pace across the year — produces confident
 the class, and "behind" on a student's own dashboard is not a guess worth
 making.
 
-🔴 A plan is only used when it covers ENOUGH of the subject. A syllabus with
+Note: A plan is only used when it covers ENOUGH of the subject. A syllabus with
 2 of 30 chapters dated is a half-filled form, not a plan; judging a student
 against it would compare their real progress to a fictional target. See
 ``MIN_PLANNED_RATIO``.
@@ -34,7 +34,7 @@ MIN_PLANNED_RATIO = 0.6
 # How far from the expected fraction still counts as "on track", as a share of
 # the whole subject.
 #
-# 🔴 Must be strictly greater than 1/12 = 0.0833, so that being ONE chapter
+# Note: Must be strictly greater than 1/12 = 0.0833, so that being ONE chapter
 # adrift in a twelve-chapter subject does not flip the pill to BEHIND. The
 # first value here was 0.08, which failed its own stated intent by a
 # thousandth — caught by the test, not by reading it. A single missed lesson
