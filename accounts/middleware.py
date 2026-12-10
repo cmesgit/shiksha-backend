@@ -87,6 +87,18 @@ class JWTAuthMiddleware(BaseMiddleware):
         # 1) Cookie (primary — matches CookieJWTAuthentication on REST).
         token = self._get_cookies(scope).get("access")
         if token:
+            # Cross-site WebSocket hijacking: the login cookie is
+            # SameSite=None, so a browser attaches it to a socket that ANY
+            # website opens to our API, and browsers do not apply CORS to
+            # WebSockets. The page could then read this user's live
+            # notifications and chat. Browsers always send `Origin` on a
+            # WebSocket handshake, so a foreign one means another site opened
+            # it: ignore the cookie and carry on as an anonymous socket, which
+            # every consumer already refuses where it needs a user.
+            # No `Origin` = not a browser (the mobile app, the companion), as
+            # in check_request_origin for REST writes.
+            if not self._origin_allowed(scope):
+                return None
             return token
 
         # 2) ?token= query param — Local dev only (settings.DEBUG). A token in
@@ -108,6 +120,23 @@ class JWTAuthMiddleware(BaseMiddleware):
             # Malformed query strings must never crash the handshake.
             pass
         return None
+
+    def _origin_allowed(self, scope):
+        """Same rule and same list as REST writes (`check_request_origin`):
+        exact match against our own sites, `Origin: null` refused, a missing
+        Origin allowed."""
+        from .authentication import _allowed_origins
+
+        if getattr(settings, "CORS_ALLOW_ALL_ORIGINS", False):
+            return True
+        origin = None
+        for name, value in scope.get("headers", []):
+            if name == b"origin":
+                origin = value.decode("latin-1", errors="ignore")
+                break
+        if origin is None:
+            return True
+        return origin in _allowed_origins()
 
     def _get_cookies(self, scope):
         cookies = {}
