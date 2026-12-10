@@ -120,6 +120,34 @@ dismissed, nearly the whole video was reachable (276 hits on a 20 × 10 grid).
 Not changed here. A teacher on a narrow window, or with a stale notice up, would meet it. The
 notices should not stack over the controlled screen, or should be dismissed when control starts.
 
+**Corrected 2026-12-10: the notices were not the cause; the input surface was.**
+- The elements `elementFromPoint` hit were a `tgs-tile-placeholder` and the stage below the
+  pane, which is the classroom layout, not a notice.
+- The classroom sizes the shared screen with `width/height: 100%; object-fit: contain` inside
+  `.tgs-spotlight-main`, which has `overflow: hidden`.
+- When control starts, `ControlledScreen` wraps that video in `.sa-input-surface`, a block with
+  no height. The video's `height: 100%` then has nothing to fill, so it takes its natural 16:9
+  height and the pane clips it.
+- In a short window the controller sees, and can point at, only a strip of the screen. Notices
+  made it worse only by taking vertical space from the pane.
+- Both the teacher dashboard and `shiksha-frontend` wrap the video this way; the student
+  dashboard does not wrap it.
+
+**Fixed in the canonical shared code** (`shared/src/components/live/assistance/assistance.css`,
+branch `astra-shared-canonical`): `.sa-input-surface` now fills its pane (`width: 100%;
+height: 100%`).
+- The picture is letterboxed whole again.
+- `coordinates.contentBox` already maps the pointer through the bars, so no code changes.
+
+**Checked** with a page that copies the teacher's spotlight CSS, a 130 px pane and a live
+1536 × 864 canvas stream:
+- before: the video was 225 px tall, so 58 % of the screen showed and the bottom was cut off;
+- after: the video was 130 px tall and the whole screen showed, top and bottom.
+
+**Not yet in the apps.** `shared/sync.mjs` copies the canonical files into each app, and that
+sync has not been run. Each app is on its own branch (the teacher dashboard on
+`feat/counsellor-console-v2`).
+
 ### 3.3 Recorded — the student saw the request after a delay
 
 The student's approval dialog appeared after about 7.5 s on one request and 1.8 s on another. The
