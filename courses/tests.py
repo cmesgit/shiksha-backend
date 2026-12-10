@@ -838,6 +838,119 @@ class SignedUploadUrlOwnershipTest(TestCase):
         )
 
 
+class SaveRecordingVideoIdOwnershipTest(TestCase):
+    """SaveRecordingView took `video_id` straight off the request body and
+    checked only teaches_subject(), which authorizes the SUBJECT and never
+    the guid.
+
+    That let any teacher attach an arbitrary Bunny guid to a subject they
+    legitimately teach and then delete the row, firing _delete_bunny_video()
+    with the master AccessKey against somebody else's video — no soft delete,
+    no backup. Victim guids are public: the AllowAny demo-videos endpoint
+    serves them verbatim.
+
+    SignedUploadUrlView already enforced this; the invariant was applied to
+    the ticket step and missed on the step that persists the guid.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        from courses.models_recordings import SessionRecording, PendingVideoUpload
+        cls.PendingVideoUpload = PendingVideoUpload
+        cls.SessionRecording = SessionRecording
+
+        Role.objects.get_or_create(name="TEACHER")
+        cls.teacher_a = User.objects.create_user(
+            username="sv_a", email="sv_a@test.com", password="x")
+        cls.teacher_b = User.objects.create_user(
+            username="sv_b", email="sv_b@test.com", password="x")
+        for t in (cls.teacher_a, cls.teacher_b):
+            UserRole.objects.create(
+                user=t, role=Role.objects.get(name="TEACHER"),
+                is_active=True, is_primary=True)
+
+        cls.course = Course.objects.create(title="Class 10")
+        # Each teacher genuinely owns their own subject — the attack does not
+        # depend on being unstaffed, which is exactly what made it dangerous.
+        cls.subject_a = Subject.objects.create(course=cls.course, name="Bio")
+        cls.subject_b = Subject.objects.create(course=cls.course, name="Phys")
+        TeachingAssignment.objects.create(
+            subject=cls.subject_a, teacher=cls.teacher_a, batch=None, is_active=True)
+        TeachingAssignment.objects.create(
+            subject=cls.subject_b, teacher=cls.teacher_b, batch=None, is_active=True)
+
+        cls.victim = SessionRecording.objects.create(
+            subject=cls.subject_a, title="Teacher A's class", batch=None,
+            bunny_video_id="victim-guid", uploaded_by=cls.teacher_a,
+        )
+
+    def _client(self, user):
+        c = APIClient()
+        c.force_authenticate(user=user, token={"context": "teacher"})
+        return c
+
+    def _save(self, user, subject, video_id):
+        return self._client(user).post(
+            f"/api/courses/subjects/{subject.id}/recordings/save/",
+            {"title": "T", "video_id": video_id}, format="json",
+        )
+
+    def test_cannot_save_an_arbitrary_video_id(self):
+        r = self._save(self.teacher_b, self.subject_b, "guid-i-just-made-up")
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertFalse(
+            self.SessionRecording.objects.filter(
+                bunny_video_id="guid-i-just-made-up").exists())
+
+    def test_cannot_attach_another_teachers_video_guid(self):
+        # The guid is public in production (AllowAny demo-videos / expert
+        # intro endpoints serve guids verbatim), so knowing it proves nothing.
+        r = self._save(self.teacher_b, self.subject_b, "victim-guid")
+        self.assertEqual(r.status_code, 403, r.content)
+
+    def test_owner_of_a_pending_slot_can_save(self):
+        self.PendingVideoUpload.objects.create(
+            video_id="mine-fresh", created_by=self.teacher_b)
+        r = self._save(self.teacher_b, self.subject_b, "mine-fresh")
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_saving_consumes_the_pending_slot(self):
+        self.PendingVideoUpload.objects.create(
+            video_id="consume-me", created_by=self.teacher_b)
+        self._save(self.teacher_b, self.subject_b, "consume-me")
+        self.assertFalse(
+            self.PendingVideoUpload.objects.filter(video_id="consume-me").exists())
+
+    def test_cannot_save_someone_elses_pending_slot(self):
+        self.PendingVideoUpload.objects.create(
+            video_id="a-slot", created_by=self.teacher_a)
+        r = self._save(self.teacher_b, self.subject_b, "a-slot")
+        self.assertEqual(r.status_code, 403, r.content)
+        # ...and the real owner's claim survives the failed attempt.
+        self.assertTrue(
+            self.PendingVideoUpload.objects.filter(
+                video_id="a-slot", created_by=self.teacher_a).exists())
+
+    def test_the_full_attack_chain_cannot_delete_another_teachers_video(self):
+        """End to end: attach a victim guid, then delete the row. The whole
+        point of the fix is that Bunny is never asked to delete that guid."""
+        from unittest.mock import patch
+        with patch("courses.views_recordings._delete_bunny_video") as bunny_delete:
+            attach = self._save(self.teacher_b, self.subject_b, "victim-guid")
+            self.assertEqual(attach.status_code, 403, attach.content)
+
+            # The victim's own row is untouched and still points at the guid.
+            self.victim.refresh_from_db()
+            self.assertEqual(self.victim.bunny_video_id, "victim-guid")
+
+            # Teacher B cannot reach the victim's recording directly either.
+            direct = self._client(self.teacher_b).delete(
+                f"/api/courses/recordings/{self.victim.id}/delete/")
+            self.assertIn(direct.status_code, (403, 404), direct.content)
+
+        bunny_delete.assert_not_called()
+
+
 class CourseCatalogVisibilityTest(TestCase):
     """Browse Courses (GET /courses/catalog/) — which courses are listed, and
     whose enrolment marks one as owned.

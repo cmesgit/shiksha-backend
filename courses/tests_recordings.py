@@ -121,6 +121,27 @@ class RecordingAccessBase(TestCase):
     def list_url(self, subject=None):
         return f"/api/courses/subjects/{(subject or self.subject).id}/recordings/"
 
+    def reserve_slot(self, video_id=None, user=None):
+        """Reserve the PendingVideoUpload that recordings/save/ now requires.
+
+        save/ used to accept any client-supplied video_id, which let a teacher
+        attach another teacher's Bunny guid to their own subject and then
+        delete it — see SaveRecordingVideoIdOwnershipTest in courses/tests.py.
+        Every test below that exercises save/ is testing batch or chapter
+        logic, not ownership, so each one reserves its slot first exactly as
+        the real client does (create-video/ then save/).
+        """
+        import uuid as _uuid
+
+        from courses.models_recordings import PendingVideoUpload
+        # video_id is unique, so a helper called twice in one test must not
+        # reuse the id.
+        video_id = video_id or f"vid-{_uuid.uuid4().hex[:8]}"
+        PendingVideoUpload.objects.create(
+            video_id=video_id, created_by=user or self.teacher,
+        )
+        return video_id
+
 
 class SubjectRecordingsGateTest(RecordingAccessBase):
     """CRITICAL — SubjectRecordingsView had no enrolment check whatsoever."""
@@ -268,7 +289,7 @@ class SaveRecordingBatchValidationTest(RecordingAccessBase):
     def test_foreign_course_batch_is_rejected(self):
         res = _client(self.teacher, "teacher").post(
             self.save_url(),
-            {"title": "Orphan", "video_id": "vid-x",
+            {"title": "Orphan", "video_id": self.reserve_slot("vid-x"),
              "batch_id": str(self.foreign_batch.id)},
             format="json",
         )
@@ -278,7 +299,7 @@ class SaveRecordingBatchValidationTest(RecordingAccessBase):
     def test_own_course_batch_is_accepted(self):
         res = _client(self.teacher, "teacher").post(
             self.save_url(),
-            {"title": "Real", "video_id": "vid-y",
+            {"title": "Real", "video_id": self.reserve_slot("vid-y"),
              "batch_id": str(self.batch_a.id)},
             format="json",
         )
@@ -292,7 +313,7 @@ class SaveRecordingBatchValidationTest(RecordingAccessBase):
 
         _client(self.teacher, "teacher").post(
             self.save_url(),
-            {"title": "Notified", "video_id": "vid-n",
+            {"title": "Notified", "video_id": self.reserve_slot("vid-n"),
              "batch_id": str(self.batch_a.id)},
             format="json",
         )
@@ -1180,7 +1201,7 @@ class RecordingLiveSessionBatchOverrideTest(RecordingAccessBase):
 
     def _save(self, payload):
         payload.setdefault("title", "From a live session")
-        payload.setdefault("video_id", "vid-override")
+        payload.setdefault("video_id", self.reserve_slot())
         return _client(self.teacher, "teacher").post(
             f"/api/courses/subjects/{self.subject.id}/recordings/save/",
             payload, format="json",
@@ -1238,7 +1259,7 @@ class SaveRecordingChapterTagTest(RecordingAccessBase):
     def _save(self, body):
         return _client(self.teacher, "teacher").post(
             self.save_url(),
-            {"title": "Lecture", "video_id": "vid-tag", **body},
+            {"title": "Lecture", "video_id": self.reserve_slot(), **body},
             format="json",
         )
 

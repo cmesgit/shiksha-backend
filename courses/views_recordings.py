@@ -351,6 +351,35 @@ class SaveRecordingView(APIView):
         if not video_id:
             return Response({"error": "video_id is required."}, status=400)
 
+        # video_id must be a slot THIS caller created. teaches_subject() above
+        # authorizes the SUBJECT, never the guid — so without this check any
+        # teacher could attach an arbitrary Bunny guid to a subject they
+        # legitimately teach and then DELETE that row, which fires
+        # _delete_bunny_video() with the master AccessKey against someone
+        # else's video. There is no soft delete and no backup. Victim guids
+        # are public: DemoVideo.embed_url() is served by the AllowAny
+        # DemoVideoListView, and ExpertProfile.intro_video_embed_url() by
+        # AllowAny ExpertDetailView, so the landing-page demos and every
+        # expert's intro clip were destroyable by any one teacher account.
+        #
+        # SignedUploadUrlView already enforces exactly this (see its own
+        # comment) — the invariant was applied to the ticket step and missed
+        # on the step that persists the guid, which also made that view's
+        # `owns_recording` branch forgeable via a row created here.
+        #
+        # Deliberately NOT accepting an existing SessionRecording as proof of
+        # ownership: this endpoint only ever CREATES rows, and the real client
+        # (UploadRecording.jsx) always calls create-video/ first, so a pending
+        # slot is guaranteed to exist here.
+        if not PendingVideoUpload.objects.filter(
+            video_id=video_id, created_by=request.user
+        ).exists():
+            return Response(
+                {"error": "Unknown video_id. Start the upload with "
+                          "create-video/ first."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         # live_session_id was accepted by the frontend but silently dropped
         # here — the model's own FK comment says this link is what lets the
         # admin console show a recording in the context of its source
@@ -448,10 +477,21 @@ class SaveRecordingView(APIView):
             no_specific_chapter=no_specific,
         )
         set_tags(recording, resolved_tags)
-        # The recording itself is now the ownership record for this video_id
-        # (checked via teaches_subject above) — the pending-slot bookkeeping
-        # row has done its job.
-        PendingVideoUpload.objects.filter(video_id=video_id).delete()
+        # The pending-slot bookkeeping row has done its job.
+        #
+        # This used to read "the recording itself is now the ownership record
+        # for this video_id (checked via teaches_subject above)" — which was
+        # wrong, and was the whole bug: teaches_subject authorizes the subject,
+        # not the guid. Ownership of the guid is established by the
+        # PendingVideoUpload check at the top of this method, and nowhere else.
+        #
+        # Scoped to created_by so one teacher cannot delete another's pending
+        # claim mid-upload and break their signed-upload step. Redundant after
+        # the check above, which already proved this row is theirs, but the
+        # unscoped form is a footgun for whoever edits this next.
+        PendingVideoUpload.objects.filter(
+            video_id=video_id, created_by=request.user
+        ).delete()
 
         # Notify the students who can actually SEE this recording.
         #
