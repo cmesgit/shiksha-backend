@@ -359,9 +359,46 @@ before the native Allow arrived. The browser approval was at 11:39:17, the activ
   then.
 - The person reported the dialog as "late", and moved the always-on-top yellow test window
   before the next attempt. A topmost test window covering the consent dialog fits.
-- Not proven. Worth checking that the consent dialog cannot be hidden behind another topmost
-  window.
+- Checked and fixed in §6.3.
 
 **Latency for reference:** the companion learns of an approval from its share heartbeat
 (`HEARTBEAT_EVERY_MS = 2000`), not a push. That costs 0–2 s, and 2.7 s here.
+
+### 6.3 🔴 Fixed: another topmost window could hide the consent dialog and the status indicator
+
+**How it was checked.** `manual consent-physical` and `manual status` (from
+`platform-windows/examples`) show the real windows with no server. A probe then read the
+z-order and, every 50 ms, asked `WindowFromPoint` who owned points inside the dialog: its
+center and both buttons. The other window was a Tk test window, always on top, covering the
+dialog.
+
+| Case | Owner of the dialog's points |
+| --- | --- |
+| A. topmost window opened **before** the dialog, not re-raising itself | the dialog (it was on top and in the foreground) |
+| B. topmost window that **re-raises itself every 200 ms** (like the first e2e target) | **the other window, at every sample.** The dialog still had the foreground (Enter would deny) but could not be seen |
+| B, after the fix | the dialog at **263 of 300** samples (the rest are the instants after each re-raise) |
+| status indicator under the same re-raising window, after the fix | the indicator at **244 of 300** |
+
+**Why `WS_EX_TOPMOST` was not enough.** Among topmost windows, the one raised most recently is
+on top. So a sticky note, an always-on-top video player or a recording overlay could keep the
+dialog out of sight.
+- For the consent dialog that fails safe (it expires as a denial), but the person never sees
+  the request.
+- For the status indicator it is worse: it is how the owner knows someone controls the
+  computer.
+- §6.2's expired attempt fits this exactly.
+
+**The fix** (`platform-windows/src/window.rs`, `stay_on_top`):
+- On each timer tick, walk the windows stacked above. If any visible one overlaps, raise back
+  to the top of the topmost band, with `SetWindowPos(HWND_TOPMOST, …, SWP_NOACTIVATE)`.
+- This never takes focus and does nothing while nothing covers the window.
+- The consent dialog checks on its existing 25 ms tick. The status indicator gained a 250 ms
+  timer for it.
+- Workspace tests: 478 passed.
+
+**Not handled:**
+- A window built to fight back (re-raising faster than 25 ms) can still make the dialog
+  flicker.
+- A click-through (`WS_EX_TRANSPARENT`) overlay drawn above the dialog is not detected.
+- Both need hostile software already running on the computer, which is outside this check.
 

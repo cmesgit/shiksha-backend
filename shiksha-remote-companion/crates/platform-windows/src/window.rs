@@ -220,6 +220,11 @@ mod native {
         fn EnableWindow(h: isize, enable: i32) -> i32;
         fn SetFocus(h: isize) -> isize;
         fn SetForegroundWindow(h: isize) -> i32;
+        #[allow(clippy::too_many_arguments)]
+        fn SetWindowPos(h: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        fn GetWindow(h: isize, cmd: u32) -> isize;
+        fn IsWindowVisible(h: isize) -> i32;
+        fn GetWindowRect(h: isize, r: *mut Rect) -> i32;
         fn SetTimer(h: isize, id: usize, ms: u32, proc_: isize) -> usize;
         fn KillTimer(h: isize, id: usize) -> i32;
         fn LoadCursorW(instance: isize, name: *const u16) -> isize;
@@ -289,6 +294,50 @@ mod native {
     // Short, so the time an observation is recorded stays close to the real event
     // (the correlation window is 250 ms).
     const TICK_MS: u32 = 25;
+    const HWND_TOPMOST: isize = -1;
+    /// How often the status indicator checks it is still on top.
+    const STATUS_TOP_MS: u32 = 250;
+    const GW_HWNDPREV: u32 = 3;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+
+    /// Put the consent dialog back on top if any visible window above it overlaps it.
+    ///
+    /// 🔴 Found 2026-12-10: `WS_EX_TOPMOST` alone is not enough. Among topmost windows the
+    /// most recently raised one wins, so a topmost window that keeps raising itself (a sticky
+    /// note, an always-on-top player, a recording overlay, or the e2e test target) sat above the
+    /// dialog. The dialog still had keyboard focus, but every point inside it was covered.
+    /// The person never saw it and the grant expired, denied. Checked on every tick, and raised
+    /// without activating, so this never steals focus and does nothing when the dialog is
+    /// already clear.
+    ///
+    /// # Safety
+    /// `h` must be a live top-level window owned by this thread.
+    unsafe fn stay_on_top(h: isize) {
+        let mut me = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        if GetWindowRect(h, &mut me) == 0 {
+            return;
+        }
+        let mut above = GetWindow(h, GW_HWNDPREV);
+        let mut guard = 0;
+        while above != 0 && guard < 512 {
+            if IsWindowVisible(above) != 0 {
+                let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+                if GetWindowRect(above, &mut r) != 0
+                    && r.left < me.right
+                    && me.left < r.right
+                    && r.top < me.bottom
+                    && me.top < r.bottom
+                {
+                    SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    return;
+                }
+            }
+            above = GetWindow(above, GW_HWNDPREV);
+            guard += 1;
+        }
+    }
 
     #[derive(Debug, PartialEq, Eq)]
     pub enum WindowError {
@@ -499,6 +548,7 @@ mod native {
                     }
                 }
                 WM_TIMER => {
+                    stay_on_top(h);
                     st.on_tick();
                     let v = st.view();
                     if v.allow_enabled != st.last_enabled {
@@ -693,6 +743,12 @@ mod native {
                     st.closing = true;
                     true
                 }
+                // The indicator is how the owner knows control is on: it must not be
+                // hidden under another topmost window either (see `stay_on_top`).
+                WM_TIMER => {
+                    stay_on_top(h);
+                    false
+                }
                 // 🔴 The owner cannot dismiss the indicator while it is needed
                 // (Alt+F4 included): a status window that can be closed is one that
                 // can be hidden. Only `StatusWindow::close` ends it.
@@ -801,6 +857,7 @@ mod native {
                         );
                         hw.store(h, Ordering::SeqCst);
                         ShowWindow(h, SW_SHOW);
+                        SetTimer(h, TICK_TIMER, STATUS_TOP_MS, 0);
                         let _ = tx.send(Ok(()));
 
                         let mut msg: Msg = std::mem::zeroed();
