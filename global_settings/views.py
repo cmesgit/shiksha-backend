@@ -27,7 +27,7 @@ class PublicConfigView(APIView):
     endpoint would mean either showing every visitor the placeholder or
     shipping the real page to everyone regardless of the switch.
 
-    ⚠ ALLOWLIST, NEVER A SERIALIZER DUMP. GlobalSettings holds the Razorpay
+    Note: ALLOWLIST, NEVER A SERIALIZER DUMP. GlobalSettings holds the Razorpay
     key id, the platform UPI payee, the contact email and the whole live-session
     rule set. Returning the model's serializer here would publish all of it to
     anyone with curl. Only the names in PUBLIC_FLAGS below are ever emitted, and

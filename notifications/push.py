@@ -27,7 +27,7 @@ def push_to_users(user_ids, title, body="", data=None):
         logger.debug("push: fcm_django not installed — skipping (%s)", title)
         return 0
 
-    # 🔴 Short-circuit when Firebase was never initialised, BEFORE touching
+    # Note: Short-circuit when Firebase was never initialised, BEFORE touching
     # the SDK. Without this the send raises deep inside firebase_admin
     # ("The default Firebase app does not exist") and the except below logs a
     # full traceback — for EVERY recipient of EVERY one of the ~45 verbs that

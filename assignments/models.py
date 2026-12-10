@@ -217,7 +217,7 @@ class Assignment(models.Model):
 
 
 # ==========================================
-# ASSIGNMENT FILE MODEL  (multi-file support)
+# Assignment file model  (multi-file support)
 # ==========================================
 
 def assignment_file_upload_path(instance, filename):
@@ -261,7 +261,7 @@ class AssignmentFile(models.Model):
 
 
 # ==========================================
-# ASSIGNMENT SUBMISSION MODEL
+# Assignment submission model
 # ==========================================
 
 class AssignmentSubmission(models.Model):

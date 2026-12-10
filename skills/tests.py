@@ -660,7 +660,7 @@ class SkillDevRedesignBackendTests(TestCase):
 
 
 # =====================================================
-# SKILL BROWSE REDESIGN — directory filters, multi-skill listings, ratings
+# Skill browse redesign — directory filters, multi-skill listings, ratings
 # =====================================================
 
 class SkillBrowseRedesignTests(TestCase):

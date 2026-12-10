@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/forum/models.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/forum/models.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/forum/models.py
 #
 # WHAT CHANGED vs the previous version

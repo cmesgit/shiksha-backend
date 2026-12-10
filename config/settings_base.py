@@ -319,7 +319,7 @@ COOKIE_DOMAIN = os.getenv("COOKIE_DOMAIN", ".shikshacom.com")
 # verbatim — but production must set it.
 COLLABORATION_DEVICE_KEY = os.getenv("COLLABORATION_DEVICE_KEY", "")
 
-# 🔴 The Ed25519 PEM that signs control activation tickets and leases
+# Note: The Ed25519 PEM that signs control activation tickets and leases
 # (RC-008). Distinct from COLLABORATION_DEVICE_KEY by purpose: that one is a
 # symmetric HMAC key the server uses to recognise its own device tokens,
 # this is an asymmetric key a companion can PIN and verify without holding
@@ -331,7 +331,7 @@ COLLABORATION_CONTROL_SIGNING_KEY = os.getenv(
     "COLLABORATION_CONTROL_SIGNING_KEY", ""
 )
 
-# 🔴 The canonical origin DPoP proofs are validated against (RFC 9449 `htu`).
+# Note: The canonical origin DPoP proofs are validated against (RFC 9449 `htu`).
 # Deliberately configured, never derived from Host/X-Forwarded-* — those are
 # attacker-influenced, and `htu` is the field that stops a proof captured for
 # one endpoint being replayed against another.
@@ -401,7 +401,7 @@ SCHOLARSHIP_DEDUP_PEPPER = os.getenv("SCHOLARSHIP_DEDUP_PEPPER", "") or SECRET_K
 # full access to the Firebase project — so it is a path to a file deployed out
 # of band, never the JSON itself in an env var or this repo.
 #
-# 🔴 INITIALISATION MUST NOT BE ABLE TO KILL THE PROCESS. Settings run on
+# Note: Initialisation must not be able to kill the process. Settings run on
 # every management command, every worker and every test. Calling
 # `initialize_app()` unguarded means one missing or malformed file takes the
 # WHOLE SITE down — not just push — and the symptom is Django failing to boot,
@@ -536,7 +536,7 @@ TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
 TWILIO_FROM = os.getenv("TWILIO_FROM", "")
 
-# Every "text" below must MATCH ITS DLT-REGISTERED TEMPLATE 1:1 with
+# Every "text" below must match its dlt-registered template 1:1 with
 # {#var#} → {name}. Register on your operator's DLT portal, create the
 # matching Flow on MSG91, and drop each flow id into the env. The console
 # provider renders "text" directly, so dev works with zero registration.

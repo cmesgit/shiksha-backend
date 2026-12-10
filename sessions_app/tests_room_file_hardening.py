@@ -198,7 +198,7 @@ class PrivateFileRecipientOnlyTest(RoomFileTestBase):
         self.assertEqual(self._download(self.outsider, self.row).status_code, 404)
 
     def test_staff_is_denied(self):
-        """🔴 Behaviour change (RC-031). _check_session_file used to return
+        """Note: Behaviour change (RC-031). _check_session_file used to return
         True for any is_staff account before it looked at the model at all,
         so staff could read private tutoring files. Group-room moderation is
         unaffected — see RoomFileExpiryDownloadTest."""
@@ -276,7 +276,7 @@ class RoomFileUploadSanitizationTest(RoomFileTestBase):
     """original_name is echoed to clients and drives the download filename;
     content_type is client-supplied and must not be trusted verbatim.
 
-    ⚠️ Scope note, established by running the parser rather than assuming:
+    Note: Scope note, established by running the parser rather than assuming:
     Django's MultiPartParser ALREADY reduces "../../etc/passwd" to "passwd",
     "C:\\Users\\me\\x.pdf" to "x.pdf" and strips NUL bytes before a view ever
     sees upload.name. An endpoint test for those cases passes with

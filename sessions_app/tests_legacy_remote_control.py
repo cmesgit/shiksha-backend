@@ -106,7 +106,7 @@ class LegacyRemoteControlTests(TestCase):
         self.assertEqual(RemoteControlGrant.objects.count(), 0)
 
     def test_respond_cannot_activate_anything(self):
-        """🔴 The endpoint the retirement is actually about.
+        """Note: The endpoint the retirement is actually about.
 
         A browser click must never be sufficient to open an injection gate.
         The grant must still be `requested` afterwards.
@@ -159,7 +159,7 @@ class LegacyRemoteControlTests(TestCase):
     # -- 3. the hole this closes ------------------------------------------
 
     def test_a_v1_grant_cannot_be_revoked_through_the_legacy_endpoint(self):
-        """🔴 The real finding.
+        """Note: The real finding.
 
         Before this change the lookup had no schema_version filter, so a v1
         grant could be terminated here — bypassing the state machine, so no

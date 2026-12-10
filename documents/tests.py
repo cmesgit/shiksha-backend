@@ -116,7 +116,7 @@ class ExplorePublicTests(TestCase):
         self.assertTrue(Document.objects.filter(title="Real PDF").exists())
 
     def test_filetype_comes_from_the_file_not_the_clients_claim(self):
-        """⚠ The web uploader's extType() knew only the Office extensions and
+        """Note: The web uploader's extType() knew only the Office extensions and
         returned "PDF" for everything else in a ~45-extension allow-list, so a
         .png was posted as filetype=PDF. set_signals copies this onto the
         set's FIRST DocumentFile, which is what the Images / Audio-and-video /
@@ -145,7 +145,7 @@ class ExplorePublicTests(TestCase):
         self.assertFalse(r.json()["saved"])
 
     def test_save_honours_the_requested_state(self):
-        """⚠ THE POINT. The client POSTs a desired state, not "flip it". The
+        """Note: THE POINT. The client POSTs a desired state, not "flip it". The
         endpoint used to discard the body and toggle, which is only equivalent
         while the client knows the current state — and it does not, because
         the store seeds from per-browser localStorage. Saving on a laptop and
@@ -459,7 +459,7 @@ class AuthorCollectionPrivacyTests(TestCase):
 
 class ViewCountTests(TestCase):
     def setUp(self):
-        # ⚠ The per-viewer dedup lives in the cache, and LocMemCache is NOT
+        # Note: The per-viewer dedup lives in the cache, and LocMemCache is NOT
         # reset between test methods while the DB rolls back — so pks get
         # reused and a later test would silently hit a previous test's dedup
         # key and see its view go uncounted.
@@ -486,7 +486,7 @@ class ViewCountTests(TestCase):
         self.assertEqual(r.json()["downloads"], 1)
 
     def test_the_same_viewer_is_counted_once(self):
-        """⚠ THE POINT. These endpoints are AllowAny with no auth, and the
+        """Note: THE POINT. These endpoints are AllowAny with no auth, and the
         default Browse sort is Trending — which ranks on view_count. Before
         the dedup, a loop of anonymous POSTs moved the counter one-for-one
         (30 posts measured as 30 views), so anyone could promote their own

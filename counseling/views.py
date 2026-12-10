@@ -43,12 +43,14 @@
 # Every event notifies through the site-wide notifications app
 # (verbs "counseling.*"); bookings and published reports also email.
 
+from datetime import datetime, time, timedelta
+
 from django.db import transaction
 from django.db.models import Avg, Count, IntegerField, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import status
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -60,8 +62,8 @@ from notifications.services import notify
 from . import services
 from .models import (
     Appointment, AssessmentResponse, AssessmentTemplate, AvailabilitySlot,
-    CounselingIntake, CounselorProfile, SessionNote, SessionReport,
-    SessionReview, Specialization,
+    CounselingIntake, CounselorProfile, CounselorTimeOff, SessionNote,
+    SessionReport, SessionReview, Specialization,
 )
 from .serializers import (
     AdminAppointmentSerializer, AdminCounselorApplicationSerializer,
@@ -176,7 +178,7 @@ def _revoke_counselor_role(user):
     counselling track, so unlike teachers there is no "another track is still
     approved" case to check first.
 
-    ⚠ This matters even though `IsApprovedCounselor` gates the console on
+    Note: This matters even though `IsApprovedCounselor` gates the console on
     `status` and not on the role: `forum/utils.py:39` reads
     has_role("COUNSELOR") to award a COUNSELOR badge, so a rejected
     applicant kept wearing one. Deactivates rather than deletes, so a later
@@ -1209,7 +1211,7 @@ class AdminApplicationActionView(APIView):
     role; suspend hides from the directory and blocks the counselor
     console (status gate) without deleting anything.
 
-    ⚠ Every action re-checks the row's CURRENT status under
+    Note: Every action re-checks the row's CURRENT status under
     `select_for_update()` before touching it, and refuses with a 400 when
     the transition isn't legal. Without that re-check two admins clicking
     Approve seconds apart BOTH got a 200 and the applicant was emailed
@@ -1521,6 +1523,64 @@ class CounselorReviewsView(APIView):
         })
 
 
+def _parse_new_time(request):
+    """`scheduled_at` from the body as an aware future datetime, or a 400."""
+    raw = request.data.get("scheduled_at")
+    if not raw:
+        return Response({"detail": "scheduled_at is required."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    new_at = parse_datetime(raw) if isinstance(raw, str) else raw
+    if new_at is None:
+        return Response({"detail": "scheduled_at is not a valid datetime."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    if timezone.is_naive(new_at):
+        new_at = timezone.make_aware(new_at)
+    if new_at <= timezone.now():
+        return Response({"detail": "Pick a time in the future."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    return new_at
+
+
+def _move_appointment(appt, new_at, allowed_statuses):
+    """Move `appt` to `new_at` under the booking rules and lock.
+
+    Shared by the student's and the counsellor's reschedule so the two can
+    never drift: same availability check (weekly windows AND time off), same
+    overlap check, same row lock as a fresh booking. Returns
+    (appointment, previous_time) or an error Response. Status is left alone —
+    a pending request stays a request, a confirmed session stays confirmed.
+    """
+    # The old check only caught an identical start time, so a 10:30 move
+    # into a 10:00-10:45 session, or into a closed day, went through.
+    with transaction.atomic():
+        counselor = CounselorProfile.objects.select_for_update().get(
+            pk=appt.counselor_id)
+        appt = Appointment.objects.select_for_update().select_related(
+            "counselor__user", "learner_profile", "booked_by").get(pk=appt.pk)
+        if appt.status not in allowed_statuses:
+            return Response(
+                {"detail": "Only an upcoming session can be rescheduled."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not services.inside_availability(counselor, new_at,
+                                            appt.duration_minutes):
+            return Response(
+                {"detail": "That time is outside the counselor's availability."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if services.booking_conflict(counselor, new_at,
+                                     appt.duration_minutes,
+                                     exclude_id=appt.pk):
+            return Response(
+                {"detail": "That slot was just taken — pick another time."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        previous = appt.scheduled_at
+        appt.scheduled_at = new_at
+        appt.save(update_fields=["scheduled_at", "updated_at"])
+    return appt, previous
+
+
 class RescheduleAppointmentView(APIView):
     """Move a pending/confirmed appointment to a new slot.
 
@@ -1549,19 +1609,9 @@ class RescheduleAppointmentView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        raw = request.data.get("scheduled_at")
-        if not raw:
-            return Response({"detail": "scheduled_at is required."},
-                            status=status.HTTP_400_BAD_REQUEST)
-        new_at = parse_datetime(raw) if isinstance(raw, str) else raw
-        if new_at is None:
-            return Response({"detail": "scheduled_at is not a valid datetime."},
-                            status=status.HTTP_400_BAD_REQUEST)
-        if timezone.is_naive(new_at):
-            new_at = timezone.make_aware(new_at)
-        if new_at <= timezone.now():
-            return Response({"detail": "Pick a time in the future."},
-                            status=status.HTTP_400_BAD_REQUEST)
+        new_at = _parse_new_time(request)
+        if isinstance(new_at, Response):
+            return new_at
         was_pending = appt.status == Appointment.STATUS_PENDING
         if was_pending and new_at < timezone.now() + services.REQUEST_MIN_LEAD:
             return Response(
@@ -1570,38 +1620,11 @@ class RescheduleAppointmentView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Same rules and the same lock as a fresh booking. The old check
-        # only caught an identical start time, so a 10:30 move into a
-        # 10:00-10:45 session, or into a closed day, went through.
-        with transaction.atomic():
-            counselor = CounselorProfile.objects.select_for_update().get(
-                pk=appt.counselor_id)
-            appt = Appointment.objects.select_for_update().get(pk=appt.pk)
-            if appt.status not in (Appointment.STATUS_PENDING,
-                                   Appointment.STATUS_CONFIRMED):
-                return Response(
-                    {"detail": "Only an upcoming session can be rescheduled."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if not services.inside_availability(counselor, new_at,
-                                                appt.duration_minutes):
-                return Response(
-                    {"detail": "That time is outside the counselor's availability."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if services.booking_conflict(counselor, new_at,
-                                         appt.duration_minutes,
-                                         exclude_id=appt.pk):
-                return Response(
-                    {"detail": "That slot was just taken — pick another time."},
-                    status=status.HTTP_409_CONFLICT,
-                )
-            previous = appt.scheduled_at
-            appt.scheduled_at = new_at
-            # A pending request stays a request: the counsellor agreed to
-            # nothing yet. A confirmed session stays confirmed — the new
-            # time came from the counsellor's own open slots.
-            appt.save(update_fields=["scheduled_at", "updated_at"])
+        moved = _move_appointment(appt, new_at, (Appointment.STATUS_PENDING,
+                                                 Appointment.STATUS_CONFIRMED))
+        if isinstance(moved, Response):
+            return moved
+        appt, previous = moved
 
         new_label = _appointment_label(appt)
         old_label = timezone.localtime(previous).strftime("%a %d %b, %I:%M %p")
@@ -1627,6 +1650,147 @@ class RescheduleAppointmentView(APIView):
         # time; it is not stored, so it is returned with the write.
         data["previous_scheduled_at"] = previous
         return Response(data)
+
+
+class CounselorRescheduleView(APIView):
+    """The counsellor moves a CONFIRMED session to another of their open
+    slots, and the student is told. A PENDING request is not moved by the
+    counsellor — it is accepted or declined (with a reason) instead."""
+
+    permission_classes = [IsApprovedCounselor]
+
+    def patch(self, request, appointment_id):
+        appt = _own_appointment(request, appointment_id)
+        if appt.status == Appointment.STATUS_PENDING:
+            return Response(
+                {"detail": "This is still a request — accept or decline it instead."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        new_at = _parse_new_time(request)
+        if isinstance(new_at, Response):
+            return new_at
+        moved = _move_appointment(appt, new_at, (Appointment.STATUS_CONFIRMED,))
+        if isinstance(moved, Response):
+            return moved
+        appt, previous = moved
+
+        reason = (request.data.get("reason") or "").strip()[:300]
+        new_label = _appointment_label(appt)
+        old_label = timezone.localtime(previous).strftime("%a %d %b, %I:%M %p")
+        notify(
+            recipient=appt.booked_by,
+            actor=request.user,
+            verb="counseling.rescheduled",
+            title=f"Session moved by {appt.counselor.display_name}",
+            body=(f"Your session moved from {old_label} to {new_label}."
+                  + (f' Reason: "{reason}"' if reason else "")
+                  + " If the new time doesn't suit you, reschedule or cancel "
+                    "from My sessions."),
+            link_url="/counseling/appointments",
+            payload={"appointment_id": appt.id,
+                     "previous_scheduled_at": previous.isoformat()},
+            audience_role="STUDENT",
+            email=True,
+            sms_vars={"title": f"with {appt.counselor.display_name}"[:30],
+                      "when": timezone.localtime(appt.scheduled_at).strftime(
+                          "%I:%M %p, %d %b")},
+            learner_profile=appt.learner_profile,
+        )
+        data = AppointmentSerializer(appt, context={"request": request}).data
+        data["previous_scheduled_at"] = previous
+        return Response(data)
+
+
+class CounselorOwnSlotsView(APIView):
+    """The counsellor's own open slots, for picking a reschedule time.
+
+    The public slots route 404s an unlisted counsellor, and a counsellor's
+    reschedule must not depend on being listed in the directory.
+    """
+
+    permission_classes = [IsApprovedCounselor]
+
+    def get(self, request):
+        try:
+            days = min(max(1, int(request.query_params.get("days", 21))), 60)
+        except (TypeError, ValueError):
+            days = 21
+        profile = request.counselor_profile
+        slots = services.bookable_slots(profile, days=days)
+        return Response({
+            "duration_minutes": profile.session_duration_minutes,
+            "slots": [timezone.localtime(x).isoformat() for x in slots],
+        })
+
+
+def _time_off_row(t, clashes=None):
+    row = {"id": t.id, "start_date": t.start_date.isoformat(),
+           "end_date": t.end_date.isoformat(), "note": t.note}
+    if clashes is not None:
+        row["clashes"] = clashes
+    return row
+
+
+def _sessions_inside(counselor, start_date, end_date):
+    """Pending/confirmed sessions whose local date falls in the range —
+    returned so the console can say 'these are still booked'."""
+    tz = timezone.get_current_timezone()
+    lo = timezone.make_aware(datetime.combine(start_date, time.min), tz)
+    hi = timezone.make_aware(datetime.combine(end_date + timedelta(days=1), time.min), tz)
+    qs = Appointment.objects.filter(
+        counselor=counselor, status__in=services.HOLDING_STATUSES,
+        scheduled_at__gte=lo, scheduled_at__lt=hi,
+    ).select_related("learner_profile").order_by("scheduled_at")
+    return [{"id": a.id, "status": a.status,
+             "scheduled_at": timezone.localtime(a.scheduled_at).isoformat(),
+             "learner": a.learner_profile.display_name} for a in qs]
+
+
+class TimeOffView(APIView):
+    """List current/upcoming time off, or add a range."""
+
+    permission_classes = [IsApprovedCounselor]
+
+    def get(self, request):
+        today = timezone.localdate()
+        rows = CounselorTimeOff.objects.filter(
+            counselor=request.counselor_profile, end_date__gte=today)
+        return Response({"results": [
+            _time_off_row(t, _sessions_inside(t.counselor, t.start_date, t.end_date))
+            for t in rows]})
+
+    def post(self, request):
+        start = parse_date(str(request.data.get("start_date") or ""))
+        end = parse_date(str(request.data.get("end_date") or "")) or start
+        if start is None:
+            return Response({"detail": "Pick the first day you're away."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if end < start:
+            return Response({"detail": "The last day can't be before the first."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if start < timezone.localdate():
+            return Response({"detail": "Time off can't start in the past."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if (end - start).days > 365:
+            return Response({"detail": "Time off can be at most a year at a time."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        t = CounselorTimeOff.objects.create(
+            counselor=request.counselor_profile, start_date=start, end_date=end,
+            note=(request.data.get("note") or "").strip()[:120],
+        )
+        return Response(
+            _time_off_row(t, _sessions_inside(t.counselor, start, end)),
+            status=status.HTTP_201_CREATED)
+
+
+class TimeOffDeleteView(APIView):
+    permission_classes = [IsApprovedCounselor]
+
+    def delete(self, request, time_off_id):
+        t = get_object_or_404(CounselorTimeOff, pk=time_off_id,
+                              counselor=request.counselor_profile)
+        t.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 # =====================================================

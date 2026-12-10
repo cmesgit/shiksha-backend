@@ -18,7 +18,7 @@ SETUP — same as verify_flows.py:
     python manage.py runserver 127.0.0.1:8001 --settings=config.settings_test
     python scripts/verify_assignment_flow.py
 
-⚠ BATCH SCOPING. A quiz or assignment scoped to batch B is invisible to a
+Note: BATCH SCOPING. A quiz or assignment scoped to batch B is invisible to a
 student in batch A — correctly. This script resolves the student's OWN batch
 and targets that, rather than grabbing whichever batch the teacher happens to
 list first. verify_flows.py takes the last batch it sees, which is why adding

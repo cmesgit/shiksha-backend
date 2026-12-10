@@ -11,7 +11,7 @@ are the student directory.
     PATCH admin/students/<profile_id>/         edit their details
     POST  admin/students/<profile_id>/active/  {is_active} deactivate/reactivate
 
-⚠️ Per-student vs account-scoped data — the central caveat of this module.
+Note: Per-student vs account-scoped data — the central caveat of this module.
 Enrollment, Subscription, QuizAttempt, AssignmentSubmission, Activity and
 PrivateSession are all keyed to a learner profile, so they are genuinely
 attributable to ONE student. Video progress and every flavour of session
@@ -50,7 +50,7 @@ from .auth_flow import apply_profile_edits, serialize_profile_detail
 # Q so the list endpoint can offer an "incomplete profiles" filter without
 # pulling every row into Python (which would also break the paginated count).
 #
-# ⚠️ These two definitions must change together. If you edit the property, edit
+# Note: These two definitions must change together. If you edit the property, edit
 # this; a silent divergence makes the filter lie about which rows are complete.
 def _has(field):
     """Django equivalent of ``bool(value)`` for a nullable Char/Text field."""

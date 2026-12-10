@@ -52,7 +52,7 @@ class AdminSearchTest(TestCase):
         self.assertTrue(any("meera" in t.lower() for t in titles), titles)
 
     def test_finds_a_person_by_their_PROFILE_name(self):
-        """⚠ `display_name` lives on LearnerProfile, not User. Searching only
+        """Note: `display_name` lives on LearnerProfile, not User. Searching only
         User fields misses everyone whose name is the thing you remember."""
         u = User.objects.create_user(username="u404", email="u404@e.com", password="x")
         lp = u.learner_profiles.first() or LearnerProfile.objects.create(
@@ -88,7 +88,7 @@ class AdminSearchTest(TestCase):
 
     # ── the content half ────────────────────────────────────────────────
     def test_content_is_reported_as_SKIPPED_not_silently_empty(self):
-        """⚠ THE POINT. The CMS search sits behind IsStudioEditor, which
+        """Note: THE POINT. The CMS search sits behind IsStudioEditor, which
         refuses while content_studio_enabled is off. "No posts matched" and
         "posts were not searched" are different answers, and a search box that
         conflates them teaches admins to distrust it."""

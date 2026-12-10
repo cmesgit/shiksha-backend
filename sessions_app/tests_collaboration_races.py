@@ -3,7 +3,7 @@
     DJANGO_SETTINGS_MODULE=config.settings_test_pg \\
       .venv/bin/python manage.py test --noinput sessions_app.tests_collaboration_races
 
-🔴 **These tests are meaningless on SQLite and must never be run there.**
+Note: **These tests are meaningless on SQLite and must never be run there.**
 `select_for_update()` is a silent no-op on SQLite: deleting every lock in the
 codebase fails no test under the ordinary suite. Three tasks shipped owing a
 race proof and each one deferred to "the PG-16 harness RC-008 has to build
@@ -25,7 +25,7 @@ bearing for the same reason: a shared, reused connection would serialise the
 threads and the race would never happen, leaving a harness that passes by
 never running its own scenario.
 
-🔴 **Each test asserts the race was REACHED, not merely that the outcome was
+Note: **Each test asserts the race was REACHED, not merely that the outcome was
 tidy.** A barrier that times out, or two threads that ran one after the
 other, produce the same "exactly one winner" answer as a correct lock — so
 the barrier itself is asserted, and the scenarios that should produce a
@@ -52,7 +52,7 @@ BARRIER_TIMEOUT = 10
 
 
 class PostgresOnly(TransactionTestCase):
-    """🔴 Skip — loudly — on anything but PostgreSQL.
+    """Note: Skip — loudly — on anything but PostgreSQL.
 
     This module is discovered by the ordinary SQLite suite too, where every
     assertion in it is meaningless: `select_for_update` does not block, so
@@ -105,7 +105,7 @@ class PostgresHarnessTest(PostgresOnly):
     """The harness checks itself before it checks anything else."""
 
     def test_the_harness_is_actually_running_on_postgresql(self):
-        """🔴 If this ever fails, every other test in this module is
+        """Note: If this ever fails, every other test in this module is
         worthless — they would be asserting lock behaviour against a backend
         that silently ignores locks."""
         self.assertEqual(connection.vendor, "postgresql")
@@ -118,7 +118,7 @@ class PostgresHarnessTest(PostgresOnly):
     def test_select_for_update_actually_blocks_here(self):
         """Proves the primitive every other test here depends on.
 
-        🔴 **The barrier must be reached BEFORE the lock is taken.** The
+        Note: **The barrier must be reached BEFORE the lock is taken.** The
         first draft waited at the barrier while *holding* the row lock, so
         the second thread blocked on the lock, never arrived, and both
         threads died with `BrokenBarrierError` — the harness deadlocking
@@ -202,7 +202,7 @@ class GrantDeviceReservationRaceTest(PostgresOnly):
         """What RC-008's decision endpoint must do: lock the device row, then
         reserve it. The lock is the whole point — without it both
         transactions read "no active grant" and both try to insert."""
-        # 🔴 Barrier BEFORE the lock. Waiting at a barrier while holding the
+        # Note: Barrier BEFORE the lock. Waiting at a barrier while holding the
         # row lock deadlocks the harness against itself — the other thread
         # blocks on the lock and never arrives. Synchronise the start; let
         # the lock do the contending.
@@ -236,7 +236,7 @@ class GrantDeviceReservationRaceTest(PostgresOnly):
                         f"no thread should error; got {errors}")
         self.assertEqual(sorted(r for r in results if r), ["granted", "refused"],
                          "exactly one winner and one loser")
-        # 🔴 And the row count agrees — a tidy return value with two rows in
+        # Note: And the row count agrees — a tidy return value with two rows in
         # the table would be the actual disaster.
         self.assertEqual(
             RemoteControlGrant.objects.filter(
@@ -308,7 +308,7 @@ class CredentialRefreshRaceTest(PostgresOnly):
             outcomes.count("rotated"), 1,
             f"exactly one refresh may succeed; got {results}")
 
-        # 🔴 A FINDING, not a tidy ending. The loser presents a token the
+        # Note: A FINDING, not a tidy ending. The loser presents a token the
         # winner has just moved to `previous_credential_hash`, which is
         # indistinguishable from a stolen token being replayed — so reuse
         # detection fires and the device is REVOKED.
@@ -325,7 +325,7 @@ class CredentialRefreshRaceTest(PostgresOnly):
         self.assertIsNone(self.device.credential_hash)
 
     def test_the_loser_is_refused_rather_than_silently_succeeding(self):
-        """🔴 The dangerous failure is two valid credentials, not an error.
+        """Note: The dangerous failure is two valid credentials, not an error.
         The loser must be told no."""
         def attempt(index, barrier):
             barrier.wait()
@@ -491,7 +491,7 @@ class ConsentStateMachineRaceTest(PostgresOnly):
                         f"no thread should raise anything but GrantError; {errors}")
         self.assertEqual(results.count("granted"), 1,
                          f"exactly one approval may win; got {results}")
-        # 🔴 The loser must be refused for the RIGHT reason. A version
+        # Note: The loser must be refused for the RIGHT reason. A version
         # conflict here would mean the two transactions interleaved on the
         # grant row instead of serialising on the device.
         self.assertIn("refused:busy", results, f"got {results}")

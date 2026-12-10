@@ -25,6 +25,7 @@ from .views import (
     CounselorRequestActionView,
     StudentJoinRoomView, CounselorJoinRoomView,
     StudentMessagesView, CounselorMessagesView,
+    CounselorRescheduleView, CounselorOwnSlotsView, TimeOffView, TimeOffDeleteView,
 )
 
 urlpatterns = [
@@ -58,6 +59,11 @@ urlpatterns = [
     path("counselor/availability/", AvailabilityView.as_view()),
     path("counselor/availability/<int:slot_id>/", AvailabilityDeleteView.as_view()),
     path("counselor/appointments/", CounselorAppointmentsView.as_view()),
+    path("counselor/slots/", CounselorOwnSlotsView.as_view()),
+    path("counselor/time-off/", TimeOffView.as_view()),
+    path("counselor/time-off/<int:time_off_id>/", TimeOffDeleteView.as_view()),
+    path("counselor/appointments/<int:appointment_id>/reschedule/",
+         CounselorRescheduleView.as_view()),
     path("counselor/notes/", CounselorNotesIndexView.as_view()),
     path("counselor/appointments/<int:appointment_id>/<str:action>/request/",
          CounselorRequestActionView.as_view()),

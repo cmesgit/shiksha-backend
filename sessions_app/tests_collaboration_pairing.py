@@ -3,7 +3,7 @@
 See `tasks/phase-1/RC-007.md`, `companion-architecture.md` §DPoP profile,
 and `api-contracts.md` §Pair/device APIs.
 
-🔴 **Every proof in this file is a real ES256 signature over a real P-256
+Note: **Every proof in this file is a real ES256 signature over a real P-256
 key.** Nothing is mocked. A suite that stubbed `verify_proof` would assert
 that the routes call a function, which is precisely the "mirrors an
 implementation helper while omitting observable authorization behavior"
@@ -224,7 +224,7 @@ class DPoPProofTest(PairingTestBase):
         self.assertEqual(ctx.exception.reason, "signature_invalid")
 
     def test_the_alg_is_never_taken_from_the_header(self):
-        """🔴 The algorithm-confusion attack. An HS256 token whose 'key' is
+        """Note: The algorithm-confusion attack. An HS256 token whose 'key' is
         the public JWK verifies on any server that trusts `alg` — and the
         public key is sitting right there in the proof."""
         jwk = public_jwk(self.key)
@@ -269,7 +269,7 @@ class DPoPProofTest(PairingTestBase):
         self.assertEqual(ctx.exception.reason, "htu_mismatch")
 
     def test_htu_is_not_taken_from_the_request_host(self):
-        """🔴 A proof naming an attacker's host must fail even though a
+        """Note: A proof naming an attacker's host must fail even though a
         server deriving `htu` from Host/X-Forwarded-Host would accept it."""
         proof = make_proof(self.key, method="POST", path="pairings/",
                            htu="https://evil.example/pairings/")
@@ -357,7 +357,7 @@ class DPoPProofTest(PairingTestBase):
 
     @override_settings(COLLABORATION_CANONICAL_URL="")
     def test_an_unconfigured_canonical_url_refuses_rather_than_accepting_any(self):
-        """🔴 Fail closed. An empty base would otherwise make every htu
+        """Note: Fail closed. An empty base would otherwise make every htu
         'match' a prefix of nothing."""
         proof = make_proof(self.key, method="POST", path="pairings/")
         with self.assertRaises(dpop.DPoPError) as ctx:
@@ -396,7 +396,7 @@ class PairingHandshakeTest(PairingTestBase):
         raw = json.dumps(
             {k: str(v) for k, v in pairing.__dict__.items()
              if not k.startswith("_")})
-        # 🔴 Neither credential may appear anywhere on the row.
+        # Note: Neither credential may appear anywhere on the row.
         self.assertNotIn(started["device_secret"], raw)
         self.assertNotIn(started["user_code"].replace("-", ""), raw)
 
@@ -495,7 +495,7 @@ class PairingHandshakeTest(PairingTestBase):
 
 
 class BrowserAloneTest(PairingTestBase):
-    """🔴 A stolen browser session cannot pair a device."""
+    """Note: A stolen browser session cannot pair a device."""
 
     def test_confirming_alone_pairs_nothing(self):
         started = self.start_pairing().json()
@@ -547,7 +547,7 @@ class BrowserAloneTest(PairingTestBase):
 
 
 class DeviceAloneTest(PairingTestBase):
-    """🔴 A stolen code, or a stolen secret, cannot pair a device either."""
+    """Note: A stolen code, or a stolen secret, cannot pair a device either."""
 
     def test_finalizing_without_browser_confirmation_is_refused(self):
         started = self.start_pairing().json()
@@ -568,7 +568,7 @@ class DeviceAloneTest(PairingTestBase):
         self.assertEqual(unknown.status_code, 404)
 
     def test_another_key_cannot_redeem_a_stolen_secret(self):
-        """🔴 The secret alone is not enough: the proof must come from the
+        """Note: The secret alone is not enough: the proof must come from the
         key that STARTED the pairing."""
         started = self.start_pairing().json()
         self.browser_post(self.browser(), "/pairings/confirm/",
@@ -592,7 +592,7 @@ class DeviceAloneTest(PairingTestBase):
     def test_the_secret_is_never_accepted_from_the_body_or_query(self):
         """"secret in Authorization, not URL/body logs".
 
-        🔴 **The first version of this test was vacuous and the mutation
+        Note: **The first version of this test was vacuous and the mutation
         sweep caught it.** It asserted `status_code in (400, 401)` against
         the poll endpoint — but `parse_body` rejects `device_secret` as an
         unknown field with a 400 *before* any credential is read, so the
@@ -690,7 +690,7 @@ class DeviceTokenTest(PairingTestBase):
         self.assertLessEqual(claims["exp"] - claims["iat"], 300)
 
     def test_a_user_token_is_not_a_device_token(self):
-        """🔴 The inversion that must not be possible. A SimpleJWT access
+        """Note: The inversion that must not be possible. A SimpleJWT access
         token has no `typ=shiksha-device+jwt` and must be refused outright.
         """
         from rest_framework_simplejwt.tokens import RefreshToken
@@ -853,7 +853,7 @@ class CredentialRotationTest(PairedDeviceTestBase):
         self.assertEqual(self.refresh(token=rotated).status_code, 200)
 
     def test_reusing_a_spent_refresh_token_REVOKES_the_device(self):
-        """🔴 The headline property. A replay and a theft are
+        """Note: The headline property. A replay and a theft are
         indistinguishable from the server, so the hostile reading wins."""
         self.refresh()                      # spends the original
         res = self.refresh()                # presents it again
@@ -940,7 +940,7 @@ class DeviceHeartbeatTest(PairedDeviceTestBase):
         self.assertTrue(device_svc.is_online(self.device.id))
 
     def test_a_heartbeat_never_renews_a_control_grant(self):
-        """🔴 "must never renew a control grant implicitly". A heartbeat is
+        """Note: "must never renew a control grant implicitly". A heartbeat is
         sent unconditionally by a background loop; if it extended authority,
         authority would never lapse while the process ran."""
         from sessions_app.models import RemoteControlGrant
@@ -1041,7 +1041,7 @@ class DeviceListTest(PairedDeviceTestBase):
         self.assertEqual(res.json()["devices"], [])
 
     def test_online_reflects_the_liveness_record_not_the_column(self):
-        """🔴 This test was VACUOUS and the sweep caught it.
+        """Note: This test was VACUOUS and the sweep caught it.
 
         It only checked False-before-heartbeat and True-after, which the
         column satisfies too: `last_seen_at` is None initially and set by the
@@ -1103,7 +1103,7 @@ class DeviceUnlinkTest(PairedDeviceTestBase):
         self.assertEqual(self.device.status, PairedDevice.STATUS_REVOKED)
 
     def test_unlinking_terminates_live_grants_before_responding(self):
-        """🔴 "revoke bindings/grants first" — returning success while a
+        """Note: "revoke bindings/grants first" — returning success while a
         grant is still live tells the owner they stopped something they
         did not."""
         from sessions_app.models import GroupSession, RemoteControlGrant

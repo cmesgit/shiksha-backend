@@ -13,7 +13,7 @@ that function and yields the literal string ``"rcdev"`` as a user id. The
 exclusion therefore has to happen **before** the parse, not after — which
 is what these tests pin.
 
-🔴 The companion-shaped identity used here is mostly **unregistered** on
+Note: The companion-shaped identity used here is mostly **unregistered** on
 purpose. Excluding only *registered* companions would leave exactly the gap
 this guard exists to close, so the tests assert that a forged prefix is
 excluded too.
@@ -73,7 +73,7 @@ class CompanionPresenceTests(TestCase):
     # -- the human path still works ---------------------------------------
 
     def test_a_human_join_still_opens_an_interval(self):
-        """🔴 First, because a guard that breaks ordinary attendance would
+        """Note: First, because a guard that breaks ordinary attendance would
         be worse than the problem it fixes."""
         lv._handle_participant_join(
             _event("participant_joined", self.room,
@@ -114,7 +114,7 @@ class CompanionPresenceTests(TestCase):
         self.assertEqual(still_open, 1, "the human's interval must survive")
 
     def test_an_unregistered_companion_prefix_is_still_excluded(self):
-        """🔴 The gap that gating on registration would leave open.
+        """Note: The gap that gating on registration would leave open.
 
         A forged or stale `rcdev_` identity has no host binding behind it.
         It must still be kept out of attendance — the prefix test is

@@ -1,6 +1,6 @@
 """Generic chapter tagging for every piece of teacher-authored content.
 
-WHY THIS EXISTS
+Why this exists
 ───────────────
 Curriculum placement used to be a single required FK per model
 (``Assignment.chapter``, ``StudyMaterial.chapter``, …). That forced a teacher
@@ -48,7 +48,7 @@ from django.db import models
 # ---------------------------------------------------------------------------
 
 def chapter_note_field():
-    """The teacher's own free-text note about coverage. SHOWN TO STUDENTS.
+    """The teacher's own free-text note about coverage. Shown to students.
 
     Distinct from ContentChapterTag.custom_label: a label names a chapter, this
     is prose ("focus on the worked examples in 4.2"). It is never parsed and
@@ -112,7 +112,7 @@ class ContentChapterTag(models.Model):
             models.Index(fields=["chapter"]),
         ]
         constraints = [
-            # The spec's unique_together. NOTE THE SQL NULL CAVEAT: because
+            # The spec's unique_together. Note the SQL NULL caveat: because
             # NULLs compare as distinct, this does NOT constrain rows where
             # chapter IS NULL — i.e. it cannot stop two identical free-text
             # labels on one object. The partial constraint below closes exactly

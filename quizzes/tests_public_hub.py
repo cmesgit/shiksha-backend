@@ -34,7 +34,7 @@ def make_question(subject, *, exam=None, accepted=True, explanation="Because.",
 
 class PublicHubTestCase(TestCase):
     def setUp(self):
-        # ⚠ IsPublicQuizHubEnabled CACHES the flag for 60s under
+        # Note: IsPublicQuizHubEnabled CACHES the flag for 60s under
         # "quizzes:public_quiz_hub_enabled". Django rolls the DB back between
         # tests but not the cache, so FlagGateTest's `False` survives into
         # every test that runs after it and they all 503 — while passing in
@@ -84,7 +84,7 @@ class FlagGateTest(PublicHubTestCase):
 
 
 class NoAnswerLeakTest(PublicHubTestCase):
-    """⚠ The tests this file exists for."""
+    """Note: The tests this file exists for."""
 
     def test_the_detail_response_never_contains_is_correct(self):
         body = self.client.get(f"{SETS}{self.set.slug}/").content.decode()

@@ -109,7 +109,7 @@ CATEGORY_SEED = [
 # `cat.tabs.flatMap(t => t.links)`), so the tab heading is not there to
 # disambiguate either. The state is therefore part of the name.
 #
-# ⚠ The " · " separator is load-bearing: courses/views.py's
+# Note: The " · " separator is essential: courses/views.py's
 # `_board_class_links` splits on it to keep per-class rows short
 # ("Class 9 · MBSE", not "Class 9 · MBSE · Mizoram"). Keep the abbreviation
 # FIRST and use " · " as the separator, or class labels grow and re-break the
@@ -118,7 +118,7 @@ CATEGORY_SEED = [
 # ── What is deliberately NOT here ──────────────────────────────────────────
 # * IB and Cambridge/CAIE — international boards, not Indian ones. This menu
 #   is scoped to India.
-# * AISSCE — that is the NAME OF CBSE'S CLASS 12 EXAM, not a board. Listing it
+# * AISSCE — that is the name of cbse's class 12 exam, not a board. Listing it
 #   beside CBSE advertised the same board twice.
 # * ICSE — also not a board. The board is CISCE; ICSE and ISC are its two
 #   certificates. A separate "icse" row would have sat next to the real
@@ -224,7 +224,7 @@ COMPETITIVE_COURSE_SEED = [
     {"slug": "iit-jee-preparation", "title": "IIT-JEE Preparation", "category": "jee",
      "level": "Engineering", "tutor": "A. Sharma",
      "fact": "Live + Recorded · Launching soon"},
-    # ⚠ "Government Exams" (slug government-exams) WAS here. RETIRED 2026-09-11
+    # Note: "Government Exams" (slug government-exams) WAS here. RETIRED 2026-09-11
     # by `retire_government_exams` — it was a catch-all duplicating the
     # narrower "SSC Exams" / "Banking Exams" / "Railway Exams" rows added to
     # the same nav column that day, and it carried no subjects, batches,
@@ -254,7 +254,7 @@ COMPETITIVE_COURSE_SEED = [
     # these have no mentor assigned yet, and inventing a name would put a
     # fictional person's byline on a public catalog card.
     #
-    # ⚠ "Government Exams" OVERLAPPED the SSC / Banking / Railway rows added
+    # Note: "Government Exams" OVERLAPPED the SSC / Banking / Railway rows added
     # here. RESOLVED 2026-09-11: it was retired and its homepage card repointed
     # at `ssc-exams` (see the note where its seed row used to be, above).
     # The worry that retiring it would "blank a live homepage card" turned out

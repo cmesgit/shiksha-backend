@@ -218,7 +218,7 @@ def validate_raw(raw: bytes, *, topic: str) -> dict:
     real attack unaddressed: a multi-megabyte blob that costs CPU to parse
     before anything rejects it.
 
-    So the ordering is load-bearing. Size, then decode, then shape.
+    So the ordering is essential. Size, then decode, then shape.
     """
     ceiling = TOPIC_CEILINGS.get(topic)
     if ceiling is None:

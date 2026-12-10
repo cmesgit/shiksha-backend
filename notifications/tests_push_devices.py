@@ -65,7 +65,7 @@ class PushDeviceRegistrationTest(TestCase):
         self.assertFalse(FCMDevice.objects.exists())
 
     def test_a_token_cannot_be_attached_to_someone_elses_account(self):
-        """🔴 Posting another user's id must not bind the device to them.
+        """Note: Posting another user's id must not bind the device to them.
 
         This is the whole reason for the *Authorized* viewset. If this ever
         fails, the attacker receives the victim's push notifications — and
@@ -129,7 +129,7 @@ class PushSendDegradesTest(TestCase):
         self.assertEqual(push_to_users(self.user.id, "Title", "Body"), 0)
 
     def test_an_fcm_outage_does_not_propagate(self):
-        """🔴 A booking must not fail because Firebase is down.
+        """Note: A booking must not fail because Firebase is down.
 
         `FIREBASE_APP` is overridden to a sentinel on purpose. `push_to_users`
         short-circuits when it is None, so without this the call would return
@@ -152,7 +152,7 @@ class PushSendDegradesTest(TestCase):
         self.assertEqual(push_to_users([self.user.id], "T"), 0)
 
     def test_no_firebase_credential_is_a_no_op_not_a_crash(self):
-        """🔴 Both servers have no credential today, and tokens still register.
+        """Note: Both servers have no credential today, and tokens still register.
 
         The whole deploy ordering depends on this: ship the client, let tokens
         accumulate, add the key later. If an absent credential raised, every

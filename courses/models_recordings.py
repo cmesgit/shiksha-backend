@@ -121,7 +121,7 @@ class SessionRecording(models.Model):
     # --- Trim window -------------------------------------------------------
     # Offsets into the Bunny video, in whole seconds. NULL on both = untrimmed.
     #
-    # A TRIM IS PRESENTATIONAL, NOT ACCESS CONTROL. Bunny Stream has no
+    # A trim is presentational, not access control. Bunny Stream has no
     # server-side trim API, so the full video is always what gets streamed;
     # these two only change where the player is told to begin and where the
     # client stops it. A viewer who edits the URL, opens devtools, or reads the
@@ -155,7 +155,7 @@ class SessionRecording(models.Model):
 
     # --- The effective (trimmed) window ------------------------------------
     #
-    # THE ONE PLACE THIS MATH LIVES. The serializer, both video-progress views
+    # The one place this math lives. The serializer, both video-progress views
     # and RecordingPlaybackView all read these rather than recomputing, because
     # the three of them disagreeing is how a progress bar ends up showing 143%.
 

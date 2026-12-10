@@ -12,7 +12,7 @@ the one case where a signal is the right tool in this codebase — the same
 reasoning as `content/media_signals.py`, and the opposite of `ContentRevision`,
 where a signal would let a migration forge a human action.
 
-⚠ BACKFILL-ONLY, NEVER A REWRITE. This fills children in when a set has none.
+Note: BACKFILL-ONLY, NEVER A REWRITE. This fills children in when a set has none.
 It must not keep them in step with `Document.file` / `subject` / `topic`
 afterwards, because from Phase 8 those parent columns hold only the *first* of
 several files and the *first* of several tags. A version of this that rewrote
@@ -35,7 +35,7 @@ def sync_set_children(sender, instance, **kwargs):
     # a targeted save: DocumentDeleteView and moderation's _remove_document
     # both call save(update_fields=[..., "is_removed", ...]).
     #
-    # ⚠ Not optional bookkeeping. `DocumentFile.is_removed` is half of the
+    # Note: Not optional bookkeeping. `DocumentFile.is_removed` is half of the
     # duplicate-upload constraint, and the constraint only ignores a row when
     # that flag is True. Leave it stale and deleting a document no longer frees
     # its file: the owner can never re-upload a corrected version, and the

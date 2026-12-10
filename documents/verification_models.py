@@ -6,7 +6,7 @@
 Spec: `shiksha-backend/docs/EXPLORE_VERIFICATION.md`. This module holds the
 state; `documents/verification.py` holds the rules that move between states.
 
-⚠ This is NOT the Research Hub. `ResearchReviewer` / `ResearchSubmission` in
+Note: This is NOT the Research Hub. `ResearchReviewer` / `ResearchSubmission` in
 `documents/models.py` are a formal, admin-brokered peer review of research
 papers, with private manuscripts that never touch public storage. This is the
 open, community-run check on ordinary library uploads, and research papers are
@@ -26,7 +26,7 @@ from .models import Document
 class VerificationStatus(models.TextChoices):
     """The four states a set can be in.
 
-    ⚠ `CHANGES_REQUESTED` and `HIDDEN` are NOT the same thing, and the
+    Note: `CHANGES_REQUESTED` and `HIDDEN` are NOT the same thing, and the
     difference is the whole point of the change-request flow:
 
       * CHANGES_REQUESTED — one specialist said no. The set **stays in
@@ -65,7 +65,7 @@ class SubjectSpecialization(models.Model):
     anyone else is confirmed once N of their own uploads in that subject are
     verified; or they ask and an admin decides.
 
-    ⚠ `PENDING` is not a weak form of confirmed. Only `CONFIRMED` rows make a
+    Note: `PENDING` is not a weak form of confirmed. Only `CONFIRMED` rows make a
     review count, and the distinction is the only thing standing between "an
     admin approved this person for this subject" and "this person typed the
     subject into a box".
@@ -133,7 +133,7 @@ class VerificationReview(models.Model):
     booleans rather than a score, because the uploader is shown *which* check
     failed.
 
-    ⚠ `version` is what makes two of the spec's rules work at all:
+    Note: `version` is what makes two of the spec's rules work at all:
 
       * "Uploading a new version clears earlier confirmations and restarts the
         count" — the old reviews stay (they are a record of what someone
@@ -228,7 +228,7 @@ class VerificationInvite(models.Model):
     assigned_by_admin = models.BooleanField(default=False)
     invited_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField(null=True, blank=True)
-    # ⚠ Set ONLY by the reminder sweep. It is surfaced to the queue row as
+    # Note: Set ONLY by the reminder sweep. It is surfaced to the queue row as
     # "· reminder sent", so anything else that writes it makes the UI state a
     # falsehood. "Mark all as read" uses read_at below for exactly that
     # reason — it used to borrow this field and forge the claim.
@@ -264,7 +264,7 @@ class ReviewerSelection(models.TextChoices):
 class VerificationSettings(models.Model):
     """The admin's knobs, as a singleton row. README §5a is the spec.
 
-    ⚠ Deliberately NOT fields on `GlobalSettings`. That model carries the
+    Note: Deliberately NOT fields on `GlobalSettings`. That model carries the
     Razorpay key id, the platform UPI payee and VPA, the contact email and the
     whole live-session rule set, which is exactly why `PublicConfigView` is a
     hand-built allowlist rather than a serializer dump. Nineteen more fields
@@ -320,7 +320,7 @@ class VerificationSettings(models.Model):
 
     def save(self, *args, **kwargs):
         self.singleton_id = 1
-        # ⚠ Pinning the pk alone does NOT make a singleton — it makes every
+        # Note: Pinning the pk alone does NOT make a singleton — it makes every
         # second write a duplicate-key error. `GlobalSettings` gets away with
         # that only because every caller happens to go through `load()`.
         # Here the admin screen PATCHes these settings, so a constructed-

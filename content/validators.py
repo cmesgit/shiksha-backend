@@ -47,7 +47,7 @@ class CmsImageValidator:
     def __call__(self, value):
         # ── Only validate a file that is actually being UPLOADED ──────────
         #
-        # ⚠ This guard is load-bearing on production. These checks read the
+        # Note: This guard is essential on production. These checks read the
         # file's size and then decode it with Pillow. For a file already in
         # storage that is not a local read: `FieldFile.size` goes through
         # BunnyStorage.size(), which is an authenticated HTTP HEAD, and

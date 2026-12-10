@@ -9,7 +9,7 @@ Input is the normalised JSON a parser produces (see
 design_handoff_public_quiz_hub/HANDOFF.md for the shape and for the SSC
 corpus this was built against).
 
-WHY THIS IS A COMMAND AND NOT AN UPLOAD ENDPOINT
+Why this is A command and not an upload endpoint
 ------------------------------------------------
 Extraction from real exam papers is iterative and the failure mode is
 silent — a parser bug produces rows that look fine and carry a WRONG
@@ -18,7 +18,7 @@ with a terminal, not fired once through a browser with no way to inspect
 what happened. An admin-facing upload can be layered on later; the
 trustworthy path comes first.
 
-THE RULES THIS COMMAND ENFORCES
+The rules this command enforces
 -------------------------------
 1. **Nothing is imported as ``accepted``.** Every row lands as
    ``suggested`` and an admin promotes it. The bank's whole value is that
@@ -62,7 +62,7 @@ LEADING_NUMBER = re.compile(r"^\s*\d{1,4}\s*[.)]\s+")
 MULTI_SPACE = re.compile(r"[ \t]{2,}")
 
 # ── structural corruption in the STEM ────────────────────────────────────
-# These three are the signature of a MISSED BLOCK BOUNDARY: the two-column
+# These three are the signature of a missed block boundary: the two-column
 # layout let the next question's text run into this one's stem, so the
 # options and the answer key belong to a DIFFERENT question than the stem
 # asks about. Found by auditing a real 3,821-row import — e.g. the stem
@@ -75,7 +75,7 @@ MULTI_SPACE = re.compile(r"[ \t]{2,}")
 # it is not a judgement call — it is structurally detectable, so it is a
 # hard skip rather than a soft flag.
 #
-# ⚠ These check the STEM. An earlier audit only checked option text for
+# Note: These check the STEM. An earlier audit only checked option text for
 # "(a)"-style markers, found zero, and read that as "no merged questions" —
 # the markers were in the stem the whole time.
 STEM_OPTION_MARKER = re.compile(r"\(\s*[abcd]\s*\)", re.I)
@@ -93,7 +93,7 @@ IMPORT_WARNING = (
 # ordinary "… by 1. 5 times" style decimal does not trip it.
 STEM_MID_NUMBERING = re.compile(r"\S\s+\d{1,4}\s*[.)]\s+[A-Z]")
 
-# ⚠ THE THIRD PLACE THE TWO-COLUMN SPLICE LANDS: the EXPLANATION.
+# Note: The third place the two-column splice lands: the EXPLANATION.
 # The stem and option gates above were written after an audit that checked
 # only those two fields, and they are clean — but the same column break also
 # truncates an explanation mid-word ("samese traditions…" for "Assamese") and
@@ -105,7 +105,7 @@ STEM_MID_NUMBERING = re.compile(r"\S\s+\d{1,4}\s*[.)]\s+[A-Z]")
 # 67 carry an "(a)"-style option marker — 142 rows in union, 123 of them not
 # already caught by the contradiction check.
 #
-# FLAGGED, NOT SKIPPED, for the same reason as the contradiction check: the
+# Flagged, not skipped, for the same reason as the contradiction check: the
 # marked ANSWER is usually still right (the Lalit Kala Akademi row that
 # exposed this is correctly keyed 1954), so dropping the row would throw away
 # a good question over bad prose. A human decides. Note the failure is also

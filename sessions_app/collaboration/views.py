@@ -121,7 +121,7 @@ def create_binding(request):
     if replay is not None:
         return replay
 
-    # 🔴 Identity is derived from the server's own join contract, never read
+    # Note: Identity is derived from the server's own join contract, never read
     # from the body — "server derives identity from existing token policy,
     # not body". The client only asserts the SID, and even that is checked
     # against LiveKit rather than believed.
@@ -176,7 +176,7 @@ def create_binding(request):
 def heartbeat_binding(request, binding_id):
     """Renew a binding. Every 2s, per participant.
 
-    🔴 A DB **read** plus Redis, never a row write — see ``bindings`` module
+    Note: A DB **read** plus Redis, never a row write — see ``bindings`` module
     docstring. It also must not hit LiveKit per call: the roster behind
     ``verify_participant_sid`` is coalesced to one query per room per 2s.
 
@@ -302,7 +302,7 @@ def _ws_url(request):
     and ``COLLABORATION_WS_URL`` overrides it outright for a deployment that
     terminates websockets somewhere else.
 
-    🔴 Dev cannot serve this URL at all: it runs gunicorn, which has no
+    Note: Dev cannot serve this URL at all: it runs gunicorn, which has no
     websocket support. The value is still correct to return — the socket half
     of this feature is simply unexercisable there, which is why RC-006 was
     split in the first place.
@@ -329,7 +329,7 @@ def ws_ticket(request):
     distinguishable from "unknown field" so a client built against the full
     contract gets *not yet*, not *you made that up*.
 
-    ⚠️ The frozen contract requires an ``Idempotency-Key`` here (checked by
+    Note: The frozen contract requires an ``Idempotency-Key`` here (checked by
     `contracts/test_openapi.py`), and that has a consequence worth stating:
     replaying the same key returns the **same** ticket, which — being
     single-use with a 30s life — may already be spent. That is correct
@@ -376,7 +376,7 @@ def ws_ticket(request):
             status=503,
         )
 
-    # 🔴 The ticket is returned and never logged — not here, not in the
+    # Note: The ticket is returned and never logged — not here, not in the
     # consumer that spends it, not in a rejection reason.
     return commit(ok({
         "ticket": ticket,
@@ -414,7 +414,7 @@ def snapshot(request):
 def _visible_host_bindings(principal, record):
     """Availability for this room — never the display descriptor.
 
-    🔴 Two filters, and both matter:
+    Note: Two filters, and both matter:
 
     * **Only shares whose owner enabled assistance.** `allow_requests`
       defaults False, so sharing a screen does not advertise it to the
@@ -459,7 +459,7 @@ def _own_grants(principal, record):
 
     party = Q(controller_id=principal.user.id) | Q(target_id=principal.user.id)
 
-    # 🔴 Apply elapsed deadlines before reading. Expiry is otherwise written
+    # Note: Apply elapsed deadlines before reading. Expiry is otherwise written
     # only by a writer that happens past or by the periodic sweep, so a
     # request nobody answered stayed ``requested`` here — a snapshot (and so
     # a reloaded owner page) kept offering Allow/Deny on a request the

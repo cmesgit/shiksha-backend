@@ -1,10 +1,10 @@
 """
-global_settings/serializers.py  (REPLACE THE WHOLE FILE)
+global_settings/serializers.py  (replace the whole file)
 
 Admin-facing serializer for the GlobalSettings singleton. Powers the payment-mode
 switch (free / manual_upi / razorpay) plus UPI + Razorpay credentials.
 
-FREE-LAUNCH SAFETY PIN
+Free-launch safety pin
 ──────────────────────
 The platform currently runs FREE. `manual_upi` and `razorpay` exist as
 placeholders for later automation, but neither is wired end-to-end yet
@@ -105,7 +105,7 @@ class GlobalSettingsSerializer(serializers.ModelSerializer):
             getattr(self.instance, "free_trial_enabled", True),
         )
 
-        # ── FREE-LAUNCH SAFETY PIN ────────────────────────────────────────
+        # ── free-launch safety pin ────────────────────────────────────────
         # A paid mode may be selected/pre-configured, but it cannot GO LIVE
         # (free trial off) until it is implemented and flagged live above.
         if not free and mode in PAID_MODES_LIVE and not PAID_MODES_LIVE[mode]:

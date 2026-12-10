@@ -210,7 +210,7 @@ class PermissionTest(BaseTestCase):
 
 
 # ===================================================================
-# REQUEST SESSION TESTS (Student → POST /request/)
+# Request session tests (Student → POST /request/)
 # ===================================================================
 
 class RequestSessionTest(BaseTestCase):
@@ -283,7 +283,7 @@ class RequestSessionTest(BaseTestCase):
 
 
 # ===================================================================
-# STUDENT SESSION LIST TESTS
+# Student session list tests
 # ===================================================================
 
 class StudentSessionListTest(BaseTestCase):
@@ -321,7 +321,7 @@ class StudentSessionListTest(BaseTestCase):
 
 
 # ===================================================================
-# TEACHER ACTION TESTS (accept, decline, reschedule)
+# Teacher action tests (accept, decline, reschedule)
 # ===================================================================
 
 class TeacherActionTest(BaseTestCase):
@@ -395,7 +395,7 @@ class TeacherActionTest(BaseTestCase):
 
 
 # ===================================================================
-# TEACHER SESSION LIST TESTS
+# Teacher session list tests
 # ===================================================================
 
 class TeacherSessionListTest(BaseTestCase):
@@ -425,7 +425,7 @@ class TeacherSessionListTest(BaseTestCase):
 
 
 # ===================================================================
-# RESCHEDULE CONFIRM / DECLINE (Student)
+# Reschedule confirm / decline (Student)
 # ===================================================================
 
 class RescheduleResponseTest(BaseTestCase):
@@ -650,7 +650,7 @@ class JoinPrivateSessionTest(BaseTestCase):
 
 
 # ===================================================================
-# SERIALIZER HELPER TESTS
+# Serializer helper tests
 # ===================================================================
 
 class SerializerHelperTest(BaseTestCase):
@@ -813,7 +813,7 @@ class TeacherContextEnforcementTest(BaseTestCase):
 
 
 # ===================================================================
-# GROUP SESSION — UPDATE (edit a still-scheduled session)
+# Group session — update (edit a still-scheduled session)
 # ===================================================================
 # No existing GroupSession fixtures in this file (PrivateSession above uses a
 # plain CharField `subject`, not a real Subject/Course FK) — self-contained

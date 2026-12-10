@@ -31,10 +31,10 @@ websocket_urlpatterns = [
     # names the room, so an unauthenticated caller cannot address a room it
     # has no binding for, and nothing room-shaped leaks into access logs.
     #
-    # 🔴 It carries NO input. Pointer and keyboard ride the LiveKit data
+    # Note: It carries NO input. Pointer and keyboard ride the LiveKit data
     # channel; this socket is pings and invalidation only.
     #
-    # 🔴 It does its own exact-Origin check. JWTAuthMiddleware wraps this
+    # Note: It does its own exact-Origin check. JWTAuthMiddleware wraps this
     # stack with no OriginValidator, which is a pre-existing repo-wide
     # property — see the consumer's docstring before "fixing" it here.
     re_path(

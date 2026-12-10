@@ -1,4 +1,4 @@
-# PLACEMENT: backend/backend/chat/services.py   (FULL FILE — REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/chat/services.py   (full file — replace the whole file)
 # DEPLOY:    /app/shiksha-backend/chat/services.py
 #
 # M3 changes (Phase 3 §9/§10/§11), on top of everything below:
@@ -18,7 +18,7 @@
 #     shape change for callers: `course_id` in the serialized dict is still
 #     a course id string (or None), same as before.
 #
-# PLACEMENT: backend/backend/chat/services.py   (FULL FILE — REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/chat/services.py   (full file — replace the whole file)
 # DEPLOY:    /app/shiksha-backend/chat/services.py
 #
 # This is your original services.py with ONE function changed:
@@ -27,7 +27,7 @@
 # ACTIVE after a subscription expired. Everything else is byte-identical.
 # Replaces the one-function note from patch set 3. No migration needed.
 
-# PLACEMENT: backend/backend/chat/services.py   (REPLACE THE WHOLE FILE)
+# PLACEMENT: backend/backend/chat/services.py   (replace the whole file)
 # DEPLOY:    /app/shiksha-backend/chat/services.py
 """
 chat/services.py
@@ -41,7 +41,7 @@ This module also owns:
   • BLOCKING  — create/remove/lookup + the permission rule.
   • ROLE LABELS — faculty / guest / academy / skilldev, used by the inbox
     filters and to decide whether a block button may be shown.
-  • The MODERATION + BLOCK + POLICY gate at send time (post_message_checked()).
+  • The moderation + block + policy gate at send time (post_message_checked()).
   • ROOM creation/lookup, generalized across context_type (Phase 3 §9).
   • The lookups chat/policy.py's DM matrix needs — this module still owns
     every actual DB query; policy.py owns only the yes/no decision logic.
@@ -494,7 +494,7 @@ def is_course_membership_still_valid(conversation, participant):
     mere existence isn't proof of current access. Re-derives access from the
     live DB relationship for course-context ROOM/BROADCAST conversations
     (the only kind with a revocable backing relationship to re-check here).
-    Everything else (DIRECT, SESSION, SUPPORT, counseling, etc.) has no
+    Everything else (direct, session, support, counseling, etc.) has no
     such relationship yet, so this returns True for those unconditionally.
     """
     if conversation.context_type != "course" or not conversation.context_id:
@@ -545,7 +545,7 @@ def teacher_is_public_faculty(tp):
     skill_status == TRACK_APPROVED), or a listed guest expert
     (ExpertProfile.is_listed).
 
-    THIS IS INTENTIONALLY WIDER THAN THE ACADEMY TEACHER DIRECTORY. Do not
+    This is intentionally wider than the academy teacher directory. Do not
     "align" it by narrowing to academy_status — that is backwards, and it was
     tried once already. Being messageable and being bookable-as-faculty are
     different questions:

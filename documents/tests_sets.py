@@ -39,7 +39,7 @@ def _user(name):
 
 class FieldMapTest(TestCase):
     def test_every_static_subject_has_a_field(self):
-        """⚠ THE POINT. `field_for_subject` never raises — an unmapped subject
+        """Note: THE POINT. `field_for_subject` never raises — an unmapped subject
         silently becomes "Other". That is right for a subject an uploader
         invented, and wrong for one shipped in SUBJECT_TOPICS, which should
         appear under its own heading. Without this test, adding a subject to
@@ -61,7 +61,7 @@ class FieldMapTest(TestCase):
 
     def test_the_two_placements_the_design_fixed(self):
         """Not arbitrary: the design's browse panel listed Computer Science
-        under "SUBJECT IN ENGINEERING", and its sample tag path read
+        under "subject in engineering", and its sample tag path read
         "Social Sciences › Sociology › Rural sociology". Pinned so a later
         tidy-up of the map cannot quietly contradict the design."""
         self.assertEqual(field_for_subject("Computer Science"), "Engineering")
@@ -338,7 +338,7 @@ class BackfillTest(TestCase):
         self.assertTrue(doc.files.get().is_removed)
 
     def test_reversing_does_not_destroy_a_later_upload(self):
-        """⚠ THE POINT. The reverse must undo this migration, not truncate the
+        """Note: THE POINT. The reverse must undo this migration, not truncate the
         tables. By the time anyone unapplies it, a real multi-file set may
         exist, and its second file was never this migration's to delete."""
         from django.apps import apps
@@ -389,7 +389,7 @@ class SetChildrenSignalTest(TestCase):
         self.assertEqual(self._doc().files.get().file_hash, "freshhash")
 
     def test_it_does_not_rewrite_an_existing_set(self):
-        """⚠ THE POINT. From Phase 8 a set holds several files and several
+        """Note: THE POINT. From Phase 8 a set holds several files and several
         tags, while `Document.file` and `Document.subject` hold only the
         first of each. A signal that kept them "in step" would delete every
         file but the first on the next save of the parent."""
@@ -502,7 +502,7 @@ class UploadRulesTest(TestCase):
     """
 
     def test_every_library_extension_has_a_signature_decision(self):
-        """⚠ THE POINT. `validate_upload` only sniffs when a signature
+        """Note: THE POINT. `validate_upload` only sniffs when a signature
         exists, so a forgotten entry is silently name-only validation. Listing
         a type as None has to be a decision somebody made, not an omission."""
         from config.upload_validation import (
@@ -538,7 +538,7 @@ class UploadRulesTest(TestCase):
             validate_upload(f, LIBRARY_EXTS)
 
     def test_an_mp4_is_sniffed_at_the_right_offset(self):
-        """⚠ ISO base-media files put "ftyp" at byte 4, after a box length.
+        """Note: ISO base-media files put "ftyp" at byte 4, after a box length.
         A startswith() check is the wrong shape and would reject every real
         mp4 — so the naive fix is to list mp4 as unsignatured, which accepts
         anything named .mp4 instead."""
@@ -555,7 +555,7 @@ class UploadRulesTest(TestCase):
             validate_upload(bad, LIBRARY_EXTS)
 
     def test_the_other_callers_keep_their_old_limits(self):
-        """⚠ DOCUMENT_EXTS is shared with forum attachments and the
+        """Note: DOCUMENT_EXTS is shared with forum attachments and the
         scholarship KYC upload. Neither should start accepting video and
         archives because the Explore library does."""
         from config.upload_validation import DOCUMENT_EXTS
@@ -564,7 +564,7 @@ class UploadRulesTest(TestCase):
             {".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx"})
 
     def test_the_library_limit_is_50_mb(self):
-        """⚠ 50, not the design's 200 — reverted by the owner 2026-11-13.
+        """Note: 50, not the design's 200 — reverted by the owner 2026-11-13.
         Pinned so a later "finish the design" pass cannot quietly put a 200 MB
         ceiling back on a public storage zone that has no backup. The file
         TYPES stay widened; only the size came down."""

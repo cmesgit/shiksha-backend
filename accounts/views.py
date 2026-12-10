@@ -1,3 +1,14 @@
+"""Account API views: sign-up, email verification, sign-in tokens,
+password reset, profiles, and the admin user screens.
+
+URLs are in accounts/urls.py. Personal and academic details live on the
+active LearnerProfile, not on User; `_profile_target` picks the right row.
+
+Password reset is three steps: request (emails a 6-digit code), verify
+(swaps the code for a short-lived ticket), confirm (sets the new password).
+The request step always answers 200 so it cannot be used to find out which
+emails have accounts.
+"""
 import json
 import os
 import logging
@@ -86,7 +97,7 @@ def _profile_target(request):
 
 
 # =====================================================
-# VERIFIED USERS ONLY
+# Verified users only
 # =====================================================
 #
 # MeView now lives in accounts/auth_flow.py (context-aware: it echoes the
@@ -284,7 +295,7 @@ class VerifyEmailView(APIView):
 
 
 # =====================================================
-# RESEND VERIFICATION EMAIL
+# Resend verification email
 # =====================================================
 
 class ResendVerificationEmailView(APIView):
@@ -342,7 +353,7 @@ class ResendVerificationEmailView(APIView):
 
 
 # =====================================================
-# REQUEST TEACHER ROLE
+# Request teacher role
 # =====================================================
 
 class RequestTeacherRoleView(APIView):
@@ -372,7 +383,7 @@ class RequestTeacherRoleView(APIView):
 
 
 # =====================================================
-# APPROVE TEACHER ROLE (Superuser Works Here)
+# Approve teacher role (Superuser Works Here)
 # =====================================================
 
 class ApproveTeacherRoleView(APIView):
@@ -403,7 +414,7 @@ class ApproveTeacherRoleView(APIView):
 
 
 # =====================================================
-# FORM FILLUP (REVAMPED)
+# Form fillup (revamped)
 # =====================================================
 
 class FormFillupView(APIView):
@@ -1064,7 +1075,7 @@ class LogoutView(APIView):
 
 
 # =====================================================
-# PROFILE COMPLETE PERMISSION — REMOVED 2026-09-06
+# Profile complete permission — removed 2026-09-06
 # =====================================================
 #
 # `IsProfileComplete` lived here and was attached to ZERO views. Its frontend
@@ -1233,7 +1244,7 @@ class TeacherListView(APIView):
 
 
 # =====================================================
-# TEACHER PUBLIC PROFILE DETAIL
+# Teacher public profile detail
 # =====================================================
 
 class TeacherPublicProfileView(APIView):

@@ -1,3 +1,16 @@
+"""Assignment API views.
+
+URLs are in assignments/urls.py. Teachers create, edit and delete
+assignments, see who submitted, grade submissions and send reminders.
+Students see their assignments and submit work.
+
+Two gates are used everywhere:
+- `_assert_teacher_owns_assignment` for teacher actions.
+- `_assert_learner_may_see_assignment` for student reads.
+
+A learner who is not placed in a batch sees every assignment in the course.
+That is different from quizzes (see quizzes/visibility.py).
+"""
 from rest_framework.views import APIView
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -143,7 +156,7 @@ def teacher_scope_filter(qs, user):
 
 
 # ==========================================
-# ASSIGNMENT DETAIL VIEW
+# Assignment detail view
 # ==========================================
 
 class AssignmentDetailView(generics.RetrieveAPIView):
@@ -206,7 +219,7 @@ class AssignmentDetailView(generics.RetrieveAPIView):
 
 
 # ==========================================
-# SUBMIT ASSIGNMENT VIEW
+# Submit assignment view
 # ==========================================
 
 class SubmitAssignmentView(APIView):
@@ -275,7 +288,7 @@ class SubmitAssignmentView(APIView):
 
 
 # ==========================================
-# COURSE ASSIGNMENTS LIST VIEW
+# Course assignments list view
 # ==========================================
 
 class CourseAssignmentsView(generics.ListAPIView):
@@ -353,7 +366,7 @@ class CourseAssignmentsView(generics.ListAPIView):
 
 
 # ==========================================
-# TEACHER CREATE ASSIGNMENT VIEW
+# Teacher create assignment view
 # — Idempotency guard prevents double-submit
 # ==========================================
 
@@ -452,7 +465,7 @@ class TeacherCreateAssignmentView(APIView):
 
 
 # ==========================================
-# TEACHER UPDATE ASSIGNMENT VIEW
+# Teacher update assignment view
 # ==========================================
 
 class TeacherUpdateAssignmentView(APIView):
@@ -506,7 +519,7 @@ class TeacherUpdateAssignmentView(APIView):
 
 
 # ==========================================
-# TEACHER DELETE SINGLE FILE VIEW
+# Teacher DELETE single file view
 # DELETE /assignments/teacher/<assignment_id>/files/<file_id>/
 # ==========================================
 
@@ -534,7 +547,7 @@ class TeacherDeleteAssignmentFileView(APIView):
 
 
 # ==========================================
-# TEACHER DELETE ASSIGNMENT VIEW
+# Teacher DELETE assignment view
 # ==========================================
 
 class TeacherDeleteAssignmentView(APIView):
@@ -563,7 +576,7 @@ class TeacherDeleteAssignmentView(APIView):
 
 
 # ==========================================
-# TEACHER SUBJECT ASSIGNMENTS VIEW
+# Teacher subject assignments view
 # ==========================================
 
 class TeacherSubjectAssignmentsView(generics.ListAPIView):
@@ -596,7 +609,7 @@ class TeacherSubjectAssignmentsView(generics.ListAPIView):
 
 
 # ==========================================
-# TEACHER — BATCHES THEY MAY SET WORK FOR
+# Teacher — batches they may set work for
 # ==========================================
 
 class TeacherAssignableBatchesView(APIView):
@@ -656,7 +669,7 @@ class TeacherAssignableBatchesView(APIView):
 
 
 # ==========================================
-# TEACHER — ALL ASSIGNMENTS ACROSS THEIR SUBJECTS
+# Teacher — all assignments across their subjects
 # ==========================================
 
 class TeacherAllAssignmentsView(generics.ListAPIView):
@@ -757,7 +770,7 @@ class TeacherAllAssignmentsView(generics.ListAPIView):
 
 
 # ==========================================
-# TEACHER ASSIGNMENT SUBMISSIONS VIEW
+# Teacher assignment submissions view
 # ==========================================
 
 class TeacherAssignmentSubmissionsView(APIView):
@@ -993,7 +1006,7 @@ def _notify_graded(submission):
 
 
 # ==========================================
-# SUBJECT ASSIGNMENTS VIEW (STUDENT)
+# Subject assignments view (student)
 # ==========================================
 
 class SubjectAssignmentsView(APIView):
@@ -1081,7 +1094,7 @@ class SubjectAssignmentsView(APIView):
 
 
 # ==========================================
-# DOWNLOAD ALL SUBMISSIONS VIEW
+# Download all submissions view
 # ==========================================
 
 class DownloadAllSubmissionsView(APIView):

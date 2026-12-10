@@ -1,3 +1,14 @@
+"""Session models: private sessions, group sessions, and the Astra
+remote-assistance tables.
+
+- `PrivateSession` and friends: one-to-one tutoring, from request to
+  completed, with attendance, notes, reviews and files.
+- `GroupSession` and friends: group rooms with invites, guests and join
+  requests.
+- `RemoteControlGrant`, `PairedDevice`, `DevicePairing`, `FileTransfer` and
+  `CollaborationAuditEvent`: the remote-assistance feature. The logic for
+  these lives in sessions_app/collaboration/.
+"""
 import uuid
 from django.conf import settings
 from django.db import models
@@ -1268,17 +1279,17 @@ class DevicePairing(models.Model):
     3. the **companion again**, after a *local* confirmation on the desktop,
        redeems the secret for credentials.
 
-    🔴 **Two confirmations, on two devices, are the point.** Step 2 alone is
+    Note: **Two confirmations, on two devices, are the point.** Step 2 alone is
     a stolen browser session; step 3 alone is a stolen code. Requiring both
     is what makes T02 ("stolen browser session cannot pair silently") hold —
     so no code path may ever collapse them into one.
 
-    🔴 **No credential is stored.** The device secret and the user code are
+    Note: **No credential is stored.** The device secret and the user code are
     kept only as keyed hashes. `user_code_hash` is a *deterministic* HMAC
     precisely so `pairings/confirm/` can look a pairing up by code without
     the plaintext ever existing in a column or an index.
 
-    🔴 **`account` stays NULL until the browser confirms**, and the poll
+    Note: **`account` stays NULL until the browser confirms**, and the poll
     route reveals it only to a caller holding the matching secret — so a
     guessed pairing id discloses nothing about who is pairing.
     """

@@ -21,7 +21,7 @@ they share the same idempotency and the same undo:
     python manage.py seed_academy_launch --go-live   # reveal the staged rows
     python manage.py seed_academy_launch --undo      # remove everything it made
 
-WHY "STAGED" IS THE DEFAULT
+Why "staged" is the default
 ---------------------------
 This is meant to be safe to run against a database that already has real
 students on it. Three things in this codebase reach a real user the instant a
@@ -42,7 +42,7 @@ row is written, so the default posture switches all three off:
 `--go-live` flips the first three. It deliberately does NOT publish recordings;
 see RECORDINGS below.
 
-RECORDINGS CANNOT BE FAKED
+Recordings cannot be faked
 --------------------------
 `bunny_embed_url` (config/bunny_signing.py:137-138) never contacts Bunny — it
 only checks that the id is non-empty. So a made-up `bunny_video_id` returns
@@ -56,7 +56,7 @@ The rows are created so the teacher-side list screens have something in them,
 but they stay `is_published=False` permanently and `--go-live` skips them. A
 real recording has to come from an actual upload or live class.
 
-HOW ROWS ARE IDENTIFIED FOR --undo
+How rows are identified for --undo
 ----------------------------------
 No model here has an `is_seed` field and adding one would be a migration
 across six apps, so identification rides on fields that already exist:
@@ -151,7 +151,7 @@ FLAGSHIP_COURSES = [
 # Without Feet)", "3B: Social Science – Geography"), so an exact-name table
 # would silently staff almost nothing.
 #
-# ⚠ SEVERAL TEACHERS SHARE A SPECIALISM ON PURPOSE. One teacher per subject
+# Note: Several teachers share A specialism on purpose. One teacher per subject
 # area produced a roster where a single English teacher held 100 subjects and
 # one social-science teacher held 73, because so much of the catalogue is
 # English/Hindi/Social-Science variants. Subjects are spread across everyone
@@ -251,7 +251,7 @@ FACULTY = [
     {
         "first": "Kavita", "last": "Rao", "subject": "science",
         "match": ["science", "computer", "informatics"], "broad": [],
-        # ⚠ "Social Science – Geography" and "Political Science" both contain
+        # Note: "Social Science – Geography" and "Political Science" both contain
         # the substring "science", so without this the general-science teacher
         # silently competes for every social-science and political-science
         # subject in the catalogue — and wins about half of them.
@@ -513,7 +513,7 @@ class Command(BaseCommand):
         base = TeachingAssignment.objects.filter(
             subject=subject, is_active=True,
             role=TeachingAssignment.ROLE_PRIMARY,
-            # ⚠ teacher is null=True with on_delete=SET_NULL, so a subject can
+            # Note: teacher is null=True with on_delete=SET_NULL, so a subject can
             # carry an active PRIMARY row with NOBODY in it — production has
             # these, left behind when a teacher account was deleted. Without
             # this filter the row still satisfies "has a primary", and the
@@ -882,7 +882,7 @@ class Command(BaseCommand):
             time_limit_minutes=15,
             is_assigned=False,
         )
-        # ⚠ LEFT COURSE-WIDE (empty `batches`) ON PURPOSE. Quizzes do not
+        # Note: LEFT COURSE-WIDE (empty `batches`) ON PURPOSE. Quizzes do not
         # follow the same batch rule as everything else around them:
         #
         #   materials    (materials/views.py _batch_scope_q) -> unplaced

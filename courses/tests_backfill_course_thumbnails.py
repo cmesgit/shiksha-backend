@@ -233,7 +233,7 @@ class BackfillCourseThumbnailsTest(TestCase):
     def test_the_copied_picture_lands_in_the_media_library(self):
         """A course thumbnail is now an owned image field, so the post_save
         signal must register it — otherwise the CMS still cannot see the most
-        load-bearing picture on the site."""
+        most important picture on the site."""
         from content.models import MediaUsage
 
         course = Course.objects.create(title="Class 8")

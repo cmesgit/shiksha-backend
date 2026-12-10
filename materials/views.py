@@ -1,3 +1,16 @@
+"""Study material API views (notes, PDFs and other files per subject).
+
+URLs are in materials/urls.py. Teachers upload a file first to a temporary
+slot (`UploadTempFile`) and then create the material that claims it
+(`UploadStudyMaterial`). Students list materials per chapter, subject or
+course.
+
+Read access goes through `_authorize_subject_materials` and
+`_batch_scope_q`. Write access goes through `_require_material_editor`:
+staff, the uploader, or a teacher of the subject. Materials notify students
+from these views only, so a management command that creates materials
+notifies nobody.
+"""
 from courses.models import Subject
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
@@ -146,7 +159,7 @@ def _authorize_subject_materials(request, subject):
 
 
 # ===============================
-# LIST MATERIALS OF A CHAPTER
+# List materials of A CHAPTER
 # ===============================
 
 class ChapterMaterials(APIView):
@@ -176,7 +189,7 @@ class ChapterMaterials(APIView):
 
 
 # ===============================
-# UPLOAD STUDY MATERIAL
+# Upload study material
 # ===============================
 
 class UploadStudyMaterial(APIView):
@@ -327,7 +340,7 @@ class UploadStudyMaterial(APIView):
             # teacher's file by guessing or reading its UUID.
             #
             # request.user, NOT `author`: this is the one line in the method
-            # that is about who UPLOADED THE BYTES rather than who owns the
+            # that is about who uploaded the bytes rather than who owns the
             # material. When an admin files under a teacher, the temp rows
             # belong to the admin, and matching on `author` would 404 every
             # one of them.
@@ -346,7 +359,7 @@ class UploadStudyMaterial(APIView):
         # Two bugs lived here, both now fixed by reusing the exact path
         # assignments and quizzes already take (activity/signals.py):
         #
-        #  1. RECIPIENTS IGNORED BATCH. The old query filtered on course +
+        #  1. Recipients ignored batch. The old query filtered on course +
         #     status only, so a material scoped to one batch notified every
         #     active enrollee in the course — and the read side DOES enforce
         #     batch isolation (see StudentSubjectMaterials / the
@@ -355,7 +368,7 @@ class UploadStudyMaterial(APIView):
         #     _enrollments_for applies the same visibility rule the reader
         #     applies, which is the only correct basis for a notification.
         #
-        #  2. NO ACTIVITY ROW. This was the one lifecycle in the codebase
+        #  2. No activity row. This was the one lifecycle in the codebase
         #     with no durable record, so an upload lived only in a
         #     fire-and-forget WS frame: it vanished on refresh (both bells
         #     read /activity/feed/, which serves Activity rows only) and its
@@ -469,7 +482,7 @@ class DeleteStudyMaterial(APIView):
 
 
 # ===============================
-# LIST MATERIALS OF A SUBJECT
+# List materials of A SUBJECT
 # ===============================
 
 class SubjectMaterials(APIView):
@@ -499,7 +512,7 @@ class SubjectMaterials(APIView):
 
 
 # ===============================
-# STUDENT SUBJECT MATERIALS
+# Student subject materials
 # ===============================
 
 class StudentSubjectMaterials(APIView):
@@ -539,7 +552,7 @@ class StudentSubjectMaterials(APIView):
 
 
 # ===============================
-# TEACHER — ALL MATERIALS ACROSS THEIR SUBJECTS
+# Teacher — all materials across their subjects
 # ===============================
 
 class TeacherAllMaterials(APIView):
@@ -577,7 +590,7 @@ class TeacherAllMaterials(APIView):
 
 
 # ===============================
-# STUDENT COURSE MATERIALS
+# Student course materials
 # ===============================
 
 class StudentCourseMaterials(APIView):
@@ -702,7 +715,7 @@ class StudyMaterialDetail(APIView):
         chapter_changed = "chapter" in serializer.validated_data
         serializer.save()
 
-        # KEEP THE ADDITIVE INVARIANT (courses/chapter_tags.py:208).
+        # Keep the additive invariant (courses/chapter_tags.py:208).
         #
         # The rich placement lives in ContentChapterTag rows; the scalar
         # `chapter` FK is supposed to equal primary_chapter() of those rows. The
@@ -746,7 +759,7 @@ class StudyMaterialDetail(APIView):
 
 
 # ===============================
-# TEMP FILE UPLOAD (validated)
+# Temp file upload (validated)
 # ===============================
 
 class UploadTempFile(APIView):

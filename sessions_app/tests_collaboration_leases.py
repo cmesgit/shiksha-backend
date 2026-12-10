@@ -215,7 +215,7 @@ class ActivationTicketTests(LeaseBase):
         self.assertEqual(caught.exception.code, "activation_unknown_key")
 
     def test_an_hmac_token_cannot_impersonate_a_ticket(self):
-        """🔴 The classic JWT confusion: a symmetric token offered where an
+        """Note: The classic JWT confusion: a symmetric token offered where an
         asymmetric one is expected. The fixed algorithm list is what stops
         it, so assert it rather than assuming PyJWT's defaults."""
         forged = jwt.encode(
@@ -441,7 +441,7 @@ class SigningKeyTests(LeaseBase):
 
 
 class CaptureMovedMidGrantTests(LeaseBase):
-    """🔴 Belt and braces for the capture-swap gap.
+    """Note: Belt and braces for the capture-swap gap.
 
     `mark_ready` and `heartbeat` both now invalidate a capture that moves under
     an activated grant. This is the check that does not depend on either of

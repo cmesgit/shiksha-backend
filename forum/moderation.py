@@ -1,7 +1,7 @@
 # forum/moderation.py — auto-reject scanner for forum submissions.
 #
 # Unlike chat.moderation.check_message() (first-match-wins, used for a live
-# chat message), a forum submission can trip MORE THAN ONE category at once
+# chat message), a forum submission can trip more than one category at once
 # (the Moderator Panel design shows posts flagged for 2-3 reasons
 # simultaneously), so scan_content() returns every category that matched
 # rather than stopping at the first hit.

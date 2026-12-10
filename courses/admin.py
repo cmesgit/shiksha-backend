@@ -19,7 +19,7 @@ class CourseAdmin(admin.ModelAdmin):
     autocomplete_fields = ["board", "stream"]
 
 # =========================
-# TEACHING ASSIGNMENT INLINE
+# Teaching assignment inline
 # =========================
 
 
@@ -29,7 +29,7 @@ class TeachingAssignmentInline(admin.TabularInline):
 
 
 # =========================
-# SESSION RECORDING INLINE
+# Session recording inline
 # =========================
 
 class SessionRecordingInline(admin.TabularInline):
@@ -132,7 +132,7 @@ class ChapterAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
 # =========================
-# SESSION RECORDING ADMIN
+# Session recording admin
 # =========================
 
 
