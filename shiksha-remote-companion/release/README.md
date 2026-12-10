@@ -12,14 +12,15 @@ your PC" → **More info → Run anyway** once. Fine for a pilot, not for studen
 at large. The manifest says `"authenticode": "unsigned"`, and only a build
 compiled with `allow_unsigned_artifact` accepts it.
 
-## Unsigned pilot package (today)
+## Unsigned download (today)
 
-`release/make-pilot.sh` builds the companion and the watchdog in release mode and packages them with the launchers and README from `release/pilot/`. The output is `release/out/shiksha-companion-<version>-pilot-unsigned-win-x64.zip`, with a `SHA256SUMS.txt` inside.
+`release/make-pilot.sh` builds the companion and the watchdog in release mode and packages them with the README from `release/pilot/`. The output is `release/out/shiksha-companion-<version>-windows-x64.zip`, with a `SHA256SUMS.txt` inside. It is published at `https://api.shikshacom.com/downloads/shiksha-companion-windows-x64.zip` (nginx `location /downloads/` → `/app/downloads/` on production), and the in-class "Set up remote assistance" dialog links to it.
 
-- It needs no installer, no release key and no certificate. It's for a small invited pilot only.
-- Remote control needs `trust-key.txt` next to the launchers: the production server's control public key, from `manage.py print_control_public_key`.
-- PCs with Smart App Control turned on can't run it.
-- 🔴 Smoke-test it only with an `api-base.txt` pointing at a local server. Without one it talks to production, and a PC paired elsewhere would send that pairing's refresh token there.
+- Double-clicking `shiksha-companion.exe` opens its window (`crates/app/src/gui.rs`): production by default, a "Pair this computer" button, then "Ready". With arguments it is the old command-line program, as the e2e scripts use it.
+- The production server's control public key is built in (`SHIKSHA_TRUST_KEY`, from `release/out/trust-key.txt`); the script stops without it. A `trust-key.txt` next to the exe overrides it.
+- A pairing is tied to the server it was made with (`paired-api-base-v1` in the secret store); the window treats a pairing for another server, or one that predates the marker, as unpaired.
+- No installer, no release key, no certificate. PCs with Smart App Control turned on can't run it.
+- 🔴 Smoke-test it only with an `api-base.txt` next to the exe naming a local server. Without one it talks to production.
 
 ## One-time setup (owner)
 

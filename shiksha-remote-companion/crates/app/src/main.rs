@@ -17,7 +17,14 @@
 //! including the route prefix, e.g.
 //! `https://api.shikshacom.com/api/sessions/collaboration/v1`.
 //!
+//! Started with no arguments on Windows (a double-click), it opens its own window
+//! instead (`gui.rs`): production server by default, pairing with a button.
+//!
 //! NOT YET COMPILED (see HANDOFF).
+
+// A windowed program: no console window on a double-click. Started from a terminal with
+// arguments it borrows that terminal's console (`attach_parent_console`).
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 // Not called yet: see the module docs for what is missing before it can be.
 // The share/control flow uses Windows-only pieces (native dialogs, capture, the Stop chord).
@@ -26,6 +33,8 @@
 mod control;
 #[cfg(windows)]
 mod coordinator;
+#[cfg(windows)]
+mod gui;
 mod offer;
 mod pump;
 #[cfg(windows)]
@@ -47,6 +56,7 @@ use shiksha_companion_core::drivers::HeartbeatSchedule;
 use shiksha_companion_core::secrets::{
     SecretStore, DEVICE_ID_NAME, REFRESH_INFLIGHT_NAME, REFRESH_NAME,
 };
+use shiksha_companion_platform_windows::app_window::{AppView, Phase};
 use shiksha_companion_platform_windows::dpapi::DpapiStore;
 #[cfg(windows)]
 use shiksha_companion_platform_windows::display::{enumerate_displays, ensure_per_monitor_v2, virtual_desktop_bounds, Bounds, DisplayDescriptor};
@@ -73,6 +83,23 @@ const WATCHDOG_PERIOD: Duration = Duration::from_millis(50);
 const WORKER_PERIOD: Duration = Duration::from_millis(500);
 /// Device worker HTTP timeout. Long is fine: it never carries a lease.
 const DEVICE_HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Which server this computer was paired with. A refresh token is only ever sent back
+/// to the server that issued it: a copy pointed at another server starts unpaired.
+const PAIRED_BASE_NAME: &str = "paired-api-base-v1";
+
+/// Where the window (if any) learns what is happening. Without a window it does nothing.
+#[derive(Clone, Default)]
+struct Status(Option<Arc<Mutex<AppView>>>);
+
+impl Status {
+    fn update(&self, f: impl FnOnce(&mut AppView)) {
+        if let Some(v) = &self.0 {
+            if let Ok(mut g) = v.lock() {
+                f(&mut g);
+            }
+        }
+    }
+}
 
 #[cfg(windows)]
 type RealInput = GuardedAdapter<WindowsInput<Win32Sink, Arc<PhysicalState>>, PipeHoldSink>;
@@ -232,11 +259,14 @@ impl PairingUi for ConsoleUi {
 struct NativeUi {
     physical: Arc<PhysicalState>,
     clock: SystemClock,
+    status: Status,
 }
 
 #[cfg(windows)]
 impl PairingUi for NativeUi {
     fn show_code(&mut self, user_code: &str) {
+        let code = user_code.to_string();
+        self.status.update(|v| v.phase = Phase::Pairing { code: Some(code) });
         println!("\nOn a signed-in browser, open Shiksha settings > Devices and enter this code:\n\n    {user_code}\n");
         println!("Waiting for you to enter it...");
     }
@@ -309,53 +339,104 @@ fn make_api(
 }
 
 fn main() {
+    // Windows, no arguments: a person double-clicked it. Open the window.
+    #[cfg(windows)]
+    if std::env::args().len() <= 1 {
+        gui::run();
+    }
+    #[cfg(windows)]
+    shiksha_companion_platform_windows::app_window::attach_parent_console();
     if let Err(e) = run() {
         eprintln!("shiksha-companion: {e}");
         std::process::exit(1);
     }
 }
 
-fn run() -> Result<(), String> {
-    let args = parse_args()?;
-    let store = DpapiStore::open_default().map_err(|e| format!("secret store: {}", e.0))?;
-    let key = load_or_create(&store).map_err(|e| format!("device key: {e:?}"))?;
-    let secret = key.secret_bytes();
-    let clock = SystemClock::new(); // one clock, copied: Mono values are shared
-    let https_only = !args.dev_http;
+/// What every mode needs: the arguments, the secret store and this device's key.
+struct Ctx {
+    args: Args,
+    store: DpapiStore,
+    key: P256Key,
+    clock: SystemClock,
+}
 
-    if args.pair {
-        let mut api = make_api(&args.api_base, &secret, https_only, DEVICE_HTTP_TIMEOUT)?;
-        // Windows: a native confirmation a script cannot answer. Elsewhere only the console
-        // stand-in exists (development only; see its docs).
-        #[cfg(windows)]
-        let mut ui = NativeUi { physical: Arc::new(PhysicalState::new()), clock };
-        #[cfg(not(windows))]
-        let mut ui = ConsoleUi;
-        let creds = pair(
-            &mut api,
-            &clock,
-            &mut ui,
-            &store,
-            &hostname(),
-            "windows",
-            std::env::consts::ARCH,
-            APP_VERSION,
-        )
-        .map_err(|e| format!("pairing did not complete: {e:?}"))?;
-        match creds.needs_pairing() {
+impl Ctx {
+    fn open(args: Args) -> Result<Self, String> {
+        let store = DpapiStore::open_default().map_err(|e| format!("secret store: {}", e.0))?;
+        let key = load_or_create(&store).map_err(|e| format!("device key: {e:?}"))?;
+        // one clock, copied: Mono values are shared
+        Ok(Ctx { args, store, key, clock: SystemClock::new() })
+    }
+
+    /// The saved pairing, if there is one for this server. `strict`: a pairing that does not
+    /// record its server counts as absent (the window always is; the command line keeps
+    /// older pairings working).
+    fn pairing(&self, strict: bool) -> Result<Option<(String, String)>, String> {
+        let base = read_string(&self.store, PAIRED_BASE_NAME)?;
+        match base {
+            Some(b) if b != self.args.api_base => return Ok(None),
+            None if strict => return Ok(None),
+            _ => {}
+        }
+        match (read_string(&self.store, DEVICE_ID_NAME)?, read_string(&self.store, REFRESH_NAME)?) {
+            (Some(d), Some(r)) => Ok(Some((d, r))),
+            _ => Ok(None),
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let ctx = Ctx::open(parse_args()?)?;
+    if ctx.args.pair {
+        let lasting = pair_now(&ctx, &Status::default())?;
+        match lasting {
             None => println!("\nPaired."),
-            Some(why) => println!("\nPaired, but this will not last: {why:?}. Pair again."),
+            Some(why) => println!("\nPaired, but this will not last: {why}. Pair again."),
         }
         return Ok(());
     }
+    run_device(ctx, Status::default())
+}
 
-    // ── Normal run ──
-    let device_id = read_string(&store, DEVICE_ID_NAME)?;
-    let refresh = read_string(&store, REFRESH_NAME)?;
-    let (device_id, refresh) = match (device_id, refresh) {
-        (Some(d), Some(r)) => (d, r),
-        _ => return Err("this computer is not paired; run with --pair".into()),
+/// Pair this computer. `Ok(Some(why))` means it paired but will not last.
+fn pair_now(ctx: &Ctx, status: &Status) -> Result<Option<String>, String> {
+    let https_only = !ctx.args.dev_http;
+    let mut api = make_api(&ctx.args.api_base, &ctx.key.secret_bytes(), https_only, DEVICE_HTTP_TIMEOUT)?;
+    // Windows: a native confirmation a script cannot answer. Elsewhere only the console
+    // stand-in exists (development only; see its docs).
+    #[cfg(windows)]
+    let mut ui = NativeUi { physical: Arc::new(PhysicalState::new()), clock: ctx.clock, status: status.clone() };
+    #[cfg(not(windows))]
+    let mut ui = {
+        let _ = status;
+        ConsoleUi
     };
+    let creds = pair(
+        &mut api,
+        &ctx.clock,
+        &mut ui,
+        &ctx.store,
+        &hostname(),
+        "windows",
+        std::env::consts::ARCH,
+        APP_VERSION,
+    )
+    .map_err(|e| format!("pairing did not complete: {e:?}"))?;
+    ctx.store
+        .put(PAIRED_BASE_NAME, ctx.args.api_base.as_bytes())
+        .map_err(|e| format!("saving the pairing: {}", e.0))?;
+    Ok(creds.needs_pairing().map(|why| format!("{why:?}")))
+}
+
+/// The normal run: restore the pairing and serve until something ends it.
+fn run_device(ctx: Ctx, status: Status) -> Result<(), String> {
+    let windowed = status.0.is_some();
+    let (args, clock) = (&ctx.args, ctx.clock);
+    let secret = ctx.key.secret_bytes();
+    let https_only = !args.dev_http;
+    let (device_id, refresh) = ctx
+        .pairing(windowed)?
+        .ok_or("this computer is not paired; run with --pair")?;
     // Before anything can spend the refresh token, make sure the base URL is this API.
     match make_api(&args.api_base, &secret, https_only, DEVICE_HTTP_TIMEOUT)?.check_base() {
         BaseCheck::Ok => {}
@@ -370,6 +451,7 @@ fn run() -> Result<(), String> {
         }
     }
 
+    let (store, key) = (ctx.store, ctx.key);
     // A marker means the previous run died mid-refresh: the outcome is unknown.
     let in_flight = store.get(REFRESH_INFLIGHT_NAME).map_err(|e| e.0.to_string())?.is_some();
     let own_device_id = device_id.clone();
@@ -391,6 +473,8 @@ fn run() -> Result<(), String> {
     let kit = match GrantKit::new(latch.clone(), physical.clone()) {
         Ok(k) => {
             println!("Emergency Stop: {}", k.stop_shortcut());
+            let sc = k.stop_shortcut().to_string();
+            status.update(|v| v.stop_shortcut = sc);
             Some(k)
         }
         Err(e) => {
@@ -548,8 +632,11 @@ fn run() -> Result<(), String> {
     // Say what was actually set up. The coordinator (sharing) only starts on Windows with
     // the Stop chord and a safe input adapter; control also needs a pinned key.
     let shares = cfg!(windows) && kit.is_some() && input_ok;
-    println!("{}", running_line(shares, shares && trust.is_some()));
+    let control = shares && trust.is_some();
+    println!("{}", running_line(shares, control));
     loop {
+        let sharing = sharing_flag.load(std::sync::atomic::Ordering::SeqCst);
+        status.update(|v| v.phase = Phase::Running { control, sharing });
         worker.step();
         if let Some(why) = creds.lock().ok().and_then(|c| c.needs_pairing().cloned()) {
             return Err(format!("credentials are no longer usable ({why:?}); run with --pair"));

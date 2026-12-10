@@ -335,8 +335,12 @@ COLLABORATION_CONTROL_SIGNING_KEY = os.getenv(
 # Deliberately configured, never derived from Host/X-Forwarded-* — those are
 # attacker-influenced, and `htu` is the field that stops a proof captured for
 # one endpoint being replayed against another.
+# It must include the route prefix: proofs are checked against this + "pairings/"
+# etc., and the companion signs its full --api-base URL. 🔴 Found 2026-12-10: the
+# old default (origin only) refused every device call in production.
 COLLABORATION_CANONICAL_URL = os.getenv(
-    "COLLABORATION_CANONICAL_URL", "https://api.shikshacom.com"
+    "COLLABORATION_CANONICAL_URL",
+    "https://api.shikshacom.com/api/sessions/collaboration/v1",
 )
 
 # The oldest companion build allowed to connect. Empty means "no floor".
