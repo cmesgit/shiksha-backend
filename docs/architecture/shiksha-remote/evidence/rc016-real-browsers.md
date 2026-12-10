@@ -231,7 +231,6 @@ can be spent.
 ## 5. Not covered
 
 - **Audio** (the microphone is blocked in the built-in browser).
-- **Teacher → teacher** in real browsers. It needs the companion paired to a teacher account.
 - **The start/stop sounds** during this run. The person did not notice whether the disconnect
   sound played; the sounds were confirmed separately with `manual consent-physical`.
 
@@ -401,4 +400,40 @@ dialog out of sight.
   flicker.
 - A click-through (`WS_EX_TRANSPARENT`) overlay drawn above the dialog is not detected.
 - Both need hostile software already running on the computer, which is outside this check.
+
+### 6.4 Teacher → teacher: works as is
+
+**The setup:**
+- The owner was `e2e_teacher2`, in the teacher dashboard on `127.0.0.1:5176`
+  (`settings_e2e._ORIGINS` gained that origin).
+- The controller was the host `e2e_controller`, on `localhost:5174`.
+- The session is the same instant session.
+
+**Pairing a teacher without losing the student pairing.** The secret store lives under
+`%LOCALAPPDATA%\ShikshaRemote`, and the device key is created in that same store. So the
+companion was started with `LOCALAPPDATA` pointed at a scratch folder.
+- That gave a brand-new device, `3654ddd6`, paired by code (phrase "humble-cedar", matched on
+  both sides).
+- The real store was left untouched.
+- Afterwards the test device was unlinked on the server (DELETE 204) and the scratch folder
+  deleted.
+
+**A seed gap found on the way:**
+- `seed.py` gave `e2e_teacher2` the TEACHER role but no `TeacherProfile`. So the account could
+  sign in only as a learner, and the teacher dashboard's group-session route (`RequireTrack
+  "academy"`) would refuse it.
+- The host only had one left over from an earlier run.
+- `seed.py` now gives every teacher account an approved academy profile.
+- The account also has a learner profile, so sign-in still picks learner. A `POST
+  /api/accounts/context/teacher/` (no PIN set) switches it.
+
+**Result** (grant `f391f1a0`: requested 11:52:07.8, approved :11.0, active :17.3, ended
+`user_stop` 11:52:30.9):
+- The owner's dialog read "Allow e2e_controller to control your computer?".
+- The host's click registered on the target at exactly **(568, 389)**, through a
+  442 × 248 px picture.
+- The target took the foreground and focus, and the host's keys typed **"teach 24"**.
+
+With §6.2 and §6.4, every pairing has now been controlled end to end in real browsers:
+teacher → student, student → student, and teacher → teacher.
 

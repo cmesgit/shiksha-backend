@@ -44,6 +44,12 @@ def user(email, username, teacher=False):
         UserRole.objects.get_or_create(
             user=u, role=Role.objects.get(name="TEACHER"), defaults={"is_active": True, "is_primary": True}
         )
+        # Without an approved academy profile the account can only sign in as a learner, and the
+        # teacher dashboard's group-session route (RequireTrack "academy") turns it away.
+        from accounts.models import TeacherProfile
+        TeacherProfile.objects.update_or_create(
+            user=u, defaults={"is_approved": True, "teacher_type": "FACULTY", "academy_status": "approved"}
+        )
     return u
 
 
